@@ -2,6 +2,9 @@
   "use strict";
 
   const MARK_SELECTOR = ".cgqa-quote-mark";
+  const HIDDEN_TURN_CLASS = "cgqa-main-turn-hidden";
+  const HIDDEN_COMPOSER_CLASS = "cgqa-composer-hidden";
+  const HIDDEN_NATIVE_CONTROL_CLASS = "cgqa-native-control-hidden";
   const BAD_SELECTION_SELECTOR = [
     ".cgqa-root",
     ".cgqa-selection-menu",
@@ -11,6 +14,11 @@
     "[aria-label='你的消息操作']"
   ].join(",");
   const COMPLEX_SELECTOR = ".katex, math, pre, code, .cm-editor, .cm-content";
+  const TURN_SELECTOR = [
+    "section[data-turn]",
+    "[data-testid^='conversation-turn-'][data-turn]",
+    "[data-message-author-role]"
+  ].join(",");
 
   function getConversationId() {
     const match = location.pathname.match(/\/c\/([^/?#]+)/);
@@ -22,16 +30,64 @@
       return null;
     }
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return element ? element.closest("section[data-testid^='conversation-turn-'][data-turn]") : null;
+    if (!element) {
+      return null;
+    }
+
+    const message = element.closest("[data-message-author-role]");
+    if (message) {
+      return message.closest("section[data-turn], [data-testid^='conversation-turn-']") || message;
+    }
+
+    return element.closest(TURN_SELECTOR);
   }
 
   function getAssistantTurn(node) {
     const turn = getTurn(node);
-    return turn && turn.getAttribute("data-turn") === "assistant" ? turn : null;
+    if (!turn) {
+      return null;
+    }
+    if (turn.getAttribute("data-turn") === "assistant") {
+      return turn;
+    }
+    const message = turn.matches("[data-message-author-role]")
+      ? turn
+      : turn.querySelector("[data-message-author-role]");
+    return message && message.getAttribute("data-message-author-role") === "assistant" ? turn : null;
+  }
+
+  function getTurnRole(turn) {
+    if (!turn) {
+      return "";
+    }
+    const explicitRole = turn.getAttribute("data-turn");
+    if (explicitRole === "assistant" || explicitRole === "user") {
+      return explicitRole;
+    }
+    const message = turn.matches("[data-message-author-role]")
+      ? turn
+      : turn.querySelector("[data-message-author-role]");
+    return message ? message.getAttribute("data-message-author-role") || "" : "";
+  }
+
+  function getMessageNodeByRole(turn, role) {
+    if (!turn || !role) {
+      return null;
+    }
+    if (turn.matches(`[data-message-author-role='${role}']`)) {
+      return turn;
+    }
+    return turn.querySelector(`[data-message-author-role='${role}']`);
   }
 
   function getMessageNode(turn) {
-    return turn ? turn.querySelector("[data-message-author-role='assistant'][data-message-id]") : null;
+    if (!turn) {
+      return null;
+    }
+    if (turn.matches("[data-message-author-role='assistant']")) {
+      return turn;
+    }
+    return turn.querySelector("[data-message-author-role='assistant']");
   }
 
   function getMarkdownNode(turn) {
@@ -39,7 +95,7 @@
     if (!message) {
       return null;
     }
-    return message.querySelector(".markdown.prose, .markdown-new-styling, .markdown");
+    return message.querySelector(".markdown.prose, .markdown-new-styling, .markdown") || message;
   }
 
   function getMessageId(turn) {
@@ -49,6 +105,16 @@
 
   function getTurnId(turn) {
     return turn ? turn.getAttribute("data-turn-id") || turn.getAttribute("data-testid") || "" : "";
+  }
+
+  function isInMarkdown(markdown, node) {
+    if (!markdown || !node) {
+      return false;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      return markdown.contains(node);
+    }
+    return markdown === node || markdown.contains(node);
   }
 
   function isInsideComplexContent(node) {
@@ -149,7 +215,7 @@
     }
 
     const markdown = getMarkdownNode(startTurn);
-    if (!markdown || !markdown.contains(range.commonAncestorContainer)) {
+    if (!markdown || !isInMarkdown(markdown, range.startContainer) || !isInMarkdown(markdown, range.endContainer)) {
       return { ok: false, reason: "请只选择 ChatGPT 回复正文，不要选择思考提示或操作按钮。" };
     }
 
@@ -334,13 +400,13 @@
     if (messageId) {
       const message = document.querySelector(`[data-message-author-role='assistant'][data-message-id='${messageId}']`);
       if (message) {
-        return message.closest("section[data-testid^='conversation-turn-'][data-turn='assistant']");
+        return getAssistantTurn(message);
       }
     }
 
     const turnId = anchor.sourceTurnId || thread.sourceTurnId || "";
     if (turnId) {
-      const turn = Array.from(document.querySelectorAll("section[data-turn='assistant']")).find((item) => {
+      const turn = Array.from(document.querySelectorAll("section[data-turn='assistant'], [data-message-author-role='assistant']")).find((item) => {
         return item.getAttribute("data-turn-id") === turnId || item.getAttribute("data-testid") === turnId;
       });
       if (turn) {
@@ -377,23 +443,154 @@
   }
 
   function getAllTurns() {
-    return Array.from(document.querySelectorAll("section[data-testid^='conversation-turn-'][data-turn]"));
+    const primary = Array.from(document.querySelectorAll("section[data-testid^='conversation-turn-'][data-turn], section[data-turn]"));
+    if (primary.length > 0) {
+      return primary;
+    }
+
+    const fallback = Array.from(document.querySelectorAll("[data-message-author-role='user'], [data-message-author-role='assistant']")).map((node) => {
+      return node.closest("section[data-turn], [data-testid^='conversation-turn-']") || node;
+    });
+    return Array.from(new Set(fallback));
+  }
+
+  function getTurnText(turn) {
+    const role = getTurnRole(turn);
+    const message = getMessageNodeByRole(turn, role) || turn;
+    if (role === "assistant") {
+      const markdown = getMarkdownNode(turn);
+      return markdown ? getReadableText(markdown).trim() : getReadableText(message).trim();
+    }
+    return getReadableText(message).trim();
+  }
+
+  function getAllTurnRecords() {
+    return getAllTurns().map((turn, index) => {
+      const role = getTurnRole(turn);
+      const message = getMessageNodeByRole(turn, role);
+      return {
+        index,
+        turn,
+        role,
+        turnId: getTurnId(turn),
+        messageId: message ? message.getAttribute("data-message-id") || "" : "",
+        text: getTurnText(turn)
+      };
+    }).filter((record) => record.role && record.turn);
   }
 
   function getAssistantTurns() {
-    return Array.from(document.querySelectorAll("section[data-turn='assistant']"));
+    const turns = Array.from(document.querySelectorAll("section[data-turn='assistant']"));
+    if (turns.length > 0) {
+      return turns;
+    }
+    return Array.from(document.querySelectorAll("[data-message-author-role='assistant']"));
+  }
+
+  function getUserTurnCount() {
+    const turns = document.querySelectorAll("section[data-turn='user']");
+    if (turns.length > 0) {
+      return turns.length;
+    }
+    return document.querySelectorAll("[data-message-author-role='user']").length;
   }
 
   function getAssistantMessageRecords() {
-    return getAssistantTurns().map((turn) => {
+    return getAssistantTurns().map((turn, index) => {
       const message = getMessageNode(turn);
       const markdown = getMarkdownNode(turn);
       return {
+        index,
         turn,
+        turnId: getTurnId(turn),
         messageId: message ? message.getAttribute("data-message-id") || "" : "",
         text: markdown ? getReadableText(markdown).trim() : ""
       };
     }).filter((record) => record.messageId || record.text);
+  }
+
+  function syncHiddenMainTurns(targets) {
+    const normalizedTargets = normalizeHiddenTargets(targets);
+    const records = getAllTurnRecords();
+    const turnsToHide = new Map();
+
+    records.forEach((record, index) => {
+      if (record.role !== "user" || !record.text) {
+        return;
+      }
+
+      const target = findHideTargetForText(record.text, normalizedTargets);
+      if (!target) {
+        return;
+      }
+
+      turnsToHide.set(record.turn, target);
+      const assistantRecord = findNextAssistantRecord(records, index);
+      if (assistantRecord) {
+        turnsToHide.set(assistantRecord.turn, target);
+      }
+    });
+
+    document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`).forEach((turn) => {
+      if (!turnsToHide.has(turn)) {
+        unhideMainTurn(turn);
+      }
+    });
+
+    turnsToHide.forEach((target, turn) => hideMainTurn(turn, target));
+  }
+
+  function normalizeHiddenTargets(targets) {
+    const seen = new Set();
+    return (Array.isArray(targets) ? targets : []).filter((target) => {
+      const promptToken = target && target.promptToken;
+      if (!promptToken || seen.has(promptToken)) {
+        return false;
+      }
+      seen.add(promptToken);
+      return true;
+    });
+  }
+
+  function findHideTargetForText(text, targets) {
+    return targets.find((target) => text.includes(target.promptToken)) || null;
+  }
+
+  function findNextAssistantRecord(records, startIndex) {
+    for (let index = startIndex + 1; index < records.length; index += 1) {
+      const record = records[index];
+      if (record.role === "assistant") {
+        return record;
+      }
+      if (record.role === "user") {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function hideMainTurn(turn, target) {
+    if (!turn.classList.contains(HIDDEN_TURN_CLASS)) {
+      turn.classList.add(HIDDEN_TURN_CLASS);
+    }
+    if (turn.dataset.cgqaHiddenThreadId !== (target.threadId || "")) {
+      turn.dataset.cgqaHiddenThreadId = target.threadId || "";
+    }
+    if (turn.dataset.cgqaHiddenPromptToken !== (target.promptToken || "")) {
+      turn.dataset.cgqaHiddenPromptToken = target.promptToken || "";
+    }
+  }
+
+  function unhideMainTurn(turn) {
+    if (turn.classList.contains(HIDDEN_TURN_CLASS)) {
+      turn.classList.remove(HIDDEN_TURN_CLASS);
+    }
+    if (turn.dataset.cgqaHiddenThreadId !== undefined) {
+      delete turn.dataset.cgqaHiddenThreadId;
+    }
+    if (turn.dataset.cgqaHiddenPromptToken !== undefined) {
+      delete turn.dataset.cgqaHiddenPromptToken;
+    }
   }
 
   function getLastAssistantText() {
@@ -406,6 +603,124 @@
   function getPromptEditor() {
     return document.querySelector("#prompt-textarea[contenteditable='true'][role='textbox']")
       || document.querySelector("textarea[name='prompt-textarea']");
+  }
+
+  function getComposerContainer() {
+    const editor = getPromptEditor();
+    if (editor) {
+      return findComposerScope(editor);
+    }
+    return document.querySelector("form[data-type='unified-composer']")
+      || document.querySelector("[data-composer-surface]")?.parentElement
+      || null;
+  }
+
+  function setMainComposerHidden(hidden) {
+    const composer = hidden ? getComposerContainer() : null;
+
+    document.querySelectorAll(`.${HIDDEN_COMPOSER_CLASS}`).forEach((node) => {
+      if (!hidden || node !== composer) {
+        node.classList.remove(HIDDEN_COMPOSER_CLASS);
+        delete node.dataset.cgqaComposerHidden;
+      }
+    });
+
+    if (!hidden) {
+      return;
+    }
+
+    if (!composer || composer === document || composer.closest(".cgqa-root")) {
+      return;
+    }
+    if (!composer.classList.contains(HIDDEN_COMPOSER_CLASS)) {
+      composer.classList.add(HIDDEN_COMPOSER_CLASS);
+    }
+    if (composer.dataset.cgqaComposerHidden !== "true") {
+      composer.dataset.cgqaComposerHidden = "true";
+    }
+  }
+
+  function setNativeGenerationControlsHidden(hidden) {
+    document.querySelectorAll(`.${HIDDEN_NATIVE_CONTROL_CLASS}`).forEach((node) => {
+      unhideNativeGenerationControl(node);
+    });
+
+    if (!hidden) {
+      return;
+    }
+
+    getNativeGenerationControlCandidates().forEach((node) => {
+      hideNativeGenerationControl(node);
+    });
+  }
+
+  function getNativeGenerationControlCandidates() {
+    const nodes = Array.from(document.querySelectorAll([
+      "button",
+      "[role='button']",
+      "[role='tooltip']",
+      "[data-radix-popper-content-wrapper]"
+    ].join(",")));
+    const candidates = new Set();
+
+    nodes.forEach((node) => {
+      if (node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast")) {
+        return;
+      }
+
+      const text = getNodeControlText(node);
+      if (!isGenerationControlText(text)) {
+        return;
+      }
+
+      const tooltipWrapper = node.getAttribute("role") === "tooltip"
+        ? node.closest("[data-radix-popper-content-wrapper]")
+        : null;
+      candidates.add(tooltipWrapper || node);
+    });
+
+    return Array.from(candidates);
+  }
+
+  function getNodeControlText(node) {
+    return [
+      node.getAttribute("aria-label") || "",
+      node.getAttribute("title") || "",
+      node.textContent || ""
+    ].join(" ").toLowerCase();
+  }
+
+  function isGenerationControlText(text) {
+    return /停止|stop/.test(text) && /流式|stream|生成|generat/.test(text);
+  }
+
+  function hideNativeGenerationControl(node) {
+    if (!node || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)) {
+      return;
+    }
+    node.classList.add(HIDDEN_NATIVE_CONTROL_CLASS);
+    node.dataset.cgqaNativeControlHidden = "true";
+  }
+
+  function unhideNativeGenerationControl(node) {
+    if (!node) {
+      return;
+    }
+    node.classList.remove(HIDDEN_NATIVE_CONTROL_CLASS);
+    if (node.dataset.cgqaNativeControlHidden !== undefined) {
+      delete node.dataset.cgqaNativeControlHidden;
+    }
+  }
+
+  function getPromptText() {
+    const editor = getPromptEditor();
+    if (!editor) {
+      return "";
+    }
+    if (editor.tagName === "TEXTAREA") {
+      return editor.value || "";
+    }
+    return editor.innerText || editor.textContent || "";
   }
 
   function setPromptText(text) {
@@ -436,25 +751,28 @@
     return true;
   }
 
-  function findSendButton() {
+  function findSendButton(options = {}) {
     const editor = getPromptEditor();
-    const composer = editor ? editor.closest("form, [class*='composer'], main") : document;
+    const composer = editor ? findComposerScope(editor) : document;
     const scope = composer || document;
+    const hasPromptText = Boolean(options.hasPromptText) || getPromptText().trim().length > 0;
+    const allowVoiceLabel = Boolean(options.allowVoiceLabel);
     const preferred = scope.querySelector([
       "[data-testid='send-button']:not([disabled])",
+      "[data-testid='composer-submit-button']:not([disabled])",
       "button[type='submit']:not([disabled])",
       "button[aria-label*='发送']:not([disabled])",
-      "button[aria-label*='Send']:not([disabled])"
+      "button[aria-label*='Send']:not([disabled])",
+      "button[class*='composer-submit-button-color']:not([disabled])"
     ].join(","));
-    if (preferred) {
+    if (preferred && isSendCandidate(preferred, { hasPromptText, allowVoiceLabel })) {
       return preferred;
     }
 
     const buttons = Array.from(scope.querySelectorAll("button:not([disabled])"));
     const editorRect = editor ? editor.getBoundingClientRect() : null;
     const candidates = buttons.filter((button) => {
-      const label = `${button.getAttribute("aria-label") || ""} ${button.textContent || ""}`.toLowerCase();
-      if (/添加|文件|attach|voice|语音|听写|model|模型|工具|tool|分享|share|export/.test(label)) {
+      if (!isSendCandidate(button, { hasPromptText, allowVoiceLabel })) {
         return false;
       }
       if (!editorRect) {
@@ -475,10 +793,42 @@
     })[0] || null;
   }
 
-  async function waitForSendButton() {
+  function isSendCandidate(button, options) {
+    const label = `${button.getAttribute("aria-label") || ""} ${button.textContent || ""}`.toLowerCase();
+    const className = String(button.className || "");
+    const hasSubmitClass = className.includes("composer-submit-button-color");
+
+    if (/添加|文件|attach|听写|model|模型|工具|tool|分享|share|export/.test(label)) {
+      return false;
+    }
+    if (/voice|语音/.test(label) && !options.allowVoiceLabel) {
+      return false;
+    }
+    if (isExplicitSendButton(button)) {
+      return true;
+    }
+    return Boolean(options.hasPromptText && hasSubmitClass);
+  }
+
+  function findComposerScope(editor) {
+    return editor.closest("form[data-type='unified-composer']")
+      || editor.closest("form")
+      || editor.closest("[data-composer-surface]")?.parentElement
+      || editor.closest("[class*='composer']")
+      || document;
+  }
+
+  function isExplicitSendButton(button) {
+    const label = `${button.getAttribute("aria-label") || ""} ${button.textContent || ""}`.toLowerCase();
+    return /send|发送|submit|提交/.test(label)
+      || button.matches("[data-testid='send-button'], [data-testid='composer-submit-button'], button[type='submit']");
+  }
+
+  async function waitForSendButton(options = {}) {
     const startedAt = Date.now();
     while (Date.now() - startedAt < 2500) {
-      const button = findSendButton();
+      const allowVoiceLabel = Date.now() - startedAt > 900;
+      const button = findSendButton({ ...options, allowVoiceLabel });
       if (button && !button.disabled && button.getAttribute("aria-disabled") !== "true") {
         return button;
       }
@@ -492,14 +842,103 @@
       throw new Error("找不到 ChatGPT 主输入框。");
     }
 
-    const button = await waitForSendButton();
-    if (!button) {
-      throw new Error("找不到 ChatGPT 发送按钮。");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const initialUserTurnCount = getUserTurnCount();
+    const button = await waitForSendButton({ hasPromptText: Boolean(text && text.trim()) });
+    if (button) {
+      clickElement(button);
+      if (await waitForSubmissionStarted(initialUserTurnCount)) {
+        blurActiveElement();
+        return;
+      }
     }
-    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
-    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-    button.click();
+
+    pressEnterOnPrompt();
+    if (await waitForSubmissionStarted(initialUserTurnCount)) {
+      blurActiveElement();
+      return;
+    }
+
+    submitComposerForm();
+    if (await waitForSubmissionStarted(initialUserTurnCount)) {
+      blurActiveElement();
+      return;
+    }
+
+    throw new Error("无法触发 ChatGPT 发送，请手动点击主输入框发送按钮。");
+  }
+
+  function clickElement(element) {
+    const rect = element.getBoundingClientRect();
+    const eventInit = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2
+    };
+    element.dispatchEvent(new PointerEvent("pointerover", { ...eventInit, pointerType: "mouse" }));
+    element.dispatchEvent(new MouseEvent("mouseover", eventInit));
+    element.dispatchEvent(new PointerEvent("pointerdown", { ...eventInit, pointerType: "mouse" }));
+    element.dispatchEvent(new MouseEvent("mousedown", eventInit));
+    element.dispatchEvent(new PointerEvent("pointerup", { ...eventInit, pointerType: "mouse" }));
+    element.dispatchEvent(new MouseEvent("mouseup", eventInit));
+    element.dispatchEvent(new MouseEvent("click", eventInit));
+    element.click();
+  }
+
+  function pressEnterOnPrompt() {
+    const editor = getPromptEditor();
+    if (!editor) {
+      return;
+    }
+    editor.focus();
+    const eventInit = {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true
+    };
+    editor.dispatchEvent(new KeyboardEvent("keydown", eventInit));
+    editor.dispatchEvent(new KeyboardEvent("keypress", eventInit));
+    editor.dispatchEvent(new KeyboardEvent("keyup", eventInit));
+  }
+
+  function submitComposerForm() {
+    const editor = getPromptEditor();
+    const form = editor ? editor.closest("form") : null;
+    if (!form) {
+      return;
+    }
+    if (typeof form.requestSubmit === "function") {
+      try {
+        form.requestSubmit();
+        return;
+      } catch (_error) {
+        // Fall through to a synthetic submit event.
+      }
+    }
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  }
+
+  async function waitForSubmissionStarted(initialUserTurnCount) {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < 1800) {
+      if (getUserTurnCount() > initialUserTurnCount || getPromptText().trim() === "") {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    return false;
+  }
+
+  function blurActiveElement() {
+    const active = document.activeElement;
+    if (active && active !== document.body && typeof active.blur === "function") {
+      active.blur();
+    }
   }
 
   globalThis.CGQADom = {
@@ -515,9 +954,13 @@
     setActiveMark,
     updateMarkChip,
     getAllTurns,
+    getAllTurnRecords,
     getAssistantTurns,
     getAssistantMessageRecords,
     getLastAssistantText,
+    syncHiddenMainTurns,
+    setMainComposerHidden,
+    setNativeGenerationControlsHidden,
     submitPrompt
   };
 })();

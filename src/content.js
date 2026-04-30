@@ -1,6 +1,17 @@
 (function () {
   "use strict";
 
+  const CONTENT_VERSION = "0.2.9-send-state-controls";
+  const RUNTIME_KEY = "CGQAContentRuntime";
+
+  const existingRuntime = globalThis[RUNTIME_KEY];
+  if (existingRuntime && existingRuntime.version === CONTENT_VERSION) {
+    return;
+  }
+  if (existingRuntime && typeof existingRuntime.destroy === "function") {
+    existingRuntime.destroy();
+  }
+
   const state = {
     conversationId: "",
     threads: [],
@@ -9,8 +20,15 @@
     pendingResponse: null,
     observer: null,
     restoreTimer: 0,
-    restoring: false
+    creatingThread: false,
+    loadingConversation: false,
+    restoring: false,
+    cleanupTasks: []
   };
+
+  const RESPONSE_STABLE_DELAY_MS = 1400;
+  const RESPONSE_TIMEOUT_MS = 120000;
+  const PROMPT_TOKEN_PREFIX = "CGQA_PROMPT";
 
   let sidebar = null;
 
@@ -33,116 +51,257 @@
     await loadThreads();
     bindEvents();
     scheduleRestore();
+    syncPageDecorations();
   }
 
   async function loadThreads() {
     state.conversationId = CGQADom.getConversationId();
-    state.threads = await CGQAStorage.listThreads(state.conversationId);
-    normalizeDisplayIndexes();
+    const storedThreads = await CGQAStorage.listThreads(state.conversationId);
+    state.threads = storedThreads.map(normalizeThread).filter(Boolean);
+    await normalizeDisplayIndexes();
   }
 
-  function normalizeDisplayIndexes() {
-    let changed = false;
+  function normalizeThread(thread) {
+    const anchor = thread && thread.anchor && typeof thread.anchor === "object" ? thread.anchor : {};
+    const quoteId = thread && (thread.quoteId || anchor.quoteId);
+    if (!thread || !thread.threadId || !quoteId) {
+      return null;
+    }
+
+    return {
+      ...thread,
+      quoteId,
+      quoteText: String(thread.quoteText || anchor.exactText || ""),
+      sourceConversationId: thread.sourceConversationId || state.conversationId,
+      anchor: {
+        ...anchor,
+        sourceConversationId: anchor.sourceConversationId || thread.sourceConversationId || state.conversationId,
+        threadId: anchor.threadId || thread.threadId,
+        quoteId: anchor.quoteId || thread.quoteId
+      },
+      messages: Array.isArray(thread.messages) ? thread.messages : [],
+      mainChatItems: getMainChatItems(thread)
+    };
+  }
+
+  async function normalizeDisplayIndexes() {
+    const writes = [];
     state.threads.forEach((thread, index) => {
       if (!thread.displayIndex) {
         thread.displayIndex = index + 1;
-        changed = true;
+        writes.push(CGQAStorage.saveThread(thread));
       }
     });
-    if (changed) {
-      state.threads.forEach((thread) => CGQAStorage.saveThread(thread));
-    }
+    await Promise.allSettled(writes);
   }
 
   function bindEvents() {
-    document.addEventListener("mouseup", onMouseUp, true);
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        CGQASidebar.hideSelectionMenu();
-      }
-    });
-    document.addEventListener("click", onQuoteMarkClick, true);
+    addEvent(document, "mouseup", handleMouseUp, true);
+    addEvent(document, "keydown", handleKeydown, true);
+    addEvent(document, "click", handleQuoteMarkClick, true);
 
-    state.observer = new MutationObserver(() => {
-      if (state.restoring) {
-        return;
-      }
-      const nextConversationId = CGQADom.getConversationId();
-      if (nextConversationId !== state.conversationId) {
-        loadThreads().then(scheduleRestore);
-        return;
-      }
-      scheduleRestore();
-      capturePendingAssistantIfReady();
-      foldPluginPrompts();
-    });
+    if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+      state.cleanupTasks.push(() => chrome.runtime.onMessage.removeListener(handleRuntimeMessage));
+    }
+
+    state.observer = new MutationObserver(handlePageMutation);
     state.observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
-  function onMouseUp() {
+  function addEvent(target, type, handler, options) {
+    target.addEventListener(type, handler, options);
+    state.cleanupTasks.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  function handleRuntimeMessage(message) {
+    if (message && message.type === "CGQA_TOGGLE_PANEL") {
+      togglePanel();
+    }
+  }
+
+  function handleKeydown(event) {
+    if (event.key === "Escape") {
+      CGQASidebar.hideSelectionMenu();
+    }
+  }
+
+  function handlePageMutation() {
+    if (state.restoring || state.loadingConversation) {
+      return;
+    }
+
+    const nextConversationId = CGQADom.getConversationId();
+    if (nextConversationId !== state.conversationId) {
+      switchConversation().catch((error) => {
+        console.error("[CGQA] switch conversation failed", error);
+      });
+      return;
+    }
+
+    scheduleRestore();
+    capturePendingAssistantIfReady();
+    syncPageDecorations();
+  }
+
+  async function switchConversation() {
+    state.loadingConversation = true;
+    resetTransientState();
+    closeSidebar();
+    CGQASidebar.hideSelectionMenu();
+    CGQADom.clearRenderedMarks();
+    syncMainChatVisibility([]);
+
+    try {
+      await loadThreads();
+      scheduleRestore();
+      syncPageDecorations();
+    } finally {
+      state.loadingConversation = false;
+    }
+  }
+
+  function resetTransientState() {
+    state.pendingSelection = null;
+    state.pendingResponse = null;
+    clearTimeout(capturePendingAssistantIfReady.timer);
+  }
+
+  function handleMouseUp(event) {
+    if (isPluginUi(event.target)) {
+      return;
+    }
+
     setTimeout(() => {
       const selection = window.getSelection();
       const result = CGQADom.validateSelection(selection);
       if (!result.ok) {
         CGQASidebar.hideSelectionMenu();
+        if (selection && !selection.isCollapsed && result.reason) {
+          CGQASidebar.showToast(result.reason);
+        }
         return;
       }
 
       state.pendingSelection = result;
-      const rect = result.range.getBoundingClientRect();
-      CGQASidebar.showSelectionMenu(rect, createThreadFromSelection);
+      CGQASidebar.showSelectionMenu(result.range.getBoundingClientRect(), createThreadFromSelection);
     }, 0);
   }
 
-  async function createThreadFromSelection() {
-    const selection = state.pendingSelection;
-    CGQASidebar.hideSelectionMenu();
-    if (!selection || !selection.ok) {
+  function isPluginUi(target) {
+    return Boolean(target && target.closest && target.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast"));
+  }
+
+  function createThreadFromSelection() {
+    if (state.creatingThread) {
       return;
     }
 
-    if (selection.complex) {
-      CGQASidebar.showToast("当前选区包含公式或代码结构，将使用保守标记。");
-    }
+    state.creatingThread = true;
+    CGQASidebar.hideSelectionMenu();
 
+    try {
+      const selection = state.pendingSelection;
+      if (!selection || !selection.ok) {
+        return;
+      }
+
+      if (selection.complex) {
+        CGQASidebar.showToast("当前选区包含公式或代码结构，将使用保守标记。");
+      }
+
+      const thread = buildThread(selection);
+      registerThread(thread);
+      openThread(thread.threadId);
+      persistThread(thread);
+      renderThreadMark(thread, { notify: true });
+      clearCurrentSelection();
+      state.pendingSelection = null;
+    } catch (error) {
+      console.error("[CGQA] create thread failed", error);
+      CGQASidebar.showToast("创建批注失败，请刷新页面后重试。");
+    } finally {
+      state.creatingThread = false;
+    }
+  }
+
+  function buildThread(selection) {
     const now = Date.now();
     const quoteId = uid("quote");
     const threadId = uid("thread");
-    const thread = {
+    const sourceTurnId = CGQADom.getTurnId(selection.turn);
+    const sourceMessageId = CGQADom.getMessageId(selection.turn);
+    const quoteText = selection.exactText || selection.selectedText;
+
+    return {
       threadId,
       quoteId,
-      quoteText: selection.exactText || selection.selectedText,
+      quoteText,
       sourceConversationId: state.conversationId,
-      sourceTurnId: CGQADom.getTurnId(selection.turn),
-      sourceMessageId: CGQADom.getMessageId(selection.turn),
-      displayIndex: state.threads.length + 1,
+      sourceTurnId,
+      sourceMessageId,
+      displayIndex: getNextDisplayIndex(),
       anchor: {
         quoteId,
         sourceConversationId: state.conversationId,
-        sourceTurnId: CGQADom.getTurnId(selection.turn),
-        sourceMessageId: CGQADom.getMessageId(selection.turn),
+        sourceTurnId,
+        sourceMessageId,
         startOffset: selection.startOffset,
         endOffset: selection.endOffset,
-        exactText: selection.exactText || selection.selectedText,
+        exactText: quoteText,
         prefixText: selection.prefixText || "",
         suffixText: selection.suffixText || "",
         threadId
       },
       messages: [],
+      mainChatItems: [],
       createdAt: now,
       updatedAt: now
     };
+  }
 
+  function registerThread(thread) {
     state.threads.push(thread);
-    await CGQAStorage.saveThread(thread);
-    CGQADom.renderThreadMark(thread);
-    openThread(threadId);
-    window.getSelection().removeAllRanges();
+  }
+
+  function getNextDisplayIndex() {
+    return state.threads.reduce((max, thread) => {
+      return Math.max(max, Number(thread.displayIndex) || 0);
+    }, 0) + 1;
+  }
+
+  function persistThread(thread) {
+    CGQAStorage.saveThread(thread).catch((error) => {
+      console.error("[CGQA] save thread failed", error);
+      CGQASidebar.showToast("批注已打开，但本地保存失败。");
+    });
+  }
+
+  function renderThreadMark(thread, options = {}) {
+    try {
+      const rendered = CGQADom.renderThreadMark(thread);
+      if (!rendered && options.notify) {
+        CGQASidebar.showToast("已创建批注，但当前 DOM 无法安全渲染正文标记。");
+      }
+    } catch (error) {
+      console.error("[CGQA] render mark failed", error);
+      if (options.notify) {
+        CGQASidebar.showToast("已打开批注小窗，但正文标记渲染失败。");
+      }
+    }
+  }
+
+  function clearCurrentSelection() {
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+    }
   }
 
   function openThread(threadId) {
     const thread = getThread(threadId);
     if (!thread) {
+      console.warn("[CGQA] openThread missing thread", threadId);
       return;
     }
 
@@ -150,37 +309,53 @@
     CGQADom.setActiveMark(threadId);
     sidebar.render(thread);
     sidebar.focusInput();
+    syncPageDecorations();
   }
 
-  function onQuoteMarkClick(event) {
+  function handleQuoteMarkClick(event) {
     const path = event.composedPath ? event.composedPath() : [];
     const marks = path.filter((node) => node && node.classList && node.classList.contains("cgqa-quote-mark"));
     if (marks.length === 0) {
       return;
     }
 
-    const uniqueThreadIds = [...new Set(marks.map((mark) => mark.dataset.threadId).filter(Boolean))];
-    if (uniqueThreadIds.length === 0) {
+    const threadIds = [...new Set(marks.map((mark) => mark.dataset.threadId).filter(Boolean))];
+    if (threadIds.length === 0) {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
 
-    if (uniqueThreadIds.length === 1) {
-      openThread(uniqueThreadIds[0]);
+    if (threadIds.length === 1) {
+      openThread(threadIds[0]);
       return;
     }
 
-    const threads = uniqueThreadIds.map(getThread).filter(Boolean);
-    const target = marks[0];
-    CGQASidebar.showThreadChoiceMenu(target.getBoundingClientRect(), threads, openThread);
+    const threads = threadIds.map(getThread).filter(Boolean);
+    CGQASidebar.showThreadChoiceMenu(marks[0].getBoundingClientRect(), threads, openThread);
   }
 
   function closeSidebar() {
     state.activeThreadId = "";
     CGQADom.setActiveMark("");
     sidebar.render(null);
+    syncPageDecorations();
+  }
+
+  function togglePanel() {
+    if (sidebar.isOpen && sidebar.isOpen()) {
+      closeSidebar();
+      return;
+    }
+
+    const latest = state.threads[state.threads.length - 1];
+    if (latest) {
+      openThread(latest.threadId);
+      return;
+    }
+
+    sidebar.renderHelp();
   }
 
   function getThread(threadId) {
@@ -188,18 +363,42 @@
   }
 
   async function saveAndRenderThread(thread) {
-    await CGQAStorage.saveThread(thread);
+    try {
+      const savedThread = await CGQAStorage.saveThread(thread);
+      replaceThread(savedThread);
+      renderSavedThread(savedThread);
+      return savedThread;
+    } catch (error) {
+      console.error("[CGQA] save thread failed", error);
+      CGQASidebar.showToast("本地保存失败，本次批注仍会保留在当前页面。");
+      replaceThread(thread);
+      renderSavedThread(thread);
+      return thread;
+    }
+  }
+
+  function replaceThread(nextThread) {
+    const index = state.threads.findIndex((thread) => thread.threadId === nextThread.threadId);
+    if (index >= 0) {
+      state.threads[index] = nextThread;
+      return;
+    }
+    state.threads.push(nextThread);
+  }
+
+  function renderSavedThread(thread) {
     CGQADom.updateMarkChip(thread);
     if (thread.threadId === state.activeThreadId) {
       sidebar.render(thread);
     }
   }
 
-  function buildPrompt(thread, question) {
+  function buildPrompt(thread, question, promptToken) {
     return [
       `围绕 引用 ${thread.displayIndex} 的批注提问`,
       "",
       "你正在回答用户围绕某段引用的追问。请只回答用户问题，不要复述这段系统说明。",
+      "请不要在回答中提及或输出追踪标记。",
       "",
       "<quote>",
       thread.quoteText,
@@ -207,7 +406,11 @@
       "",
       "<user_question>",
       question,
-      "</user_question>"
+      "</user_question>",
+      "",
+      "<tracking_token>",
+      promptToken,
+      "</tracking_token>"
     ].join("\n");
   }
 
@@ -217,6 +420,15 @@
     if (!thread || !question) {
       return;
     }
+    if (state.pendingResponse || hasGeneratingMessage(thread)) {
+      CGQASidebar.showToast("上一条追问仍在生成中，请稍后再发。");
+      renderSavedThread(thread);
+      sidebar.focusInput();
+      return;
+    }
+
+    const mainChatItem = createMainChatItem();
+    thread.mainChatItems = [...getMainChatItems(thread), mainChatItem];
 
     const userMessage = {
       role: "user",
@@ -232,20 +444,94 @@
     };
     thread.messages.push(userMessage, assistantMessage);
     await saveAndRenderThread(thread);
+    syncPageDecorations();
 
-    state.pendingResponse = {
-      threadId: thread.threadId,
-      knownMessageIds: new Set(CGQADom.getAssistantMessageRecords().map((record) => record.messageId).filter(Boolean))
-    };
+    state.pendingResponse = createResponseTracker(thread.threadId, mainChatItem.promptToken);
+
     try {
-      await CGQADom.submitPrompt(buildPrompt(thread, question));
+      await CGQADom.submitPrompt(buildPrompt(thread, question, mainChatItem.promptToken));
+      syncPageDecorations();
     } catch (error) {
       state.pendingResponse = null;
       assistantMessage.content = error.message || "发送失败。";
       assistantMessage.status = "failed";
       await saveAndRenderThread(thread);
+      syncPageDecorations();
       CGQASidebar.showToast(assistantMessage.content);
     }
+  }
+
+  function hasGeneratingMessage(thread) {
+    return (thread.messages || []).some((message) => message.role === "assistant" && message.status === "generating");
+  }
+
+  function createMainChatItem() {
+    return {
+      promptToken: `${PROMPT_TOKEN_PREFIX}:${uid("prompt")}`,
+      createdAt: Date.now()
+    };
+  }
+
+  function getMainChatItems(thread) {
+    if (!Array.isArray(thread && thread.mainChatItems)) {
+      return [];
+    }
+    return thread.mainChatItems.filter((item) => item && typeof item.promptToken === "string" && item.promptToken);
+  }
+
+  function getMainChatHideTargets() {
+    const targets = [];
+    state.threads.forEach((thread) => {
+      getMainChatItems(thread).forEach((item) => {
+        if (item && item.promptToken) {
+          targets.push({
+            threadId: thread.threadId,
+            promptToken: item.promptToken
+          });
+        }
+      });
+    });
+    return targets;
+  }
+
+  function syncMainChatVisibility(targets = getMainChatHideTargets()) {
+    if (!CGQADom.syncHiddenMainTurns) {
+      return;
+    }
+    CGQADom.syncHiddenMainTurns(targets);
+  }
+
+  function syncMainComposerVisibility() {
+    if (!CGQADom.setMainComposerHidden) {
+      return;
+    }
+    CGQADom.setMainComposerHidden(Boolean(state.activeThreadId));
+  }
+
+  function syncNativeGenerationControlsVisibility() {
+    if (!CGQADom.setNativeGenerationControlsHidden) {
+      return;
+    }
+    CGQADom.setNativeGenerationControlsHidden(Boolean(state.activeThreadId));
+  }
+
+  function syncPageDecorations() {
+    syncMainChatVisibility();
+    syncMainComposerVisibility();
+    syncNativeGenerationControlsVisibility();
+  }
+
+  function createResponseTracker(threadId, promptToken) {
+    const baselineRecords = CGQADom.getAssistantMessageRecords();
+    return {
+      threadId,
+      promptToken,
+      baselineCount: baselineRecords.length,
+      knownSignatures: new Set(baselineRecords.map(getAssistantRecordSignature)),
+      candidateSignature: "",
+      startedAt: Date.now(),
+      lastText: ""
+    };
   }
 
   function capturePendingAssistantIfReady() {
@@ -255,23 +541,38 @@
 
     const thread = getThread(state.pendingResponse.threadId);
     if (!thread) {
+      state.pendingResponse = null;
       return;
     }
-    const generating = [...thread.messages].reverse().find((message) => message.role === "assistant" && message.status === "generating");
+
+    const generating = [...thread.messages].reverse().find((message) => {
+      return message.role === "assistant" && message.status === "generating";
+    });
     if (!generating) {
       return;
     }
 
-    const newRecord = CGQADom.getAssistantMessageRecords().find((record) => {
-      return record.messageId && !state.pendingResponse.knownMessageIds.has(record.messageId);
-    });
+    if (Date.now() - state.pendingResponse.startedAt > RESPONSE_TIMEOUT_MS) {
+      generating.content = generating.content === "生成中..." ? "回答等待超时，请在主聊天中查看结果。" : generating.content;
+      generating.status = "failed";
+      state.pendingResponse = null;
+      saveAndRenderThread(thread).then(syncPageDecorations).catch((error) => {
+        console.error("[CGQA] save timeout state failed", error);
+      });
+      return;
+    }
+
+    const newRecord = findPendingAssistantRecord(thread);
     if (!newRecord || !newRecord.text) {
       return;
     }
 
+    const signature = getAssistantRecordSignature(newRecord);
+    state.pendingResponse.candidateSignature = signature;
+    state.pendingResponse.lastText = newRecord.text;
     clearTimeout(capturePendingAssistantIfReady.timer);
     capturePendingAssistantIfReady.timer = setTimeout(async () => {
-      const latest = CGQADom.getAssistantMessageRecords().find((record) => record.messageId === newRecord.messageId);
+      const latest = findAssistantRecordBySignature(signature) || findPendingAssistantRecord(thread);
       const text = latest ? latest.text : newRecord.text;
       if (!text || text === generating.content || text === thread.quoteText) {
         return;
@@ -280,7 +581,58 @@
       generating.status = "completed";
       state.pendingResponse = null;
       await saveAndRenderThread(thread);
-    }, 1200);
+      syncPageDecorations();
+    }, RESPONSE_STABLE_DELAY_MS);
+  }
+
+  function findPendingAssistantRecord(thread) {
+    const records = CGQADom.getAssistantMessageRecords();
+    const tracker = state.pendingResponse;
+    if (!tracker) {
+      return null;
+    }
+
+    const explicitNewRecord = records.find((record) => {
+      return record.text
+        && !tracker.knownSignatures.has(getAssistantRecordSignature(record))
+        && isUsableAssistantAnswer(record.text, thread);
+    });
+    if (explicitNewRecord) {
+      return explicitNewRecord;
+    }
+
+    if (records.length > tracker.baselineCount) {
+      const appendedRecord = records[records.length - 1];
+      if (appendedRecord && appendedRecord.text && isUsableAssistantAnswer(appendedRecord.text, thread)) {
+        return appendedRecord;
+      }
+    }
+
+    return null;
+  }
+
+  function findAssistantRecordBySignature(signature) {
+    return CGQADom.getAssistantMessageRecords().find((record) => {
+      return getAssistantRecordSignature(record) === signature;
+    });
+  }
+
+  function getAssistantRecordSignature(record) {
+    if (record.messageId) {
+      return `message:${record.messageId}`;
+    }
+    if (record.turnId) {
+      return `turn:${record.turnId}`;
+    }
+    return `index:${record.index}`;
+  }
+
+  function isUsableAssistantAnswer(text, thread) {
+    const normalized = (text || "").trim();
+    if (!normalized || normalized === "生成中..." || normalized === thread.quoteText) {
+      return false;
+    }
+    return true;
   }
 
   async function deleteActiveThread() {
@@ -290,7 +642,12 @@
     }
 
     state.threads = state.threads.filter((thread) => thread.threadId !== threadId);
+    if (state.pendingResponse && state.pendingResponse.threadId === threadId) {
+      state.pendingResponse = null;
+      clearTimeout(capturePendingAssistantIfReady.timer);
+    }
     await CGQAStorage.deleteThread(state.conversationId, threadId);
+    syncMainChatVisibility();
     closeSidebar();
     scheduleRestore();
   }
@@ -298,6 +655,8 @@
   async function clearConversation() {
     await CGQAStorage.clearConversation(state.conversationId);
     state.threads = [];
+    resetTransientState();
+    syncMainChatVisibility();
     closeSidebar();
     CGQADom.clearRenderedMarks();
     CGQASidebar.showToast("已清除当前会话的批注引用。");
@@ -308,43 +667,50 @@
     state.restoreTimer = setTimeout(() => {
       state.restoring = true;
       CGQADom.clearRenderedMarks();
-      state.threads.forEach((thread) => CGQADom.renderThreadMark(thread));
+      state.threads.forEach((thread) => renderThreadMark(thread));
       if (state.activeThreadId) {
         CGQADom.setActiveMark(state.activeThreadId);
       }
+      syncPageDecorations();
       setTimeout(() => {
         state.restoring = false;
       }, 0);
     }, 250);
   }
 
-  function foldPluginPrompts() {
-    CGQADom.getAllTurns()
-      .filter((turn) => turn.getAttribute("data-turn") === "user" && !turn.dataset.cgqaFolded)
-      .forEach((turn) => {
-        const text = turn.textContent || "";
-        const match = text.match(/围绕 引用 (\d+) 的批注提问/);
-        if (!match) {
-          return;
-        }
-
-        const content = turn.querySelector("[data-testid='collapsible-user-message-content'], .whitespace-pre-wrap") || turn;
-        const details = document.createElement("details");
-        details.className = "cgqa-folded-prompt";
-        const summary = document.createElement("summary");
-        summary.textContent = `围绕 引用 ${match[1]} 的批注提问 - 已收纳到右侧小窗`;
-        const pre = document.createElement("pre");
-        pre.textContent = text;
-        details.append(summary, pre);
-        content.textContent = "";
-        content.append(details);
-        turn.dataset.cgqaFolded = "true";
-      });
+  function destroy() {
+    clearTimeout(state.restoreTimer);
+    clearTimeout(capturePendingAssistantIfReady.timer);
+    if (state.observer) {
+      state.observer.disconnect();
+      state.observer = null;
+    }
+    state.cleanupTasks.splice(0).forEach((cleanup) => cleanup());
+    CGQASidebar.hideSelectionMenu();
+    if (sidebar && typeof sidebar.destroy === "function") {
+      sidebar.destroy();
+    } else if (sidebar) {
+      sidebar.render(null);
+    }
+    if (CGQADom.syncHiddenMainTurns) {
+      CGQADom.syncHiddenMainTurns([]);
+    }
+    if (CGQADom.setMainComposerHidden) {
+      CGQADom.setMainComposerHidden(false);
+    }
+    if (CGQADom.setNativeGenerationControlsHidden) {
+      CGQADom.setNativeGenerationControlsHidden(false);
+    }
   }
 
-  globalThis.CGQAApp = {
-    openThread
+  globalThis[RUNTIME_KEY] = {
+    version: CONTENT_VERSION,
+    destroy,
+    openThread,
+    togglePanel
   };
+  globalThis.CGQAApp = globalThis[RUNTIME_KEY];
+  globalThis.CGQAContentVersion = CONTENT_VERSION;
 
   init().catch((error) => {
     console.error("[CGQA] init failed", error);

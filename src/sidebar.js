@@ -1,6 +1,14 @@
 (function () {
   "use strict";
 
+  const PANEL_POSITION_KEY = "cgqa:panel-position";
+  const PANEL_MARGIN = 12;
+  const PANEL_DEFAULT_RIGHT = 28;
+  const PANEL_DEFAULT_TOP = 140;
+  const INPUT_MAX_HEIGHT = 96;
+
+  let panelPosition = readPanelPosition();
+
   function createElement(tag, className, text) {
     const element = document.createElement(tag);
     if (className) {
@@ -12,37 +20,165 @@
     return element;
   }
 
+  function appendOverlayRoot(node) {
+    (document.body || document.documentElement).appendChild(node);
+  }
+
+  function removePanel() {
+    document.querySelectorAll(".cgqa-root").forEach((node) => node.remove());
+  }
+
+  function applyPanelStyle(panel) {
+    panel.style.cssText = [
+      "all: initial !important",
+      "box-sizing: border-box !important",
+      "position: fixed !important",
+      "top: 0 !important",
+      "left: 0 !important",
+      "right: auto !important",
+      "z-index: 2147483647 !important",
+      "display: flex !important",
+      "flex-direction: column !important",
+      "width: min(408px, calc(100vw - 24px)) !important",
+      "max-height: min(632px, calc(100vh - 48px)) !important",
+      "overflow: hidden !important",
+      "visibility: visible !important",
+      "opacity: 1 !important",
+      "pointer-events: auto !important",
+      "color: #1f2933 !important",
+      "background: rgba(255,255,255,0.97) !important",
+      "border: 1px solid rgba(229,231,235,0.95) !important",
+      "border-radius: 22px !important",
+      "box-shadow: 0 20px 54px rgba(15,23,42,0.14), 0 4px 14px rgba(15,23,42,0.08) !important",
+      "font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important"
+    ].join(";");
+  }
+
   function buildSidebar(callbacks) {
-    const root = createElement("aside", "cgqa-root");
-    root.hidden = true;
+    let root = null;
+    let input = null;
+
+    function render(thread) {
+      if (!thread) {
+        removePanel();
+        root = null;
+        input = null;
+        return;
+      }
+
+      root = createPanel(callbacks, thread);
+      input = root.querySelector(".cgqa-input");
+      syncPanelToViewport(root);
+    }
+
+    function renderHelp() {
+      root = createPanel(callbacks, {
+        displayIndex: "",
+        quoteText: "在 ChatGPT 的回复正文里划选文字，然后点击浮动的“批注”按钮。创建后，同一引用的追问会保存在这里。",
+        messages: [],
+        help: true
+      });
+      input = root.querySelector(".cgqa-input");
+      syncPanelToViewport(root);
+      if (input) {
+        input.disabled = true;
+      }
+    }
+
+    function focusInput() {
+      if (!input) {
+        return;
+      }
+      if (root && root.dataset.cgqaInputDisabled === "true") {
+        return;
+      }
+      input.disabled = false;
+      input.focus();
+    }
+
+    function isOpen() {
+      return Boolean(root && root.isConnected);
+    }
+
+    function handleResize() {
+      if (root && root.isConnected) {
+        syncPanelToViewport(root);
+      }
+    }
+
+    function destroy() {
+      window.removeEventListener("resize", handleResize);
+      removePanel();
+      root = null;
+      input = null;
+    }
+
+    window.addEventListener("resize", handleResize);
+
+    return { render, renderHelp, focusInput, isOpen, destroy };
+  }
+
+  function createPanel(callbacks, thread) {
+    removePanel();
+
+    const panel = createElement("aside", "cgqa-root is-open");
+    panel.id = "cgqa-root";
+    panel.setAttribute("aria-live", "polite");
+    applyPanelStyle(panel);
+    const inputDisabled = Boolean(thread.help || hasGeneratingMessage(thread));
+    panel.dataset.cgqaInputDisabled = inputDisabled ? "true" : "false";
 
     const header = createElement("header", "cgqa-panel-header");
     const titleWrap = createElement("div", "cgqa-panel-title-wrap");
-    const title = createElement("h2", "cgqa-panel-title", "引用");
-    const subtitle = createElement("div", "cgqa-panel-subtitle", "围绕该引用继续提问");
-    const close = createElement("button", "cgqa-icon-button", "x");
+    const title = createElement("h2", "cgqa-panel-title", thread.help ? "批注引用" : `引用 ${thread.displayIndex}`);
+    const subtitle = createElement("div", "cgqa-panel-subtitle", thread.help ? "先选择一段 ChatGPT 回复" : "围绕该引用继续提问");
+    const close = createElement("button", "cgqa-icon-button", "×");
     close.type = "button";
     close.title = "关闭";
     close.addEventListener("click", () => callbacks.onClose());
     titleWrap.append(title, subtitle);
     header.append(titleWrap, close);
+    bindPanelDrag(panel, header);
 
-    const quote = createElement("blockquote", "cgqa-quote-preview");
+    const quote = createElement("blockquote", "cgqa-quote-preview", thread.quoteText || "");
+    quote.hidden = Boolean(thread.help);
     const messages = createElement("div", "cgqa-messages");
+    if (thread.help) {
+      messages.append(createElement("div", "cgqa-empty", "当前会话还没有批注引用。"));
+    } else if (!thread.messages || thread.messages.length === 0) {
+      messages.append(createElement("div", "cgqa-empty", "还没有围绕这个引用的追问。"));
+    } else {
+      thread.messages.forEach((message) => messages.append(renderMessage(message)));
+    }
 
     const footer = createElement("footer", "cgqa-panel-footer");
     const inputRow = createElement("div", "cgqa-input-row");
     const input = createElement("textarea", "cgqa-input");
     input.placeholder = "继续追问这个引用...";
     input.rows = 1;
+    input.disabled = inputDisabled;
     const send = createElement("button", "cgqa-send-button", "↑");
     send.type = "button";
     send.title = "发送";
-    send.addEventListener("click", () => callbacks.onSend(input.value));
+    send.disabled = true;
+    const submitQuestion = () => {
+      if (!canSubmitInput(input, inputDisabled)) {
+        updateSendState(input, send, inputDisabled);
+        return;
+      }
+      send.disabled = true;
+      input.disabled = true;
+      callbacks.onSend(input.value);
+    };
+    send.addEventListener("click", submitQuestion);
+    input.addEventListener("input", () => {
+      autoResizeInput(input);
+      updateSendState(input, send, inputDisabled);
+    });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        callbacks.onSend(input.value);
+        submitQuestion();
       }
     });
     inputRow.append(input, send);
@@ -56,50 +192,199 @@
     clearConversation.addEventListener("click", () => callbacks.onClearConversation());
     actions.append(deleteThread, clearConversation);
     footer.append(inputRow, actions);
-    root.append(header, quote, messages, footer);
-    document.documentElement.appendChild(root);
 
-    function render(thread) {
-      if (!thread) {
-        root.hidden = true;
+    panel.append(header, quote, messages, footer);
+    appendOverlayRoot(panel);
+    autoResizeInput(input);
+    updateSendState(input, send, inputDisabled);
+    messages.scrollTop = messages.scrollHeight;
+    return panel;
+  }
+
+  function canSubmitInput(input, inputDisabled) {
+    return Boolean(input && !inputDisabled && !input.disabled && input.value.trim());
+  }
+
+  function updateSendState(input, send, inputDisabled) {
+    if (!send) {
+      return;
+    }
+    send.disabled = !canSubmitInput(input, inputDisabled);
+  }
+
+  function autoResizeInput(input) {
+    if (!input) {
+      return;
+    }
+    input.style.height = "auto";
+    const nextHeight = Math.min(input.scrollHeight, INPUT_MAX_HEIGHT);
+    input.style.height = `${nextHeight}px`;
+    input.style.overflowY = input.scrollHeight > INPUT_MAX_HEIGHT ? "auto" : "hidden";
+  }
+
+  function bindPanelDrag(panel, handle) {
+    handle.classList.add("cgqa-panel-drag-handle");
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || isInteractiveDragTarget(event.target)) {
         return;
       }
 
-      root.hidden = false;
-      title.textContent = `引用 ${thread.displayIndex}`;
-      quote.textContent = thread.quoteText || "";
-      input.value = "";
-      messages.innerHTML = "";
+      const rect = panel.getBoundingClientRect();
+      const pointerId = event.pointerId;
+      const offsetX = event.clientX - rect.left;
+      const offsetY = event.clientY - rect.top;
 
-      if (!thread.messages || thread.messages.length === 0) {
-        messages.append(createElement("div", "cgqa-empty", "还没有围绕这个引用的追问。"));
-      } else {
-        thread.messages.forEach((message) => messages.append(renderMessage(message)));
+      panel.classList.add("is-dragging");
+      handle.setPointerCapture(pointerId);
+
+      const move = (moveEvent) => {
+        if (moveEvent.pointerId !== pointerId) {
+          return;
+        }
+        const nextPosition = clampPanelPosition(panel, {
+          x: moveEvent.clientX - offsetX,
+          y: moveEvent.clientY - offsetY
+        });
+        panelPosition = nextPosition;
+        applyPanelPosition(panel, nextPosition);
+      };
+
+      const stop = (stopEvent) => {
+        if (stopEvent.pointerId !== pointerId) {
+          return;
+        }
+        panel.classList.remove("is-dragging");
+        savePanelPosition(panelPosition);
+        if (handle.hasPointerCapture(pointerId)) {
+          handle.releasePointerCapture(pointerId);
+        }
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+      };
+
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+      event.preventDefault();
+    });
+  }
+
+  function isInteractiveDragTarget(target) {
+    return Boolean(target && target.closest && target.closest("button, input, textarea, select, a, [contenteditable='true']"));
+  }
+
+  function syncPanelToViewport(panel) {
+    const nextPosition = clampPanelPosition(panel, panelPosition || getDefaultPanelPosition(panel));
+    panelPosition = nextPosition;
+    applyPanelPosition(panel, nextPosition);
+  }
+
+  function getDefaultPanelPosition(panel) {
+    const size = getPanelSize(panel);
+    return {
+      x: window.innerWidth - size.width - PANEL_DEFAULT_RIGHT,
+      y: PANEL_DEFAULT_TOP
+    };
+  }
+
+  function getPanelSize(panel) {
+    const rect = panel.getBoundingClientRect();
+    return {
+      width: rect.width || Math.min(408, window.innerWidth - PANEL_MARGIN * 2),
+      height: rect.height || Math.min(632, window.innerHeight - PANEL_MARGIN * 2)
+    };
+  }
+
+  function clampPanelPosition(panel, position) {
+    const size = getPanelSize(panel);
+    const maxX = Math.max(PANEL_MARGIN, window.innerWidth - size.width - PANEL_MARGIN);
+    const maxY = Math.max(PANEL_MARGIN, window.innerHeight - size.height - PANEL_MARGIN);
+    return {
+      x: clamp(Number(position && position.x), PANEL_MARGIN, maxX),
+      y: clamp(Number(position && position.y), PANEL_MARGIN, maxY)
+    };
+  }
+
+  function clamp(value, min, max) {
+    if (!Number.isFinite(value)) {
+      return min;
+    }
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function applyPanelPosition(panel, position) {
+    panel.style.setProperty("left", `${Math.round(position.x)}px`, "important");
+    panel.style.setProperty("top", `${Math.round(position.y)}px`, "important");
+    panel.style.setProperty("right", "auto", "important");
+  }
+
+  function readPanelPosition() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PANEL_POSITION_KEY) || "null");
+      if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+        return parsed;
       }
-
-      messages.scrollTop = messages.scrollHeight;
+    } catch (_error) {
+      // Ignore invalid saved positions.
     }
+    return null;
+  }
 
-    function focusInput() {
-      input.focus();
+  function savePanelPosition(position) {
+    if (!position) {
+      return;
     }
+    try {
+      localStorage.setItem(PANEL_POSITION_KEY, JSON.stringify(position));
+    } catch (_error) {
+      // Position persistence is a convenience; dragging should still work.
+    }
+  }
 
-    return { render, focusInput, root };
+  function hasGeneratingMessage(thread) {
+    return Boolean(thread && Array.isArray(thread.messages) && thread.messages.some((message) => {
+      return message.role === "assistant" && message.status === "generating";
+    }));
   }
 
   function renderMessage(message) {
     const item = createElement("article", `cgqa-message cgqa-message-${message.role}`);
+    const content = createElement("div", "cgqa-message-content");
+    const labelRow = createElement("div", "cgqa-message-label-row");
     const meta = createElement("div", "cgqa-message-meta", message.role === "user" ? "你" : "ChatGPT");
-    const body = createElement("div", "cgqa-message-body");
-    body.textContent = message.content || "";
+    const body = createElement("div", "cgqa-message-body", message.content || "");
+    const createdAt = getValidDate(message.createdAt);
+    const time = createElement("time", "cgqa-message-time", formatMessageTime(createdAt));
+    if (createdAt) {
+      time.dateTime = createdAt.toISOString();
+    }
     if (message.status === "generating") {
       body.classList.add("is-generating");
     }
     if (message.status === "failed") {
       body.classList.add("is-failed");
     }
-    item.append(meta, body);
+    labelRow.append(meta);
+    body.append(time);
+    content.append(labelRow, body);
+    item.append(content);
     return item;
+  }
+
+  function getValidDate(timestamp) {
+    if (!timestamp) {
+      return null;
+    }
+    const date = new Date(timestamp);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function formatMessageTime(date) {
+    if (!date) {
+      return "";
+    }
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   function showSelectionMenu(rect, onAnnotate) {
@@ -107,13 +392,19 @@
     const menu = createElement("div", "cgqa-selection-menu");
     const button = createElement("button", "", "批注");
     button.type = "button";
-    button.addEventListener("mousedown", (event) => event.preventDefault());
-    button.addEventListener("click", (event) => {
+    const submit = (event) => {
       event.preventDefault();
+      event.stopPropagation();
+      if (menu.dataset.submitted === "true") {
+        return;
+      }
+      menu.dataset.submitted = "true";
       onAnnotate();
-    });
+    };
+    button.addEventListener("pointerdown", submit);
+    button.addEventListener("click", submit);
     menu.append(button);
-    document.documentElement.appendChild(menu);
+    appendOverlayRoot(menu);
 
     const top = Math.max(8, window.scrollY + rect.top - menu.offsetHeight - 10);
     const left = Math.min(window.scrollX + rect.left, window.scrollX + window.innerWidth - menu.offsetWidth - 12);
@@ -138,7 +429,7 @@
       });
       menu.append(button);
     });
-    document.documentElement.appendChild(menu);
+    appendOverlayRoot(menu);
 
     const top = Math.min(window.scrollY + rect.bottom + 8, window.scrollY + window.innerHeight - menu.offsetHeight - 12);
     const left = Math.min(window.scrollX + rect.left, window.scrollX + window.innerWidth - menu.offsetWidth - 12);
@@ -150,7 +441,7 @@
     let toast = document.querySelector(".cgqa-toast");
     if (!toast) {
       toast = createElement("div", "cgqa-toast");
-      document.documentElement.appendChild(toast);
+      appendOverlayRoot(toast);
     }
     toast.textContent = message;
     toast.classList.add("is-visible");
