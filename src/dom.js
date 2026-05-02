@@ -176,14 +176,13 @@
 
   function getReadableText(root) {
     const clone = root.cloneNode(true);
-    clone.querySelectorAll(`${MARK_SELECTOR} .cgqa-quote-chip`).forEach((node) => node.remove());
-    clone.querySelectorAll(".katex").forEach((node) => {
-      const annotation = node.querySelector("annotation[encoding='application/x-tex']");
-      if (annotation) {
-        node.textContent = annotation.textContent || node.textContent || "";
-      }
-    });
+    prepareReadableClone(clone);
     return normalizeText(clone.innerText || clone.textContent || "");
+  }
+
+  function prepareReadableClone(root) {
+    removeNonContentNodes(root);
+    normalizeKatexNodes(root, { keepFallbackText: true });
   }
 
   function getSanitizedHtml(root) {
@@ -201,6 +200,12 @@
   }
 
   function prepareSnapshotClone(root) {
+    removeNonContentNodes(root);
+    root.querySelectorAll(MARK_SELECTOR).forEach((node) => unwrapElement(node));
+    normalizeKatexNodes(root, { keepFallbackText: false });
+  }
+
+  function removeNonContentNodes(root) {
     root.querySelectorAll([
       ".cgqa-quote-chip",
       "button",
@@ -217,12 +222,13 @@
       "[data-testid*='feedback']",
       "[data-testid*='share']"
     ].join(",")).forEach((node) => node.remove());
-    root.querySelectorAll(MARK_SELECTOR).forEach((node) => unwrapElement(node));
+  }
 
+  function normalizeKatexNodes(root, options = {}) {
     root.querySelectorAll(".katex").forEach((node) => {
       const annotation = node.querySelector("annotation[encoding='application/x-tex']");
       if (annotation) {
-        node.textContent = annotation.textContent || "";
+        node.textContent = annotation.textContent || (options.keepFallbackText ? node.textContent || "" : "");
       }
     });
   }
@@ -744,15 +750,10 @@
   }
 
   function getAllTurns() {
-    const primary = Array.from(document.querySelectorAll("section[data-testid^='conversation-turn-'][data-turn], section[data-turn]"));
-    if (primary.length > 0) {
-      return primary;
-    }
-
-    const fallback = Array.from(document.querySelectorAll("[data-message-author-role='user'], [data-message-author-role='assistant']")).map((node) => {
-      return node.closest("section[data-turn], [data-testid^='conversation-turn-']") || node;
-    });
-    return Array.from(new Set(fallback));
+    const sectionTurns = Array.from(document.querySelectorAll("section[data-testid^='conversation-turn-'][data-turn], section[data-turn]"));
+    const messageTurns = Array.from(document.querySelectorAll("[data-message-author-role='user'], [data-message-author-role='assistant']"))
+      .map(getTurnContainerForMessageNode);
+    return sortElementsByDocumentOrder(uniqueElements([...sectionTurns, ...messageTurns]));
   }
 
   function getTurnText(turn) {
@@ -769,31 +770,47 @@
     return getAllTurns().map((turn, index) => {
       const role = getTurnRole(turn);
       const message = getMessageNodeByRole(turn, role);
+      const markdown = role === "assistant" ? getMarkdownNode(turn) : null;
       return {
         index,
         turn,
         role,
         turnId: getTurnId(turn),
         messageId: message ? message.getAttribute("data-message-id") || "" : "",
-        text: getTurnText(turn)
+        text: getTurnText(turn),
+        html: markdown ? getSanitizedHtml(markdown) : "",
+        contentFormat: markdown ? "html" : "text"
       };
     }).filter((record) => record.role && record.turn);
   }
 
   function getAssistantTurns() {
-    const turns = Array.from(document.querySelectorAll("section[data-turn='assistant']"));
-    if (turns.length > 0) {
-      return turns;
-    }
-    return Array.from(document.querySelectorAll("[data-message-author-role='assistant']"));
+    const sectionTurns = Array.from(document.querySelectorAll("section[data-turn='assistant']"));
+    const messageTurns = Array.from(document.querySelectorAll("[data-message-author-role='assistant']"))
+      .map(getTurnContainerForMessageNode);
+    return sortElementsByDocumentOrder(uniqueElements([...sectionTurns, ...messageTurns]));
   }
 
   function getUserTurnCount() {
-    const turns = document.querySelectorAll("section[data-turn='user']");
-    if (turns.length > 0) {
-      return turns.length;
-    }
-    return document.querySelectorAll("[data-message-author-role='user']").length;
+    return getAllTurns().filter((turn) => getTurnRole(turn) === "user").length;
+  }
+
+  function getTurnContainerForMessageNode(node) {
+    return node.closest("section[data-turn], section[data-testid^='conversation-turn-'], [data-testid^='conversation-turn-']")
+      || node;
+  }
+
+  function uniqueElements(elements) {
+    return Array.from(new Set(elements.filter(Boolean)));
+  }
+
+  function sortElementsByDocumentOrder(elements) {
+    return elements.sort((a, b) => {
+      if (a === b) {
+        return 0;
+      }
+      return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1;
+    });
   }
 
   function getAssistantMessageRecords() {
@@ -1145,20 +1162,28 @@
     const button = await waitForSendButton({ hasPromptText: Boolean(text && text.trim()) });
     if (button) {
       clickElement(button);
-      if (await waitForSubmissionStarted(initialUserTurnCount)) {
+      if (await waitForSubmissionStarted(initialUserTurnCount, text, 4200)) {
+        blurActiveElement();
+        return;
+      }
+      if (!shouldRetrySubmission(text)) {
         blurActiveElement();
         return;
       }
     }
 
     pressEnterOnPrompt();
-    if (await waitForSubmissionStarted(initialUserTurnCount)) {
+    if (await waitForSubmissionStarted(initialUserTurnCount, text, 2200)) {
+      blurActiveElement();
+      return;
+    }
+    if (!shouldRetrySubmission(text)) {
       blurActiveElement();
       return;
     }
 
     submitComposerForm();
-    if (await waitForSubmissionStarted(initialUserTurnCount)) {
+    if (await waitForSubmissionStarted(initialUserTurnCount, text, 2200)) {
       blurActiveElement();
       return;
     }
@@ -1182,7 +1207,6 @@
     element.dispatchEvent(new PointerEvent("pointerup", { ...eventInit, pointerType: "mouse" }));
     element.dispatchEvent(new MouseEvent("mouseup", eventInit));
     element.dispatchEvent(new MouseEvent("click", eventInit));
-    element.click();
   }
 
   function pressEnterOnPrompt() {
@@ -1221,15 +1245,48 @@
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   }
 
-  async function waitForSubmissionStarted(initialUserTurnCount) {
+  async function waitForSubmissionStarted(initialUserTurnCount, promptText, timeoutMs = 1800) {
     const startedAt = Date.now();
-    while (Date.now() - startedAt < 1800) {
-      if (getUserTurnCount() > initialUserTurnCount || getPromptText().trim() === "") {
+    while (Date.now() - startedAt < timeoutMs) {
+      if (hasSubmissionStarted(initialUserTurnCount, promptText)) {
         return true;
       }
       await new Promise((resolve) => setTimeout(resolve, 120));
     }
     return false;
+  }
+
+  function hasSubmissionStarted(initialUserTurnCount, promptText) {
+    if (getUserTurnCount() > initialUserTurnCount || getPromptText().trim() === "") {
+      return true;
+    }
+
+    const trackingToken = extractTrackingToken(promptText);
+    if (trackingToken && getAllTurnRecords().some((record) => {
+      return record.role === "user" && record.text.includes(trackingToken);
+    })) {
+      return true;
+    }
+
+    return getNativeGenerationControlCandidates().length > 0;
+  }
+
+  function shouldRetrySubmission(promptText) {
+    if (hasSubmissionStarted(getUserTurnCount(), promptText)) {
+      return false;
+    }
+
+    const currentPrompt = getPromptText().trim();
+    if (!currentPrompt || currentPrompt !== String(promptText || "").trim()) {
+      return false;
+    }
+
+    return Boolean(findSendButton({ hasPromptText: true }));
+  }
+
+  function extractTrackingToken(text) {
+    const match = String(text || "").match(/\bCGQA_PROMPT:[\w:-]+/);
+    return match ? match[0] : "";
   }
 
   function blurActiveElement() {
