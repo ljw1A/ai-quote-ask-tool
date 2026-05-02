@@ -6,8 +6,12 @@
   const PANEL_DEFAULT_RIGHT = 28;
   const PANEL_DEFAULT_TOP = 140;
   const INPUT_MAX_HEIGHT = 96;
+  const OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS = 900;
+  const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
+  const ATTACHED_SELECTION_GROUP_CLASS = "cgqa-selection-button-group";
 
   let panelPosition = readPanelPosition();
+  let selectionAttachTimer = 0;
 
   function createElement(tag, className, text) {
     const element = document.createElement(tag);
@@ -18,6 +22,45 @@
       element.textContent = text;
     }
     return element;
+  }
+
+  function createSvgIcon(name, className = "cgqa-svg-icon") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", className);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+
+    getIconPaths(name).forEach((pathData) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", pathData);
+      svg.append(path);
+    });
+
+    return svg;
+  }
+
+  function getIconPaths(name) {
+    const icons = {
+      arrowUp: ["M12 19V5", "M5 12l7-7 7 7"],
+      message: [
+        "M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z",
+        "M8 9h8",
+        "M8 13h5"
+      ],
+      sparkles: [
+        "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z",
+        "M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z",
+        "M5 4l.7 1.8L7.5 6.5l-1.8.7L5 9l-.7-1.8-1.8-.7 1.8-.7L5 4z"
+      ]
+    };
+    return icons[name] || [];
   }
 
   function appendOverlayRoot(node) {
@@ -47,9 +90,9 @@
       "pointer-events: auto !important",
       "color: #1f2933 !important",
       "background: rgba(255,255,255,0.97) !important",
-      "border: 1px solid rgba(229,231,235,0.95) !important",
-      "border-radius: 22px !important",
-      "box-shadow: 0 20px 54px rgba(15,23,42,0.14), 0 4px 14px rgba(15,23,42,0.08) !important",
+      "border: 1px solid rgba(218,226,223,0.96) !important",
+      "border-radius: 24px !important",
+      "box-shadow: 0 26px 70px rgba(15,23,42,0.13), 0 12px 30px rgba(15,23,42,0.08), 0 2px 8px rgba(15,23,42,0.05) !important",
       "font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important"
     ].join(";");
   }
@@ -74,7 +117,7 @@
     function renderHelp() {
       root = createPanel(callbacks, {
         displayIndex: "",
-        quoteText: "在 ChatGPT 的回复正文里划选文字，然后点击浮动的“批注”按钮。创建后，同一引用的追问会保存在这里。",
+        quoteText: "在 ChatGPT 的回复正文里划选文字，然后点击工具条里的“提问”按钮。创建后，同一段内容的追问会保存在这里。",
         messages: [],
         help: true
       });
@@ -130,8 +173,8 @@
 
     const header = createElement("header", "cgqa-panel-header");
     const titleWrap = createElement("div", "cgqa-panel-title-wrap");
-    const title = createElement("h2", "cgqa-panel-title", thread.help ? "批注引用" : `引用 ${thread.displayIndex}`);
-    const subtitle = createElement("div", "cgqa-panel-subtitle", thread.help ? "先选择一段 ChatGPT 回复" : "围绕该引用继续提问");
+    const title = createElement("h2", "cgqa-panel-title", thread.help ? "批注提问" : `提问 ${thread.displayIndex}`);
+    const subtitle = createElement("div", "cgqa-panel-subtitle", thread.help ? "先选择一段 ChatGPT 回复" : "围绕该内容继续追问");
     const close = createElement("button", "cgqa-icon-button", "×");
     close.type = "button";
     close.title = "关闭";
@@ -144,9 +187,9 @@
     quote.hidden = Boolean(thread.help);
     const messages = createElement("div", "cgqa-messages");
     if (thread.help) {
-      messages.append(createElement("div", "cgqa-empty", "当前会话还没有批注引用。"));
+      messages.append(createElement("div", "cgqa-empty", "当前会话还没有批注提问。"));
     } else if (!thread.messages || thread.messages.length === 0) {
-      messages.append(createElement("div", "cgqa-empty", "还没有围绕这个引用的追问。"));
+      messages.append(createElement("div", "cgqa-empty", "还没有围绕这段内容的提问。"));
     } else {
       thread.messages.forEach((message) => messages.append(renderMessage(message)));
     }
@@ -154,13 +197,14 @@
     const footer = createElement("footer", "cgqa-panel-footer");
     const inputRow = createElement("div", "cgqa-input-row");
     const input = createElement("textarea", "cgqa-input");
-    input.placeholder = "继续追问这个引用...";
+    input.placeholder = "继续追问...";
     input.rows = 1;
     input.disabled = inputDisabled;
-    const send = createElement("button", "cgqa-send-button", "↑");
+    const send = createElement("button", "cgqa-send-button");
     send.type = "button";
     send.title = "发送";
     send.disabled = true;
+    send.append(createSvgIcon("arrowUp", "cgqa-svg-icon cgqa-send-icon"));
     const submitQuestion = () => {
       if (!canSubmitInput(input, inputDisabled)) {
         updateSendState(input, send, inputDisabled);
@@ -184,13 +228,10 @@
     inputRow.append(input, send);
 
     const actions = createElement("div", "cgqa-panel-actions");
-    const deleteThread = createElement("button", "cgqa-text-button", "删除引用");
-    const clearConversation = createElement("button", "cgqa-text-button", "清除当前会话");
+    const deleteThread = createElement("button", "cgqa-text-button", "删除提问");
     deleteThread.type = "button";
-    clearConversation.type = "button";
     deleteThread.addEventListener("click", () => callbacks.onDeleteThread());
-    clearConversation.addEventListener("click", () => callbacks.onClearConversation());
-    actions.append(deleteThread, clearConversation);
+    actions.append(deleteThread);
     footer.append(inputRow, actions);
 
     panel.append(header, quote, messages, footer);
@@ -353,7 +394,7 @@
     const content = createElement("div", "cgqa-message-content");
     const labelRow = createElement("div", "cgqa-message-label-row");
     const meta = createElement("div", "cgqa-message-meta", message.role === "user" ? "你" : "ChatGPT");
-    const body = createElement("div", "cgqa-message-body", message.content || "");
+    const body = createElement("div", "cgqa-message-body");
     const createdAt = getValidDate(message.createdAt);
     const time = createElement("time", "cgqa-message-time", formatMessageTime(createdAt));
     if (createdAt) {
@@ -365,11 +406,40 @@
     if (message.status === "failed") {
       body.classList.add("is-failed");
     }
+    renderMessageBody(body, message);
     labelRow.append(meta);
     body.append(time);
     content.append(labelRow, body);
     item.append(content);
     return item;
+  }
+
+  function renderMessageBody(body, message) {
+    const html = getRenderableMessageHtml(message);
+    if (html) {
+      const htmlBody = createElement("div", "cgqa-message-html");
+      htmlBody.innerHTML = html;
+      body.classList.add("is-html");
+      body.append(htmlBody);
+      return;
+    }
+
+    body.append(document.createTextNode(message.content || ""));
+  }
+
+  function getRenderableMessageHtml(message) {
+    if (
+      !message
+      || message.role !== "assistant"
+      || message.status !== "completed"
+      || message.contentFormat !== "html"
+      || !message.html
+      || !globalThis.CGQADom
+      || typeof CGQADom.sanitizeMessageHtml !== "function"
+    ) {
+      return "";
+    }
+    return CGQADom.sanitizeMessageHtml(message.html);
   }
 
   function getValidDate(timestamp) {
@@ -387,32 +457,111 @@
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
-  function showSelectionMenu(rect, onAnnotate) {
+  function showSelectionMenu(_rect, onAnnotate) {
     hideSelectionMenu();
-    const menu = createElement("div", "cgqa-selection-menu");
-    const button = createElement("button", "", "批注");
+    const button = createSelectionButton(onAnnotate);
+    attachSelectionButtonToOfficialToolbar(button);
+  }
+
+  function createSelectionButton(onAnnotate) {
+    const button = createElement("button", ATTACHED_SELECTION_BUTTON_CLASS);
     button.type = "button";
+    const label = createElement("span", "cgqa-selection-label", "提问");
+    button.append(createSvgIcon("message", "cgqa-svg-icon cgqa-selection-icon"), label);
     const submit = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (menu.dataset.submitted === "true") {
+      if (button.dataset.submitted === "true") {
         return;
       }
-      menu.dataset.submitted = "true";
+      button.dataset.submitted = "true";
       onAnnotate();
     };
     button.addEventListener("pointerdown", submit);
     button.addEventListener("click", submit);
-    menu.append(button);
-    appendOverlayRoot(menu);
+    return button;
+  }
 
-    const top = Math.max(8, window.scrollY + rect.top - menu.offsetHeight - 10);
-    const left = Math.min(window.scrollX + rect.left, window.scrollX + window.innerWidth - menu.offsetWidth - 12);
-    menu.style.top = `${top}px`;
-    menu.style.left = `${Math.max(8, left)}px`;
+  function attachSelectionButtonToOfficialToolbar(button) {
+    const startedAt = Date.now();
+    const tryAttach = () => {
+      const target = findOfficialSelectionButtonGroup();
+      if (target) {
+        prepareOfficialSelectionGroup(target.group, target.officialButton);
+        if (button.parentElement !== target.group) {
+          target.group.append(button);
+        }
+      }
+
+      if (Date.now() - startedAt >= OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS) {
+        if (!button.isConnected && hasActiveTextSelection()) {
+          showToast("未找到 ChatGPT 选择工具条，请重新选择正文内容。");
+        }
+        return;
+      }
+
+      selectionAttachTimer = window.setTimeout(tryAttach, 50);
+    };
+
+    tryAttach();
+  }
+
+  function findOfficialSelectionButtonGroup() {
+    const buttons = Array.from(document.querySelectorAll("button")).filter((button) => {
+      if (
+        button.closest(".cgqa-root, .cgqa-selection-menu")
+        || button.classList.contains(ATTACHED_SELECTION_BUTTON_CLASS)
+        || button.classList.contains("cgqa-quote-chip")
+      ) {
+        return false;
+      }
+      const text = `${button.getAttribute("aria-label") || ""} ${button.textContent || ""}`.trim();
+      return /询问\s*ChatGPT|Ask\s*ChatGPT/i.test(text)
+        || (isInsideOfficialSelectionToolbar(button) && /引用|Quote/i.test(text));
+    });
+    const officialButton = buttons.find(isVisibleElement);
+    if (!officialButton || !officialButton.parentElement) {
+      return null;
+    }
+    return {
+      group: officialButton.parentElement,
+      officialButton
+    };
+  }
+
+  function prepareOfficialSelectionGroup(group, officialButton) {
+    const buttonHeight = Math.round(officialButton.getBoundingClientRect().height);
+    group.classList.add(ATTACHED_SELECTION_GROUP_CLASS);
+    if (buttonHeight > 0) {
+      group.style.setProperty("--cgqa-selection-toolbar-height", `${buttonHeight}px`);
+    }
+  }
+
+  function isInsideOfficialSelectionToolbar(button) {
+    return Boolean(
+      button.closest(".fixed.select-none")
+      || button.parentElement && /\bshadow-long\b/.test(button.parentElement.className || "")
+    );
+  }
+
+  function isVisibleElement(element) {
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function hasActiveTextSelection() {
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
   }
 
   function hideSelectionMenu() {
+    clearTimeout(selectionAttachTimer);
+    selectionAttachTimer = 0;
+    document.querySelectorAll(`.${ATTACHED_SELECTION_BUTTON_CLASS}`).forEach((node) => node.remove());
+    document.querySelectorAll(`.${ATTACHED_SELECTION_GROUP_CLASS}`).forEach((node) => {
+      node.classList.remove(ATTACHED_SELECTION_GROUP_CLASS);
+      node.style.removeProperty("--cgqa-selection-toolbar-height");
+    });
     document.querySelectorAll(".cgqa-selection-menu").forEach((node) => node.remove());
   }
 
@@ -420,7 +569,7 @@
     hideSelectionMenu();
     const menu = createElement("div", "cgqa-selection-menu cgqa-thread-choice-menu");
     threads.forEach((thread) => {
-      const button = createElement("button", "", `引用 ${thread.displayIndex}: ${(thread.quoteText || "").slice(0, 28)}`);
+      const button = createElement("button", "", `提问 ${thread.displayIndex}: ${(thread.quoteText || "").slice(0, 28)}`);
       button.type = "button";
       button.addEventListener("click", (event) => {
         event.preventDefault();

@@ -19,6 +19,38 @@
     "[data-testid^='conversation-turn-'][data-turn]",
     "[data-message-author-role]"
   ].join(",");
+  const SNAPSHOT_ALLOWED_TAGS = new Set([
+    "a",
+    "b",
+    "blockquote",
+    "br",
+    "code",
+    "div",
+    "em",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "i",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "s",
+    "span",
+    "strong",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul"
+  ]);
 
   function getConversationId() {
     const match = location.pathname.match(/\/c\/([^/?#]+)/);
@@ -154,6 +186,145 @@
     return normalizeText(clone.innerText || clone.textContent || "");
   }
 
+  function getSanitizedHtml(root) {
+    if (!root) {
+      return "";
+    }
+
+    const clone = root.cloneNode(true);
+    prepareSnapshotClone(clone);
+    return sanitizeMessageHtml(Array.from(clone.childNodes).map((node) => {
+      const container = document.createElement("div");
+      appendSanitizedNode(container, node);
+      return container.innerHTML;
+    }).join(""));
+  }
+
+  function prepareSnapshotClone(root) {
+    root.querySelectorAll([
+      ".cgqa-quote-chip",
+      "button",
+      "svg",
+      "script",
+      "style",
+      "textarea",
+      "input",
+      "select",
+      "[role='button']",
+      "[aria-label='回复操作']",
+      "[aria-label='你的消息操作']",
+      "[data-testid*='copy']",
+      "[data-testid*='feedback']",
+      "[data-testid*='share']"
+    ].join(",")).forEach((node) => node.remove());
+    root.querySelectorAll(MARK_SELECTOR).forEach((node) => unwrapElement(node));
+
+    root.querySelectorAll(".katex").forEach((node) => {
+      const annotation = node.querySelector("annotation[encoding='application/x-tex']");
+      if (annotation) {
+        node.textContent = annotation.textContent || "";
+      }
+    });
+  }
+
+  function unwrapElement(element) {
+    const parent = element.parentNode;
+    if (!parent) {
+      return;
+    }
+    while (element.firstChild) {
+      parent.insertBefore(element.firstChild, element);
+    }
+    element.remove();
+  }
+
+  function sanitizeMessageHtml(html) {
+    if (!html) {
+      return "";
+    }
+
+    const template = document.createElement("template");
+    template.innerHTML = String(html);
+    const container = document.createElement("div");
+    Array.from(template.content.childNodes).forEach((node) => appendSanitizedNode(container, node));
+    return container.innerHTML.trim();
+  }
+
+  function appendSanitizedNode(parent, sourceNode) {
+    const sanitized = sanitizeSnapshotNode(sourceNode);
+    if (sanitized) {
+      parent.append(sanitized);
+    }
+  }
+
+  function sanitizeSnapshotNode(sourceNode) {
+    if (sourceNode.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(sourceNode.nodeValue || "");
+    }
+    if (sourceNode.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const tagName = sourceNode.tagName.toLowerCase();
+    if (!SNAPSHOT_ALLOWED_TAGS.has(tagName)) {
+      const fragment = document.createDocumentFragment();
+      Array.from(sourceNode.childNodes).forEach((child) => appendSanitizedNode(fragment, child));
+      return fragment;
+    }
+
+    const element = document.createElement(tagName);
+    copySafeSnapshotAttributes(sourceNode, element, tagName);
+    Array.from(sourceNode.childNodes).forEach((child) => appendSanitizedNode(element, child));
+    return element;
+  }
+
+  function copySafeSnapshotAttributes(sourceNode, targetNode, tagName) {
+    if (tagName === "a") {
+      const href = sourceNode.getAttribute("href") || "";
+      if (isSafeLinkHref(href)) {
+        targetNode.setAttribute("href", href);
+        targetNode.setAttribute("target", "_blank");
+        targetNode.setAttribute("rel", "noopener noreferrer");
+      }
+      const title = sourceNode.getAttribute("title");
+      if (title) {
+        targetNode.setAttribute("title", title);
+      }
+    }
+
+    if (tagName === "code") {
+      const className = getSafeCodeClass(sourceNode.getAttribute("class") || "");
+      if (className) {
+        targetNode.setAttribute("class", className);
+      }
+    }
+
+    if (tagName === "td" || tagName === "th") {
+      copyPositiveIntegerAttribute(sourceNode, targetNode, "colspan");
+      copyPositiveIntegerAttribute(sourceNode, targetNode, "rowspan");
+    }
+
+    if (tagName === "ol") {
+      copyPositiveIntegerAttribute(sourceNode, targetNode, "start");
+    }
+  }
+
+  function isSafeLinkHref(href) {
+    return /^(https?:|mailto:)/i.test(href);
+  }
+
+  function getSafeCodeClass(className) {
+    const safeClasses = className.split(/\s+/).filter((name) => /^language-[\w-]+$/.test(name));
+    return safeClasses.join(" ");
+  }
+
+  function copyPositiveIntegerAttribute(sourceNode, targetNode, attributeName) {
+    const value = sourceNode.getAttribute(attributeName);
+    if (/^[1-9]\d{0,2}$/.test(value || "")) {
+      targetNode.setAttribute(attributeName, value);
+    }
+  }
+
   function createTextWalker(root) {
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
@@ -161,7 +332,10 @@
           return NodeFilter.FILTER_REJECT;
         }
         const parent = node.parentElement;
-        if (!parent || parent.closest(".cgqa-quote-chip")) {
+        if (parent && parent.closest(".cgqa-quote-chip")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (!parent && node.parentNode !== root) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
@@ -170,26 +344,64 @@
   }
 
   function getTextOffset(root, targetNode, targetOffset) {
-    const walker = createTextWalker(root);
-    let offset = 0;
-    let node = walker.nextNode();
-
-    while (node) {
-      if (node === targetNode) {
-        return offset + targetOffset;
-      }
-      offset += node.nodeValue.length;
-      node = walker.nextNode();
+    if (!root || !targetNode || !isInMarkdown(root, targetNode)) {
+      return -1;
     }
 
-    return -1;
+    try {
+      const range = document.createRange();
+      range.setStart(root, 0);
+      range.setEnd(targetNode, clampDomOffset(targetNode, targetOffset));
+      return getLinearText(range.cloneContents()).length;
+    } catch (_error) {
+      return -1;
+    }
+  }
+
+  function clampDomOffset(node, offset) {
+    const maxOffset = node.nodeType === Node.TEXT_NODE
+      ? node.nodeValue.length
+      : node.childNodes.length;
+    return clampNumber(offset, 0, maxOffset);
+  }
+
+  function clampNumber(value, min, max) {
+    if (!Number.isFinite(value)) {
+      return min;
+    }
+    return Math.min(Math.max(value, min), max);
   }
 
   function getRangeOffsets(root, range) {
-    return {
+    return trimTextOffsets(root, {
       startOffset: getTextOffset(root, range.startContainer, range.startOffset),
       endOffset: getTextOffset(root, range.endContainer, range.endOffset)
-    };
+    });
+  }
+
+  function trimTextOffsets(root, offsets) {
+    let startOffset = offsets.startOffset;
+    let endOffset = offsets.endOffset;
+    if (startOffset < 0 || endOffset < 0 || endOffset <= startOffset) {
+      return { startOffset, endOffset };
+    }
+
+    const text = getLinearText(root);
+    startOffset = clampNumber(startOffset, 0, text.length);
+    endOffset = clampNumber(endOffset, 0, text.length);
+
+    while (startOffset < endOffset && isBoundaryWhitespace(text[startOffset])) {
+      startOffset += 1;
+    }
+    while (endOffset > startOffset && isBoundaryWhitespace(text[endOffset - 1])) {
+      endOffset -= 1;
+    }
+
+    return { startOffset, endOffset };
+  }
+
+  function isBoundaryWhitespace(character) {
+    return /\s/.test(character || "");
   }
 
   function makeAnchorText(root, startOffset, endOffset) {
@@ -199,6 +411,21 @@
       prefixText: text.slice(Math.max(0, startOffset - 40), startOffset),
       suffixText: text.slice(endOffset, Math.min(text.length, endOffset + 40))
     };
+  }
+
+  function createAnchorFromRange(markdown, range) {
+    const offsets = getRangeOffsets(markdown, range);
+    if (!isValidTextSpan(offsets)) {
+      return null;
+    }
+    return {
+      ...offsets,
+      ...makeAnchorText(markdown, offsets.startOffset, offsets.endOffset)
+    };
+  }
+
+  function isValidTextSpan(offsets) {
+    return Boolean(offsets && offsets.startOffset >= 0 && offsets.endOffset > offsets.startOffset);
   }
 
   function validateSelection(selection) {
@@ -211,7 +438,7 @@
     const endTurn = getAssistantTurn(range.endContainer);
 
     if (!startTurn || !endTurn || startTurn !== endTurn) {
-      return { ok: false, reason: "暂不支持跨回复引用，请重新选择同一条回复中的内容。" };
+      return { ok: false, reason: "暂不支持跨回复提问，请重新选择同一条回复中的内容。" };
     }
 
     const markdown = getMarkdownNode(startTurn);
@@ -228,8 +455,8 @@
       return { ok: false, reason: "选择内容为空。" };
     }
 
-    const offsets = getRangeOffsets(markdown, range);
-    if (offsets.startOffset < 0 || offsets.endOffset < 0 || offsets.endOffset <= offsets.startOffset) {
+    const anchor = createAnchorFromRange(markdown, range);
+    if (!anchor) {
       return { ok: false, reason: "当前选区结构过于复杂，无法稳定定位。" };
     }
 
@@ -242,8 +469,7 @@
       markdown,
       selectedText,
       complex,
-      ...offsets,
-      ...makeAnchorText(markdown, offsets.startOffset, offsets.endOffset)
+      ...anchor
     };
   }
 
@@ -277,12 +503,16 @@
     return range;
   }
 
-  function createMarkElement(thread, blockMode) {
+  function createMarkElement(thread, blockMode, includeChip = true) {
     const mark = document.createElement(blockMode ? "div" : "span");
     mark.className = blockMode ? "cgqa-quote-mark cgqa-quote-mark-block" : "cgqa-quote-mark";
     mark.dataset.quoteId = thread.quoteId;
     mark.dataset.threadId = thread.threadId;
     mark.dataset.displayIndex = String(thread.displayIndex || "");
+
+    if (!includeChip) {
+      return mark;
+    }
 
     const chip = document.createElement("button");
     chip.type = "button";
@@ -300,7 +530,7 @@
 
   function getChipText(thread) {
     const count = (thread.messages || []).filter((message) => message.role === "user").length;
-    return count > 0 ? `引用 ${thread.displayIndex} · ${count}` : `引用 ${thread.displayIndex}`;
+    return count > 0 ? `提问 ${thread.displayIndex} · ${count}` : `提问 ${thread.displayIndex}`;
   }
 
   function updateMarkChip(thread) {
@@ -336,17 +566,74 @@
     });
   }
 
-  function wrapRange(range, thread) {
-    const mark = createMarkElement(thread, false);
-    try {
-      const content = range.extractContents();
-      mark.insertBefore(content, mark.firstChild);
-      range.insertNode(mark);
-      return true;
-    } catch (_error) {
-      mark.remove();
+  function wrapRange(markdown, range, thread) {
+    const offsets = getRangeOffsets(markdown, range);
+    const slices = offsets.startOffset >= 0 && offsets.endOffset > offsets.startOffset
+      ? getTextSlicesByOffsets(markdown, offsets.startOffset, offsets.endOffset)
+      : [];
+
+    if (slices.length === 0) {
       return false;
     }
+
+    try {
+      for (let index = slices.length - 1; index >= 0; index -= 1) {
+        wrapTextSlice(slices[index], thread, index === slices.length - 1);
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function getTextSlicesByOffsets(root, startOffset, endOffset) {
+    const slices = [];
+    const trimmed = trimTextOffsets(root, { startOffset, endOffset });
+    startOffset = trimmed.startOffset;
+    endOffset = trimmed.endOffset;
+    if (startOffset < 0 || endOffset <= startOffset) {
+      return slices;
+    }
+
+    const walker = createTextWalker(root);
+    let currentOffset = 0;
+    let node = walker.nextNode();
+
+    while (node) {
+      const nextOffset = currentOffset + node.nodeValue.length;
+      if (nextOffset > startOffset && currentOffset < endOffset) {
+        const start = Math.max(0, startOffset - currentOffset);
+        const end = Math.min(node.nodeValue.length, endOffset - currentOffset);
+        if (end > start && !isWhitespaceOnly(node.nodeValue.slice(start, end))) {
+          slices.push({ node, start, end });
+        }
+      }
+      if (nextOffset >= endOffset) {
+        break;
+      }
+      currentOffset = nextOffset;
+      node = walker.nextNode();
+    }
+
+    return slices;
+  }
+
+  function isWhitespaceOnly(text) {
+    return !text || /^\s+$/.test(text);
+  }
+
+  function wrapTextSlice(slice, thread, includeChip) {
+    let selectedNode = slice.node;
+    if (slice.end < selectedNode.nodeValue.length) {
+      selectedNode.splitText(slice.end);
+    }
+    if (slice.start > 0) {
+      selectedNode = selectedNode.splitText(slice.start);
+    }
+
+    const mark = createMarkElement(thread, false, includeChip);
+    selectedNode.parentNode.insertBefore(mark, selectedNode);
+    mark.insertBefore(selectedNode, mark.firstChild);
   }
 
   function markBlock(markdown, range, thread) {
@@ -370,19 +657,7 @@
       return false;
     }
 
-    const anchor = thread.anchor || {};
-    let range = null;
-    if (Number.isInteger(anchor.startOffset) && Number.isInteger(anchor.endOffset)) {
-      const exact = getLinearText(markdown).slice(anchor.startOffset, anchor.endOffset);
-      if (exact === anchor.exactText) {
-        range = createRangeFromOffsets(markdown, anchor.startOffset, anchor.endOffset);
-      }
-    }
-
-    if (!range) {
-      range = findRangeByContext(markdown, anchor);
-    }
-
+    const range = resolveAnchorRange(markdown, thread.anchor || {});
     if (!range) {
       return false;
     }
@@ -391,7 +666,33 @@
       return markBlock(markdown, range, thread);
     }
 
-    return wrapRange(range, thread);
+    return wrapRange(markdown, range, thread);
+  }
+
+  function resolveAnchorRange(markdown, anchor) {
+    const offsetRange = findRangeByOffsets(markdown, anchor);
+    return offsetRange || findRangeByContext(markdown, anchor);
+  }
+
+  function findRangeByOffsets(markdown, anchor) {
+    if (!Number.isInteger(anchor.startOffset) || !Number.isInteger(anchor.endOffset)) {
+      return null;
+    }
+
+    const trimmed = trimTextOffsets(markdown, {
+      startOffset: anchor.startOffset,
+      endOffset: anchor.endOffset
+    });
+    if (!isValidTextSpan(trimmed)) {
+      return null;
+    }
+
+    const exact = getLinearText(markdown).slice(trimmed.startOffset, trimmed.endOffset);
+    if (exact !== anchor.exactText) {
+      return null;
+    }
+
+    return createRangeFromOffsets(markdown, trimmed.startOffset, trimmed.endOffset);
   }
 
   function findTurnForThread(thread) {
@@ -499,12 +800,16 @@
     return getAssistantTurns().map((turn, index) => {
       const message = getMessageNode(turn);
       const markdown = getMarkdownNode(turn);
+      const text = markdown ? getReadableText(markdown).trim() : "";
+      const html = markdown ? getSanitizedHtml(markdown) : "";
       return {
         index,
         turn,
         turnId: getTurnId(turn),
         messageId: message ? message.getAttribute("data-message-id") || "" : "",
-        text: markdown ? getReadableText(markdown).trim() : ""
+        text,
+        html,
+        contentFormat: html ? "html" : "text"
       };
     }).filter((record) => record.messageId || record.text);
   }
@@ -591,13 +896,6 @@
     if (turn.dataset.cgqaHiddenPromptToken !== undefined) {
       delete turn.dataset.cgqaHiddenPromptToken;
     }
-  }
-
-  function getLastAssistantText() {
-    const turns = getAssistantTurns();
-    const turn = turns[turns.length - 1];
-    const markdown = getMarkdownNode(turn);
-    return markdown ? getReadableText(markdown).trim() : "";
   }
 
   function getPromptEditor() {
@@ -947,6 +1245,7 @@
     getTurnId,
     getMessageId,
     getReadableText,
+    sanitizeMessageHtml,
     getLinearText,
     getMarkdownNode,
     renderThreadMark,
@@ -957,7 +1256,6 @@
     getAllTurnRecords,
     getAssistantTurns,
     getAssistantMessageRecords,
-    getLastAssistantText,
     syncHiddenMainTurns,
     setMainComposerHidden,
     setNativeGenerationControlsHidden,

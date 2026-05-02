@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.2.9-send-state-controls";
+  const CONTENT_VERSION = "0.4.1-polished-question-ui";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -44,8 +44,7 @@
     sidebar = CGQASidebar.buildSidebar({
       onClose: closeSidebar,
       onSend: sendQuestion,
-      onDeleteThread: deleteActiveThread,
-      onClearConversation: clearConversation
+      onDeleteThread: deleteActiveThread
     });
 
     await loadThreads();
@@ -58,41 +57,36 @@
     state.conversationId = CGQADom.getConversationId();
     const storedThreads = await CGQAStorage.listThreads(state.conversationId);
     state.threads = storedThreads.map(normalizeThread).filter(Boolean);
-    await normalizeDisplayIndexes();
   }
 
   function normalizeThread(thread) {
-    const anchor = thread && thread.anchor && typeof thread.anchor === "object" ? thread.anchor : {};
-    const quoteId = thread && (thread.quoteId || anchor.quoteId);
-    if (!thread || !thread.threadId || !quoteId) {
+    if (!isCurrentThreadShape(thread)) {
       return null;
     }
 
     return {
       ...thread,
-      quoteId,
-      quoteText: String(thread.quoteText || anchor.exactText || ""),
-      sourceConversationId: thread.sourceConversationId || state.conversationId,
-      anchor: {
-        ...anchor,
-        sourceConversationId: anchor.sourceConversationId || thread.sourceConversationId || state.conversationId,
-        threadId: anchor.threadId || thread.threadId,
-        quoteId: anchor.quoteId || thread.quoteId
-      },
+      quoteText: String(thread.quoteText || ""),
       messages: Array.isArray(thread.messages) ? thread.messages : [],
       mainChatItems: getMainChatItems(thread)
     };
   }
 
-  async function normalizeDisplayIndexes() {
-    const writes = [];
-    state.threads.forEach((thread, index) => {
-      if (!thread.displayIndex) {
-        thread.displayIndex = index + 1;
-        writes.push(CGQAStorage.saveThread(thread));
-      }
-    });
-    await Promise.allSettled(writes);
+  function isCurrentThreadShape(thread) {
+    return Boolean(
+      thread
+      && thread.threadId
+      && thread.quoteId
+      && thread.quoteText !== undefined
+      && thread.sourceConversationId
+      && Number.isInteger(thread.displayIndex)
+      && thread.anchor
+      && thread.anchor.threadId === thread.threadId
+      && thread.anchor.quoteId === thread.quoteId
+      && Number.isInteger(thread.anchor.startOffset)
+      && Number.isInteger(thread.anchor.endOffset)
+      && typeof thread.anchor.exactText === "string"
+    );
   }
 
   function bindEvents() {
@@ -189,7 +183,7 @@
   }
 
   function isPluginUi(target) {
-    return Boolean(target && target.closest && target.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast"));
+    return Boolean(target && target.closest && target.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast"));
   }
 
   function createThreadFromSelection() {
@@ -395,7 +389,7 @@
 
   function buildPrompt(thread, question, promptToken) {
     return [
-      `围绕 引用 ${thread.displayIndex} 的批注提问`,
+      `围绕 提问 ${thread.displayIndex} 的批注提问`,
       "",
       "你正在回答用户围绕某段引用的追问。请只回答用户问题，不要复述这段系统说明。",
       "请不要在回答中提及或输出追踪标记。",
@@ -440,7 +434,8 @@
       role: "assistant",
       content: "生成中...",
       createdAt: Date.now(),
-      status: "generating"
+      status: "generating",
+      contentFormat: "text"
     };
     thread.messages.push(userMessage, assistantMessage);
     await saveAndRenderThread(thread);
@@ -578,6 +573,8 @@
         return;
       }
       generating.content = text;
+      generating.html = latest && latest.html || newRecord.html || "";
+      generating.contentFormat = generating.html ? "html" : "text";
       generating.status = "completed";
       state.pendingResponse = null;
       await saveAndRenderThread(thread);
@@ -650,16 +647,6 @@
     syncMainChatVisibility();
     closeSidebar();
     scheduleRestore();
-  }
-
-  async function clearConversation() {
-    await CGQAStorage.clearConversation(state.conversationId);
-    state.threads = [];
-    resetTransientState();
-    syncMainChatVisibility();
-    closeSidebar();
-    CGQADom.clearRenderedMarks();
-    CGQASidebar.showToast("已清除当前会话的批注引用。");
   }
 
   function scheduleRestore() {
