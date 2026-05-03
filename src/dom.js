@@ -2,6 +2,7 @@
   "use strict";
 
   const MARK_SELECTOR = ".cgqa-quote-mark";
+  const CHIP_SELECTOR = ".cgqa-quote-chip";
   const HIDDEN_TURN_CLASS = "cgqa-main-turn-hidden";
   const HIDDEN_COMPOSER_CLASS = "cgqa-composer-hidden";
   const HIDDEN_NATIVE_CONTROL_CLASS = "cgqa-native-control-hidden";
@@ -207,7 +208,7 @@
 
   function removeNonContentNodes(root) {
     root.querySelectorAll([
-      ".cgqa-quote-chip",
+      CHIP_SELECTOR,
       "button",
       "svg",
       "script",
@@ -509,20 +510,40 @@
     return range;
   }
 
-  function createMarkElement(thread, blockMode, includeChip = true) {
+  function getThreadMarkSelector(threadId) {
+    return `${MARK_SELECTOR}[data-thread-id='${CSS.escape(threadId)}']`;
+  }
+
+  function getThreadChipSelector(threadId) {
+    return `${CHIP_SELECTOR}[data-thread-id='${CSS.escape(threadId)}']`;
+  }
+
+  function applyQuotePartDataset(element, thread, options = {}) {
+    element.dataset.quoteId = thread.quoteId;
+    element.dataset.threadId = thread.threadId;
+    element.dataset.displayIndex = String(thread.displayIndex || "");
+    if (options.draft) {
+      element.dataset.draft = "true";
+    }
+  }
+
+  function promoteQuotePart(element, thread) {
+    delete element.dataset.draft;
+    element.dataset.displayIndex = String(thread.displayIndex || "");
+  }
+
+  function createMarkElement(thread, blockMode, options = {}) {
     const mark = document.createElement(blockMode ? "div" : "span");
     mark.className = blockMode ? "cgqa-quote-mark cgqa-quote-mark-block" : "cgqa-quote-mark";
-    mark.dataset.quoteId = thread.quoteId;
-    mark.dataset.threadId = thread.threadId;
-    mark.dataset.displayIndex = String(thread.displayIndex || "");
+    applyQuotePartDataset(mark, thread, options);
+    return mark;
+  }
 
-    if (!includeChip) {
-      return mark;
-    }
-
+  function createChipElement(thread, options = {}) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "cgqa-quote-chip";
+    applyQuotePartDataset(chip, thread, options);
     chip.textContent = getChipText(thread);
     chip.addEventListener("click", (event) => {
       event.preventDefault();
@@ -530,8 +551,7 @@
       globalThis.CGQAApp && globalThis.CGQAApp.openThread(thread.threadId);
     });
 
-    mark.append(chip);
-    return mark;
+    return chip;
   }
 
   function getChipText(thread) {
@@ -540,30 +560,58 @@
   }
 
   function updateMarkChip(thread) {
-    document.querySelectorAll(`${MARK_SELECTOR}[data-thread-id='${CSS.escape(thread.threadId)}'] .cgqa-quote-chip`).forEach((chip) => {
+    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
       chip.textContent = getChipText(thread);
     });
   }
 
-  function clearRenderedMarks() {
-    document.querySelectorAll(MARK_SELECTOR).forEach((mark) => {
-      if (mark.classList.contains("cgqa-quote-mark-block")) {
-        mark.remove();
-        return;
-      }
-
-      const parent = mark.parentNode;
-      while (mark.firstChild) {
-        const child = mark.firstChild;
-        if (child.classList && child.classList.contains("cgqa-quote-chip")) {
-          child.remove();
-        } else {
-          parent.insertBefore(child, mark);
-        }
-      }
+  function unwrapMark(mark) {
+    if (mark.classList.contains("cgqa-quote-mark-block")) {
       mark.remove();
-      parent.normalize();
+      return;
+    }
+
+    const parent = mark.parentNode;
+    if (!parent) {
+      mark.remove();
+      return;
+    }
+
+    while (mark.firstChild) {
+      const child = mark.firstChild;
+      parent.insertBefore(child, mark);
+    }
+    mark.remove();
+    parent.normalize();
+  }
+
+  function clearRenderedMarks() {
+    document.querySelectorAll(CHIP_SELECTOR).forEach((chip) => {
+      chip.remove();
     });
+    document.querySelectorAll(MARK_SELECTOR).forEach((mark) => {
+      unwrapMark(mark);
+    });
+  }
+
+  function removeThreadMark(threadId) {
+    if (!threadId) {
+      return;
+    }
+    document.querySelectorAll(getThreadChipSelector(threadId)).forEach((chip) => chip.remove());
+    document.querySelectorAll(getThreadMarkSelector(threadId)).forEach(unwrapMark);
+  }
+
+  function promoteThreadMark(thread) {
+    const marks = document.querySelectorAll(getThreadMarkSelector(thread.threadId));
+    marks.forEach((mark) => promoteQuotePart(mark, thread));
+    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => promoteQuotePart(chip, thread));
+    updateMarkChip(thread);
+    return marks.length > 0;
+  }
+
+  function hasThreadMark(threadId) {
+    return Boolean(threadId && document.querySelector(getThreadMarkSelector(threadId)));
   }
 
   function setActiveMark(threadId) {
@@ -572,7 +620,7 @@
     });
   }
 
-  function wrapRange(markdown, range, thread) {
+  function wrapRange(markdown, range, thread, options = {}) {
     const offsets = getRangeOffsets(markdown, range);
     const slices = offsets.startOffset >= 0 && offsets.endOffset > offsets.startOffset
       ? getTextSlicesByOffsets(markdown, offsets.startOffset, offsets.endOffset)
@@ -584,7 +632,7 @@
 
     try {
       for (let index = slices.length - 1; index >= 0; index -= 1) {
-        wrapTextSlice(slices[index], thread, index === slices.length - 1);
+        wrapTextSlice(slices[index], thread, index === slices.length - 1, options);
       }
       return true;
     } catch (_error) {
@@ -628,7 +676,7 @@
     return !text || /^\s+$/.test(text);
   }
 
-  function wrapTextSlice(slice, thread, includeChip) {
+  function wrapTextSlice(slice, thread, includeChip, options = {}) {
     let selectedNode = slice.node;
     if (slice.end < selectedNode.nodeValue.length) {
       selectedNode.splitText(slice.end);
@@ -637,12 +685,15 @@
       selectedNode = selectedNode.splitText(slice.start);
     }
 
-    const mark = createMarkElement(thread, false, includeChip);
+    const mark = createMarkElement(thread, false, options);
     selectedNode.parentNode.insertBefore(mark, selectedNode);
     mark.insertBefore(selectedNode, mark.firstChild);
+    if (includeChip) {
+      mark.parentNode.insertBefore(createChipElement(thread, options), mark.nextSibling);
+    }
   }
 
-  function markBlock(markdown, range, thread) {
+  function markBlock(markdown, range, thread, options = {}) {
     const complex = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
@@ -651,7 +702,8 @@
       return false;
     }
 
-    const mark = createMarkElement(thread, true);
+    const mark = createMarkElement(thread, true, options);
+    mark.append(createChipElement(thread, options));
     block.insertAdjacentElement("afterend", mark);
     return true;
   }
@@ -673,6 +725,18 @@
     }
 
     return wrapRange(markdown, range, thread);
+  }
+
+  function renderDraftThreadMark(thread, markdown, range) {
+    if (!thread || !markdown || !range || hasThreadMark(thread.threadId)) {
+      return false;
+    }
+
+    if (isInsideComplexContent(range.startContainer) || isInsideComplexContent(range.endContainer)) {
+      return markBlock(markdown, range, thread, { draft: true });
+    }
+
+    return wrapRange(markdown, range, thread, { draft: true });
   }
 
   function resolveAnchorRange(markdown, anchor) {
@@ -1301,17 +1365,15 @@
     getConversationId,
     getTurnId,
     getMessageId,
-    getReadableText,
     sanitizeMessageHtml,
-    getLinearText,
-    getMarkdownNode,
     renderThreadMark,
+    renderDraftThreadMark,
     clearRenderedMarks,
+    removeThreadMark,
+    promoteThreadMark,
     setActiveMark,
     updateMarkChip,
-    getAllTurns,
     getAllTurnRecords,
-    getAssistantTurns,
     getAssistantMessageRecords,
     syncHiddenMainTurns,
     setMainComposerHidden,

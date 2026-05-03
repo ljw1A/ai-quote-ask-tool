@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.5.2-mark-after-first-question";
+  const CONTENT_VERSION = "0.5.4-stable-mark-lifecycle";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -51,6 +51,7 @@
 
     await loadThreads();
     bindEvents();
+    CGQADom.clearRenderedMarks();
     scheduleRestore();
     syncPageDecorations();
   }
@@ -207,12 +208,7 @@
         CGQASidebar.showToast("当前选区包含公式或代码结构，将使用保守标记。");
       }
 
-      discardEmptyActiveThread();
-      const thread = buildThread(selection);
-      registerThread(thread);
-      openThread(thread.threadId);
-      clearCurrentSelection();
-      state.pendingSelection = null;
+      startDraftThread(selection);
     } catch (error) {
       console.error("[CGQA] create thread failed", error);
       CGQASidebar.showToast("创建批注失败，请刷新页面后重试。");
@@ -256,6 +252,16 @@
     };
   }
 
+  function startDraftThread(selection) {
+    discardEmptyActiveThread();
+    const thread = buildThread(selection);
+    registerThread(thread);
+    renderDraftThreadMark(thread, selection);
+    openThread(thread.threadId);
+    clearCurrentSelection();
+    state.pendingSelection = null;
+  }
+
   function registerThread(thread) {
     state.threads.push(thread);
   }
@@ -278,6 +284,25 @@
         CGQASidebar.showToast("已打开批注小窗，但正文标记渲染失败。");
       }
     }
+  }
+
+  function renderDraftThreadMark(thread, selection) {
+    try {
+      const rendered = CGQADom.renderDraftThreadMark(thread, selection.markdown, selection.range);
+      if (!rendered && selection.complex) {
+        CGQASidebar.showToast("已打开提问小窗，复杂选区将在发送后尝试恢复标记。");
+      }
+    } catch (error) {
+      console.error("[CGQA] render draft mark failed", error);
+    }
+  }
+
+  function ensurePersistedThreadMark(thread, options = {}) {
+    const promoted = CGQADom.promoteThreadMark(thread);
+    if (!promoted) {
+      renderThreadMark(thread, options);
+    }
+    CGQADom.updateMarkChip(thread);
   }
 
   function clearCurrentSelection() {
@@ -341,8 +366,17 @@
 
     const thread = getThread(threadId);
     if (thread && !hasThreadStarted(thread)) {
-      state.threads = state.threads.filter((item) => item.threadId !== threadId);
+      removeThreadFromRuntime(threadId);
     }
+  }
+
+  function removeThreadFromRuntime(threadId) {
+    CGQADom.removeThreadMark(threadId);
+    state.threads = state.threads.filter((thread) => thread.threadId !== threadId);
+  }
+
+  function restorePersistedMarks() {
+    state.threads.filter(hasThreadStarted).forEach((thread) => ensurePersistedThreadMark(thread));
   }
 
   function togglePanel() {
@@ -390,8 +424,7 @@
 
   function renderSavedThread(thread) {
     if (hasThreadStarted(thread)) {
-      renderThreadMark(thread, { notify: true });
-      CGQADom.updateMarkChip(thread);
+      ensurePersistedThreadMark(thread, { notify: true });
     }
     if (thread.threadId === state.activeThreadId) {
       sidebar.render(thread);
@@ -775,7 +808,7 @@
       return;
     }
 
-    state.threads = state.threads.filter((thread) => thread.threadId !== threadId);
+    removeThreadFromRuntime(threadId);
     if (state.pendingResponse && state.pendingResponse.threadId === threadId) {
       state.pendingResponse = null;
       stopPendingCapturePoll();
@@ -791,8 +824,7 @@
     clearTimeout(state.restoreTimer);
     state.restoreTimer = setTimeout(() => {
       state.restoring = true;
-      CGQADom.clearRenderedMarks();
-      state.threads.filter(hasThreadStarted).forEach((thread) => renderThreadMark(thread));
+      restorePersistedMarks();
       if (state.activeThreadId) {
         CGQADom.setActiveMark(state.activeThreadId);
       }
