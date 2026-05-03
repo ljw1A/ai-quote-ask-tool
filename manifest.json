@@ -1,20 +1,19 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Quote Annotation",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "Add lightweight quote annotation threads to ChatGPT conversations.",
-  "permissions": ["storage", "activeTab", "scripting"],
+  "permissions": ["storage"],
   "action": {
-    "default_title": "ChatGPT Quote Annotation"
-  },
-  "background": {
-    "service_worker": "src/background.js"
+    "default_title": "ChatGPT 提问助手",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {
       "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
       "js": [
         "src/storage.js",
+        "src/sanitize.js",
         "src/dom.js",
         "src/sidebar.js",
         "src/content.js"
