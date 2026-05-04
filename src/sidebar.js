@@ -49,6 +49,7 @@
   function getIconPaths(name) {
     const icons = {
       arrowUp: ["M12 19V5", "M5 12l7-7 7 7"],
+      chevronUp: ["M6 15l6-6 6 6"],
       message: [
         "M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z",
         "M8 9h8",
@@ -209,7 +210,8 @@
     const deleteThread = createElement("button", "cgqa-text-button", "删除提问");
     deleteThread.type = "button";
     deleteThread.addEventListener("click", () => callbacks.onDeleteThread());
-    actions.append(deleteThread);
+    const replyStyle = createReplyStyleControls(callbacks);
+    actions.append(deleteThread, replyStyle.control, replyStyle.editor);
     footer.append(inputRow, actions);
 
     panel.append(header, quote, messages, footer);
@@ -222,6 +224,196 @@
 
   function canSubmitInput(input, inputDisabled) {
     return Boolean(input && !inputDisabled && !input.disabled && input.value.trim());
+  }
+
+  function createReplyStyleControls(callbacks) {
+    const current = normalizeReplyStyle(callbacks.getReplyStyle && callbacks.getReplyStyle());
+    const wrap = createElement("div", "cgqa-reply-style");
+    const editor = createReplyStyleInlineEditor(callbacks, wrap);
+    const toggle = createElement("button", "cgqa-reply-style-toggle");
+    toggle.type = "button";
+    toggle.title = "回复风格";
+    toggle.setAttribute("aria-haspopup", "menu");
+    toggle.setAttribute("aria-expanded", "false");
+    const toggleLabel = createElement("span", "cgqa-reply-style-label");
+    toggle.append(toggleLabel, createSvgIcon("chevronUp", "cgqa-svg-icon cgqa-reply-style-icon"));
+
+    const menu = createElement("div", "cgqa-reply-style-menu");
+    menu.hidden = true;
+    menu.setAttribute("role", "menu");
+
+    getReplyStyleOptions().forEach((option) => {
+      const item = createElement("button", "cgqa-reply-style-option");
+      item.type = "button";
+      item.setAttribute("role", "menuitemradio");
+      item.dataset.mode = option.mode;
+      item.setAttribute("aria-checked", option.mode === current.mode ? "true" : "false");
+      item.textContent = option.label;
+      item.addEventListener("click", () => {
+        const latest = normalizeReplyStyle(callbacks.getReplyStyle && callbacks.getReplyStyle());
+        setReplyStyleMenuOpen(wrap, false);
+        if (option.mode === "custom") {
+          startReplyStyleEditing(editor, latest.customPrompt);
+          return;
+        }
+        applyReplyStyleSelection(callbacks, wrap, {
+          mode: option.mode,
+          customPrompt: latest.customPrompt
+        });
+      });
+      menu.append(item);
+    });
+
+    toggle.addEventListener("click", (event) => {
+      event.preventDefault();
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      setReplyStyleMenuOpen(wrap, !expanded);
+    });
+    wrap.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        setReplyStyleMenuOpen(wrap, false);
+        toggle.focus();
+      }
+    });
+    wrap.append(toggle, menu);
+    updateReplyStyleControl(wrap, current);
+    return { control: wrap, editor };
+  }
+
+  function createReplyStyleInlineEditor(callbacks, wrap) {
+    const editor = createElement("div", "cgqa-reply-style-editor");
+    editor.hidden = true;
+    const input = createElement("input", "cgqa-reply-style-editor-input");
+    input.type = "text";
+    input.placeholder = "输入你希望遵循的回复风格...";
+    const save = createElement("button", "cgqa-reply-style-editor-save", "↵");
+    save.type = "button";
+    save.title = "保存回复风格";
+
+    const finish = (saveValue) => finishReplyStyleEditing(callbacks, wrap, editor, saveValue);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true);
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    save.addEventListener("mousedown", (event) => event.preventDefault());
+    save.addEventListener("click", () => finish(true));
+    editor.append(input, save);
+    return editor;
+  }
+
+  function startReplyStyleEditing(editor, initialValue) {
+    const actions = editor.closest(".cgqa-panel-actions");
+    const input = editor.querySelector(".cgqa-reply-style-editor-input");
+    if (!actions || !input) {
+      return;
+    }
+    actions.classList.add("is-reply-style-editing");
+    editor.hidden = false;
+    editor.dataset.editing = "true";
+    input.value = initialValue || "";
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  }
+
+  function finishReplyStyleEditing(callbacks, wrap, editor, saveValue) {
+    if (editor.dataset.editing !== "true") {
+      return;
+    }
+
+    editor.dataset.editing = "false";
+    const actions = editor.closest(".cgqa-panel-actions");
+    const input = editor.querySelector(".cgqa-reply-style-editor-input");
+    const value = input ? input.value.trim() : "";
+    if (actions) {
+      actions.classList.remove("is-reply-style-editing");
+    }
+    editor.hidden = true;
+
+    if (!saveValue) {
+      updateReplyStyleControl(wrap, callbacks.getReplyStyle && callbacks.getReplyStyle());
+      return;
+    }
+
+    applyReplyStyleSelection(callbacks, wrap, value ? {
+      mode: "custom",
+      customPrompt: value
+    } : {
+      mode: "default",
+      customPrompt: ""
+    });
+  }
+
+  function getReplyStyleOptions() {
+    return [
+      { mode: "default", label: "默认" },
+      { mode: "longer", label: "长一点" },
+      { mode: "shorter", label: "短一点" },
+      { mode: "custom", label: "自定义" }
+    ];
+  }
+
+  function normalizeReplyStyle(replyStyle) {
+    const modes = new Set(getReplyStyleOptions().map((option) => option.mode));
+    const customPrompt = String(replyStyle && replyStyle.customPrompt || "").trim();
+    const selectedMode = modes.has(replyStyle && replyStyle.mode) ? replyStyle.mode : "default";
+    const mode = selectedMode === "custom" && !customPrompt ? "default" : selectedMode;
+    return {
+      mode,
+      customPrompt
+    };
+  }
+
+  function getReplyStyleLabel(mode) {
+    const option = getReplyStyleOptions().find((item) => item.mode === mode);
+    return option ? option.label : "默认";
+  }
+
+  function setReplyStyleMenuOpen(wrap, open) {
+    const toggle = wrap.querySelector(".cgqa-reply-style-toggle");
+    const menu = wrap.querySelector(".cgqa-reply-style-menu");
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    menu.hidden = !open;
+  }
+
+  function updateReplyStyleControl(wrap, replyStyle) {
+    const style = normalizeReplyStyle(replyStyle);
+    const label = wrap.querySelector(".cgqa-reply-style-label");
+    const displayLabel = getReplyStyleDisplayLabel(style);
+    label.textContent = displayLabel;
+    label.title = displayLabel;
+    wrap.querySelector(".cgqa-reply-style-toggle").title = displayLabel;
+    wrap.querySelectorAll(".cgqa-reply-style-option").forEach((option) => {
+      option.setAttribute("aria-checked", option.dataset.mode === style.mode ? "true" : "false");
+    });
+    wrap.classList.toggle("is-custom", style.mode === "custom");
+  }
+
+  function getReplyStyleDisplayLabel(style) {
+    if (style.mode === "custom" && style.customPrompt) {
+      return `自定义：${style.customPrompt}`;
+    }
+    return getReplyStyleLabel(style.mode);
+  }
+
+  function applyReplyStyleSelection(callbacks, wrap, replyStyle) {
+    const next = normalizeReplyStyle(replyStyle);
+    updateReplyStyleControl(wrap, next);
+    Promise.resolve(callbacks.onReplyStyleChange && callbacks.onReplyStyleChange(next))
+      .then((saved) => {
+        if (saved) {
+          updateReplyStyleControl(wrap, saved);
+        }
+      })
+      .catch((error) => console.error("[CGQA] reply style update failed", error));
   }
 
   function updateSendState(input, send, inputDisabled) {

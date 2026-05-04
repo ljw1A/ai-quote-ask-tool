@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Quote Annotation",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Add lightweight quote annotation threads to ChatGPT conversations.",
   "permissions": ["storage"],
   "action": {
@@ -14,7 +14,9 @@
       "js": [
         "src/storage.js",
         "src/sanitize.js",
-        "src/dom.js",
+        "src/providers/chatgpt-dom.js",
+        "src/providers/chatgpt.js",
+        "src/provider.js",
         "src/sidebar.js",
         "src/content.js"
       ],

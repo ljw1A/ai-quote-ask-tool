@@ -7,16 +7,26 @@
 - Treat cleanup as part of each feature or bug-fix commit. Do not leave temporary compatibility branches, duplicated state handling, or one-off DOM patches for a later "cleanup only" commit unless the user explicitly asks to split the work.
 - When changing behavior, update the nearest lifecycle helper and this checklist if the new behavior creates a recurring regression risk.
 - Keep behavior ownership clear:
-  - `src/content.js` owns runtime state, thread lifecycle, persistence timing, and ChatGPT send/capture orchestration.
-  - `src/dom.js` owns ChatGPT DOM queries, selection validation, quote anchoring, mark rendering, main composer operations, and assistant message extraction.
+  - `src/content.js` owns runtime state, thread lifecycle, persistence timing, and provider-neutral send/capture orchestration.
+  - `src/provider.js` owns active page provider resolution.
+  - `src/providers/*.js` own provider registration and provider metadata. Add new AI sites here rather than adding host-specific branches to `src/content.js`.
+  - `src/providers/*-dom.js` own page-specific DOM drivers: DOM queries, selection validation, quote anchoring, mark rendering, main composer operations, assistant message extraction, and main-page hiding for one provider.
   - `src/sidebar.js` owns plugin UI rendering and panel interactions.
-  - `src/storage.js` owns persisted thread data shape and migration/reset policy.
+  - `src/storage.js` owns provider-aware persisted thread data shape and migration/reset policy.
   - `src/sanitize.js` owns shared safe HTML rendering for saved assistant replies. Do not duplicate sanitizer allowlists in page-specific modules.
   - `src/styles.css` owns visual states only; do not encode behavior in CSS class hacks without a JS state owner.
   - `popup.html` / `src/popup.js` own the extension action menu.
   - `manager.html` / `src/manager.js` own the standalone management page.
 - Do not introduce a build chain, framework, CDN, or runtime dependency unless the project direction explicitly changes. This is a native Manifest V3 extension.
 - Read and write text files as UTF-8.
+
+## Provider Adaptation Principles
+
+- Reuse provider-neutral business flow, not page DOM mechanics.
+- Keep `src/content.js`, `src/storage.js`, `src/sidebar.js`, `src/manager.js`, and `src/sanitize.js` provider-neutral.
+- Do not force quote offset calculation, DOM marking, composer submission, assistant extraction, or main-page hiding into a shared abstraction before at least two providers prove the behavior is truly identical.
+- When adding a new AI site, create a provider registration file and a provider-specific DOM driver. Avoid changing the ChatGPT DOM driver unless the provider contract itself needs to evolve.
+- If a provider needs a different selection or marking strategy for better user experience, implement it inside that provider driver instead of weakening the ChatGPT path.
 
 ## Quote Mark Lifecycle
 
@@ -51,8 +61,10 @@ Before committing changes that touch quote selection, mark rendering, sending, c
 - Send the first question; the draft mark remains, is promoted, and chip count updates.
 - Refresh the page; persisted marks restore conservatively without duplicate chips.
 - Select a full line or list item; the chip stays after the selected text and is not wrapped by the green text highlight.
+- Select inline code such as `<code>mypipe 数组长度太短</code>`; it should render a normal text highlight and chip. Block code inside `pre` should remain conservative.
 - Delete a thread; both the text mark and sibling chip are removed.
 - Use a thinking model; the sidebar does not capture `正在思考` as the final answer.
 - Captured sidebar output does not include plugin chips, hidden prompts, or tracking tokens.
 - Saving or deleting a thread updates the storage conversation index used by the management page.
 - The management page reads structured storage data only; do not scan ChatGPT DOM to reconstruct question history.
+- Changing the sidebar reply style should persist globally and affect the next generated prompt without changing existing thread history.
