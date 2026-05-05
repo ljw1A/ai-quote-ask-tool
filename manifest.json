@@ -1,26 +1,29 @@
 {
   "manifest_version": 3,
-  "name": "ChatGPT Quote Annotation",
+  "name": "AI Quote Annotation",
   "version": "0.3.2",
-  "description": "Add lightweight quote annotation threads to ChatGPT conversations.",
+  "description": "Add lightweight quote annotation threads to supported AI conversations.",
   "permissions": ["storage"],
   "action": {
-    "default_title": "ChatGPT 提问助手",
+    "default_title": "AI 提问助手",
     "default_popup": "popup.html"
   },
   "content_scripts": [
     {
-      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://gemini.google.com/*"],
       "js": [
+        "src/theme.js",
         "src/storage.js",
         "src/sanitize.js",
         "src/providers/chatgpt-dom.js",
         "src/providers/chatgpt.js",
+        "src/providers/gemini-dom.js",
+        "src/providers/gemini.js",
         "src/provider.js",
         "src/sidebar.js",
         "src/content.js"
       ],
-      "css": ["src/styles.css"],
+      "css": ["src/theme.css", "src/styles.css"],
       "run_at": "document_idle"
     }
   ]

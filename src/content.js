@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.0-scoped-watchers";
+  const CONTENT_VERSION = "0.7.2-provider-pending-lifecycle";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -33,6 +33,7 @@
       mode: "default",
       customPrompt: ""
     },
+    theme: "green",
     cleanupTasks: []
   };
 
@@ -59,16 +60,20 @@
     }
     syncProviderState();
     state.replyStyle = await loadReplyStyle();
+    state.theme = await loadTheme();
+    applyTheme(state.theme);
     sidebar = CGQASidebar.buildSidebar({
       onClose: closeSidebar,
       onSend: sendQuestion,
       onDeleteThread: deleteActiveThread,
+      getAssistantLabel: () => state.providerLabel,
       getReplyStyle: () => state.replyStyle,
       onReplyStyleChange: saveReplyStyle
     });
 
     await loadThreads();
     bindEvents();
+    bindSettingsEvents();
     provider.clearRenderedMarks();
     scheduleRestoreBurst();
     syncPageDecorations();
@@ -94,6 +99,24 @@
     } catch (error) {
       console.error("[CGQA] load reply style failed", error);
       return { mode: "default", customPrompt: "" };
+    }
+  }
+
+  async function loadTheme() {
+    try {
+      return normalizeTheme(await CGQAStorage.getThemeSettings());
+    } catch (error) {
+      console.error("[CGQA] load theme failed", error);
+      return "green";
+    }
+  }
+
+  function applyTheme(theme) {
+    state.theme = normalizeTheme(theme);
+    if (globalThis.CGQATheme && typeof CGQATheme.applyTheme === "function") {
+      CGQATheme.applyTheme(state.theme);
+    } else {
+      document.documentElement.dataset.cgqaTheme = state.theme;
     }
   }
 
@@ -148,6 +171,23 @@
     addEvent(document, "keydown", handleKeydown, true);
     addEvent(document, "click", handleQuoteMarkClick, true);
     bindNavigationEvents();
+  }
+
+  function bindSettingsEvents() {
+    if (!chrome.storage || !chrome.storage.onChanged) {
+      return;
+    }
+
+    const handleStorageChange = (changes, areaName) => {
+      if (areaName !== "local" || !changes["cgqa:settings:v1"]) {
+        return;
+      }
+      loadTheme().then(applyTheme).catch((error) => {
+        console.error("[CGQA] apply changed theme failed", error);
+      });
+    };
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    state.cleanupTasks.push(() => chrome.storage.onChanged.removeListener(handleStorageChange));
   }
 
   function addEvent(target, type, handler, options) {
@@ -251,7 +291,9 @@
       }
 
       state.pendingSelection = result;
-      CGQASidebar.showSelectionMenu(result.range.getBoundingClientRect(), createThreadFromSelection);
+      CGQASidebar.showSelectionMenu(result.range.getBoundingClientRect(), createThreadFromSelection, {
+        attachSelectionAction: provider.attachSelectionAction
+      });
     }, 0);
   }
 
@@ -560,6 +602,13 @@
     };
   }
 
+  function normalizeTheme(theme) {
+    if (globalThis.CGQATheme && typeof CGQATheme.normalizeTheme === "function") {
+      return CGQATheme.normalizeTheme(theme);
+    }
+    return ["green", "pink", "blue", "gold", "slate"].includes(theme) ? theme : "green";
+  }
+
   async function sendQuestion(rawQuestion) {
     const question = (rawQuestion || "").trim();
     const thread = getThread(state.activeThreadId);
@@ -590,10 +639,9 @@
       contentFormat: "text"
     };
     thread.messages.push(userMessage, assistantMessage);
+    state.pendingResponse = createResponseTracker(thread.threadId, mainChatItem.promptToken);
     await saveAndRenderThread(thread);
     syncPageDecorations();
-
-    state.pendingResponse = createResponseTracker(thread.threadId, mainChatItem.promptToken);
     startPendingCaptureWatcher();
 
     try {
@@ -674,10 +722,22 @@
     provider.setNativeGenerationControlsHidden(Boolean(state.activeThreadId));
   }
 
+  function syncProviderPendingResponseState() {
+    if (!provider.syncPendingResponseState) {
+      return;
+    }
+    provider.syncPendingResponseState({
+      active: Boolean(state.pendingResponse),
+      threadId: state.pendingResponse && state.pendingResponse.threadId || "",
+      promptToken: state.pendingResponse && state.pendingResponse.promptToken || ""
+    });
+  }
+
   function syncPageDecorations() {
     syncMainChatVisibility();
     syncMainComposerVisibility();
     syncNativeGenerationControlsVisibility();
+    syncProviderPendingResponseState();
   }
 
   function createResponseTracker(threadId, promptToken) {
@@ -769,11 +829,27 @@
       generating.html = latest && latest.html || candidate.html || "";
       generating.contentFormat = generating.html ? "html" : "text";
       generating.status = "completed";
-      state.pendingResponse = null;
+      const completedResponse = state.pendingResponse;
       stopPendingCaptureWatcher();
       await saveAndRenderThread(thread);
+      await completeProviderPendingResponse(completedResponse);
+      state.pendingResponse = null;
       syncPageDecorations();
     }, RESPONSE_STABLE_DELAY_MS);
+  }
+
+  async function completeProviderPendingResponse(responseTracker) {
+    if (!provider.completePendingResponse || !responseTracker) {
+      return;
+    }
+    try {
+      await provider.completePendingResponse({
+        threadId: responseTracker.threadId,
+        promptToken: responseTracker.promptToken
+      });
+    } catch (error) {
+      console.warn("[CGQA] provider pending response cleanup failed", error);
+    }
   }
 
   function findPendingAssistantCandidate(thread) {
@@ -1008,6 +1084,9 @@
     }
     if (provider && provider.setNativeGenerationControlsHidden) {
       provider.setNativeGenerationControlsHidden(false);
+    }
+    if (provider && provider.syncPendingResponseState) {
+      provider.syncPendingResponseState({ active: false, threadId: "", promptToken: "" });
     }
   }
 

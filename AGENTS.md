@@ -10,10 +10,11 @@
   - `src/content.js` owns runtime state, thread lifecycle, persistence timing, and provider-neutral send/capture orchestration.
   - `src/provider.js` owns active page provider resolution.
   - `src/providers/*.js` own provider registration and provider metadata. Add new AI sites here rather than adding host-specific branches to `src/content.js`.
-  - `src/providers/*-dom.js` own page-specific DOM drivers: DOM queries, selection validation, quote anchoring, mark rendering, main composer operations, assistant message extraction, and main-page hiding for one provider.
-  - `src/sidebar.js` owns plugin UI rendering and panel interactions.
+  - `src/providers/*-dom.js` own page-specific DOM drivers: DOM queries, selection validation, quote anchoring, mark rendering, selection-action attachment, main composer operations, assistant message extraction, provider-specific pending-response side effects, and main-page hiding for one provider.
+  - `src/sidebar.js` owns plugin UI rendering and panel interactions. It may render a generic floating selection action, but provider-specific toolbar attachment belongs in the provider DOM driver.
   - `src/storage.js` owns provider-aware persisted thread data shape and migration/reset policy.
   - `src/sanitize.js` owns shared safe HTML rendering for saved assistant replies. Do not duplicate sanitizer allowlists in page-specific modules.
+  - `src/theme.js` / `src/theme.css` own shared theme definitions. Do not hard-code accent colors in feature modules; save only the theme key through `src/storage.js`.
   - `src/styles.css` owns visual states only; do not encode behavior in CSS class hacks without a JS state owner.
   - `popup.html` / `src/popup.js` own the extension action menu.
   - `manager.html` / `src/manager.js` own the standalone management page.
@@ -55,7 +56,7 @@
 ## UI Rules
 
 - Use inline SVG for plugin icons; do not depend on external icon CDNs.
-- Use the project green theme for focus, hover, active, and accent states. Avoid browser default blue focus outlines.
+- Use the active project theme variables for focus, hover, active, and accent states. Avoid browser default blue focus outlines and one-off hard-coded accent colors.
 - The floating follow-up panel and attached follow-up button should feel native to ChatGPT, but their behavior must remain isolated from ChatGPT's own controls.
 
 ## Regression Checklist

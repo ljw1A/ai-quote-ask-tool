@@ -3,17 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>提问管理 - ChatGPT 提问助手</title>
+  <title>提问管理 - AI 提问助手</title>
+  <link rel="stylesheet" href="src/theme.css">
   <link rel="stylesheet" href="src/manager.css">
 </head>
 <body>
   <main class="manager-shell">
     <header class="manager-header">
       <div>
-        <p class="eyebrow">ChatGPT 提问助手</p>
+        <p class="eyebrow">AI 提问助手</p>
         <h1>提问管理</h1>
       </div>
-      <button id="refresh" class="ghost-button" type="button">刷新</button>
+      <div class="manager-header-actions">
+        <label class="theme-select">
+          <span>主题色</span>
+          <select id="theme-select" aria-label="主题色"></select>
+        </label>
+        <button id="refresh" class="ghost-button" type="button">刷新</button>
+      </div>
     </header>
 
     <section class="manager-grid" aria-live="polite">
@@ -28,7 +35,7 @@
       <section class="thread-panel">
         <div id="thread-empty" class="empty-state">
           <h2>暂无提问记录</h2>
-          <p>在 ChatGPT 回复中划选内容并发送追问后，记录会显示在这里。</p>
+          <p>在支持的 AI 回复中划选内容并发送追问后，记录会显示在这里。</p>
         </div>
         <div id="thread-detail" class="thread-detail" hidden></div>
       </section>
@@ -42,6 +49,7 @@
     </button>
   </template>
 
+  <script src="src/theme.js"></script>
   <script src="src/storage.js"></script>
   <script src="src/sanitize.js"></script>
   <script src="src/manager.js"></script>
