@@ -17,7 +17,9 @@
     "[aria-label='回复操作']",
     "[aria-label='你的消息操作']"
   ].join(",");
-  const COMPLEX_SELECTOR = ".katex, math, pre, .cm-editor, .cm-content";
+  const CODE_TEXT_SELECTOR = "pre, .cm-editor, .cm-content";
+  const COMPLEX_SELECTOR = `.katex, math, table, ${CODE_TEXT_SELECTOR}`;
+  const SURFACE_MARK_CLASS = "cgqa-quote-mark-surface";
   const TURN_SELECTOR = [
     "section[data-turn]",
     "[data-testid^='conversation-turn-'][data-turn]",
@@ -127,6 +129,20 @@
   function isInsideComplexContent(node) {
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return Boolean(element && element.closest(COMPLEX_SELECTOR));
+  }
+
+  function getClosestElement(node, selector) {
+    const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return element ? element.closest(selector) : null;
+  }
+
+  function getSharedCodeTextContainer(markdown, range) {
+    const startBlock = getClosestElement(range.startContainer, CODE_TEXT_SELECTOR);
+    const endBlock = getClosestElement(range.endContainer, CODE_TEXT_SELECTOR);
+    if (!startBlock || !endBlock || startBlock !== endBlock || !markdown.contains(startBlock)) {
+      return null;
+    }
+    return startBlock;
   }
 
   function getInlineCodeAncestor(node) {
@@ -509,6 +525,13 @@
     }
   }
 
+  function clearQuotePartDataset(element) {
+    delete element.dataset.quoteId;
+    delete element.dataset.threadId;
+    delete element.dataset.displayIndex;
+    delete element.dataset.draft;
+  }
+
   function promoteQuotePart(element, thread) {
     delete element.dataset.draft;
     element.dataset.displayIndex = String(thread.displayIndex || "");
@@ -536,6 +559,16 @@
     return chip;
   }
 
+  function applySurfaceMark(block, thread, options = {}) {
+    block.classList.add("cgqa-quote-mark", SURFACE_MARK_CLASS);
+    applyQuotePartDataset(block, thread, options);
+  }
+
+  function clearSurfaceMark(mark) {
+    mark.classList.remove("cgqa-quote-mark", SURFACE_MARK_CLASS, "is-active");
+    clearQuotePartDataset(mark);
+  }
+
   function getChipText(thread) {
     const count = (thread.messages || []).filter((message) => message.role === "user").length;
     return count > 0 ? `提问 ${thread.displayIndex} · ${count}` : `提问 ${thread.displayIndex}`;
@@ -548,6 +581,11 @@
   }
 
   function unwrapMark(mark) {
+    if (mark.classList.contains(SURFACE_MARK_CLASS)) {
+      clearSurfaceMark(mark);
+      return;
+    }
+
     if (mark.classList.contains("cgqa-quote-mark-block")) {
       mark.remove();
       return;
@@ -614,7 +652,8 @@
 
     try {
       for (let index = slices.length - 1; index >= 0; index -= 1) {
-        wrapTextSlice(slices[index], thread, index === slices.length - 1, options);
+        const includeChip = options.includeChip !== false && index === slices.length - 1;
+        wrapTextSlice(slices[index], thread, includeChip, options);
       }
       return true;
     } catch (_error) {
@@ -681,14 +720,23 @@
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
     const block = complex ? complex.closest(COMPLEX_SELECTOR) : null;
-    if (!block || !markdown.contains(block)) {
+    if (!block || !markdown.contains(block) || block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
       return false;
     }
 
-    const mark = createMarkElement(thread, true, options);
-    mark.append(createChipElement(thread, options));
-    block.insertAdjacentElement("afterend", mark);
+    applySurfaceMark(block, thread, options);
     return true;
+  }
+
+  function markComplexContent(markdown, range, thread, options = {}) {
+    if (getSharedCodeTextContainer(markdown, range)) {
+      const marked = wrapRange(markdown, range, thread, { ...options, includeChip: false });
+      if (marked) {
+        return true;
+      }
+    }
+
+    return markBlock(markdown, range, thread, options);
   }
 
   function renderThreadMark(thread) {
@@ -704,7 +752,7 @@
     }
 
     if (isInsideComplexContent(range.startContainer) || isInsideComplexContent(range.endContainer)) {
-      return markBlock(markdown, range, thread);
+      return markComplexContent(markdown, range, thread);
     }
 
     return wrapRange(markdown, range, thread);
@@ -716,7 +764,7 @@
     }
 
     if (isInsideComplexContent(range.startContainer) || isInsideComplexContent(range.endContainer)) {
-      return markBlock(markdown, range, thread, { draft: true });
+      return markComplexContent(markdown, range, thread, { draft: true });
     }
 
     return wrapRange(markdown, range, thread, { draft: true });
@@ -1036,6 +1084,19 @@
     return document.querySelector("form[data-type='unified-composer']")
       || document.querySelector("[data-composer-surface]")?.parentElement
       || null;
+  }
+
+  function getScrollContainer() {
+    const chatScrollRoot = Array.from(document.querySelectorAll("[class*='group/scroll-root']")).find(isScrollableElement);
+    return chatScrollRoot || document.scrollingElement || document.documentElement;
+  }
+
+  function isScrollableElement(element) {
+    if (!element || element.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    const style = getComputedStyle(element);
+    return /(auto|scroll)/.test(style.overflowY) && element.scrollHeight > element.clientHeight + 8;
   }
 
   function setMainComposerHidden(hidden) {
@@ -1427,6 +1488,7 @@
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,
+    getScrollContainer,
     submitPrompt
   };
 })();

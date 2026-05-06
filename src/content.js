@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.2-provider-pending-lifecycle";
+  const CONTENT_VERSION = "0.7.4-provider-scroll-lock-target";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -45,6 +45,7 @@
 
   let sidebar = null;
   let provider = null;
+  let pendingScrollLock = null;
 
   function uid(prefix) {
     if (crypto && crypto.randomUUID) {
@@ -58,12 +59,16 @@
     if (!provider) {
       return;
     }
+    pendingScrollLock = CGQAScrollLock.create({
+      getTarget: () => provider && provider.getScrollContainer ? provider.getScrollContainer() : null
+    });
     syncProviderState();
     state.replyStyle = await loadReplyStyle();
     state.theme = await loadTheme();
     applyTheme(state.theme);
     sidebar = CGQASidebar.buildSidebar({
       onClose: closeSidebar,
+      onBeforeSend: lockPendingScroll,
       onSend: sendQuestion,
       onDeleteThread: deleteActiveThread,
       getAssistantLabel: () => state.providerLabel,
@@ -270,6 +275,7 @@
     state.pendingSelection = null;
     state.pendingResponse = null;
     stopPendingCaptureWatcher();
+    unlockPendingScroll();
     clearPendingStableTimer();
   }
 
@@ -621,12 +627,16 @@
     const question = (rawQuestion || "").trim();
     const thread = getThread(state.activeThreadId);
     if (!thread || !question) {
+      unlockPendingScroll();
       return;
     }
     if (state.pendingResponse || hasGeneratingMessage(thread)) {
       CGQASidebar.showToast("上一条追问仍在生成中，请稍后再发。");
       renderSavedThread(thread);
       sidebar.focusInput();
+      if (!state.pendingResponse) {
+        unlockPendingScroll();
+      }
       return;
     }
 
@@ -648,22 +658,36 @@
     };
     thread.messages.push(userMessage, assistantMessage);
     state.pendingResponse = createResponseTracker(thread.threadId, mainChatItem.promptToken);
-    await saveAndRenderThread(thread);
-    syncPageDecorations();
-    startPendingCaptureWatcher();
+    lockPendingScroll();
 
     try {
+      await saveAndRenderThread(thread);
+      syncPageDecorations();
+      startPendingCaptureWatcher();
       await provider.submitPrompt(buildPrompt(thread, question, mainChatItem.promptToken));
       syncPageDecorations();
     } catch (error) {
       state.pendingResponse = null;
       stopPendingCaptureWatcher();
+      unlockPendingScroll();
       clearPendingStableTimer();
       assistantMessage.content = error.message || "发送失败。";
       assistantMessage.status = "failed";
       await saveAndRenderThread(thread);
       syncPageDecorations();
       CGQASidebar.showToast(assistantMessage.content);
+    }
+  }
+
+  function lockPendingScroll() {
+    if (pendingScrollLock) {
+      pendingScrollLock.lock();
+    }
+  }
+
+  function unlockPendingScroll() {
+    if (pendingScrollLock) {
+      pendingScrollLock.unlock();
     }
   }
 
@@ -772,6 +796,7 @@
     if (!thread) {
       state.pendingResponse = null;
       stopPendingCaptureWatcher();
+      unlockPendingScroll();
       clearPendingStableTimer();
       return;
     }
@@ -782,6 +807,7 @@
     if (!generating) {
       state.pendingResponse = null;
       stopPendingCaptureWatcher();
+      unlockPendingScroll();
       clearPendingStableTimer();
       return;
     }
@@ -791,6 +817,7 @@
       generating.status = "failed";
       state.pendingResponse = null;
       stopPendingCaptureWatcher();
+      unlockPendingScroll();
       clearPendingStableTimer();
       saveAndRenderThread(thread).then(syncPageDecorations).catch((error) => {
         console.error("[CGQA] save timeout state failed", error);
@@ -842,6 +869,7 @@
       await saveAndRenderThread(thread);
       await completeProviderPendingResponse(completedResponse);
       state.pendingResponse = null;
+      unlockPendingScroll();
       syncPageDecorations();
     }, RESPONSE_STABLE_DELAY_MS);
   }
@@ -1032,6 +1060,7 @@
     if (state.pendingResponse && state.pendingResponse.threadId === threadId) {
       state.pendingResponse = null;
       stopPendingCaptureWatcher();
+      unlockPendingScroll();
       clearPendingStableTimer();
     }
     await CGQAStorage.deleteThread(getConversationRef(), threadId);
@@ -1078,6 +1107,7 @@
     clearRestoreTimers();
     clearPendingStableTimer();
     stopPendingCaptureWatcher();
+    unlockPendingScroll();
     state.cleanupTasks.splice(0).forEach((cleanup) => cleanup());
     CGQASidebar.hideSelectionMenu();
     if (sidebar && typeof sidebar.destroy === "function") {
