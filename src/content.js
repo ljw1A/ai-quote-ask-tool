@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.10-block-reference-menu";
+  const CONTENT_VERSION = "0.7.11-panel-scroll-lock";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -529,10 +529,11 @@
     }
 
     state.activeThreadId = threadId;
+    lockPendingScroll({ resetPosition: true });
     provider.setActiveMark(threadId);
     sidebar.render(thread);
     sidebar.focusInput();
-    syncPageDecorations();
+    syncPanelDecorations();
   }
 
   function handleQuoteMarkClick(event) {
@@ -560,11 +561,22 @@
   }
 
   function closeSidebar() {
+    const activeThread = getThread(state.activeThreadId);
+    const shouldSyncKnownMainChatAfterClose = Boolean(
+      activeThread
+      && hasThreadStarted(activeThread)
+      && !state.loadingConversation
+    );
+
     discardEmptyActiveThread();
     state.activeThreadId = "";
     provider.setActiveMark("");
     sidebar.render(null);
-    syncPageDecorations();
+    syncPanelDecorations();
+    if (shouldSyncKnownMainChatAfterClose) {
+      syncKnownMainChatVisibility(getMainChatHideTargets());
+    }
+    unlockPanelScrollIfIdle();
   }
 
   function discardEmptyActiveThread() {
@@ -638,7 +650,10 @@
     const lines = [
       `围绕 提问 ${thread.displayIndex} 的批注提问`,
       "",
-      "你正在回答用户围绕某段引用的追问。请只回答用户问题，不要复述这段系统说明。",
+      "这是插件生成的临时批注追问，用于围绕当前引用片段继续提问。",
+      "请优先根据本次 <quote> 和 <user_question> 回答；为理解引用来源、术语或上下文关系，可以参考主线正文和前文上下文。",
+      "如果当前问题延续了同一批注线程，可以参考前面相关的批注追问和回答。",
+      "这段批注任务说明只适用于当前带有 <tracking_token> 的插件追问，不应改变或延续到后续用户在主对话中的普通提问。",
       "请不要在回答中提及或输出追踪标记。",
     ];
     if (styleInstruction) {
@@ -709,7 +724,7 @@
     const question = (rawQuestion || "").trim();
     const thread = getThread(state.activeThreadId);
     if (!thread || !question) {
-      unlockPendingScroll();
+      unlockPanelScrollIfIdle();
       return;
     }
     if (state.pendingResponse || hasGeneratingMessage(thread)) {
@@ -717,7 +732,7 @@
       renderSavedThread(thread);
       sidebar.focusInput();
       if (!state.pendingResponse) {
-        unlockPendingScroll();
+        unlockPanelScrollIfIdle();
       }
       return;
     }
@@ -761,15 +776,21 @@
     }
   }
 
-  function lockPendingScroll() {
+  function lockPendingScroll(options = {}) {
     if (pendingScrollLock) {
-      pendingScrollLock.lock();
+      pendingScrollLock.lock(options);
     }
   }
 
   function unlockPendingScroll() {
     if (pendingScrollLock) {
       pendingScrollLock.unlock();
+    }
+  }
+
+  function unlockPanelScrollIfIdle() {
+    if (!state.activeThreadId && !state.pendingResponse) {
+      unlockPendingScroll();
     }
   }
 
@@ -816,11 +837,23 @@
     return targets;
   }
 
-  function syncMainChatVisibility(targets = getMainChatHideTargets()) {
+  function syncMainChatVisibility(targets) {
     if (!provider.syncHiddenMainTurns) {
       return;
     }
-    provider.syncHiddenMainTurns(targets);
+    const hasExplicitTargets = Array.isArray(targets);
+    const resolvedTargets = hasExplicitTargets ? targets : getMainChatHideTargets();
+    if (!hasExplicitTargets && resolvedTargets.length === 0) {
+      return;
+    }
+    provider.syncHiddenMainTurns(resolvedTargets);
+  }
+
+  function syncKnownMainChatVisibility(targets) {
+    if (!provider.syncKnownHiddenMainTurns) {
+      return;
+    }
+    provider.syncKnownHiddenMainTurns(Array.isArray(targets) ? targets : getMainChatHideTargets());
   }
 
   function syncMainComposerVisibility() {
@@ -850,6 +883,10 @@
 
   function syncPageDecorations() {
     syncMainChatVisibility();
+    syncPanelDecorations();
+  }
+
+  function syncPanelDecorations() {
     syncMainComposerVisibility();
     syncNativeGenerationControlsVisibility();
     syncProviderPendingResponseState();
@@ -953,7 +990,7 @@
       await completeProviderPendingResponse(completedResponse);
       state.pendingResponse = null;
       unlockPendingScroll();
-      syncPageDecorations();
+      syncPanelDecorations();
     }, RESPONSE_STABLE_DELAY_MS);
   }
 
@@ -1195,7 +1232,7 @@
       clearPendingStableTimer();
     }
     await CGQAStorage.deleteThread(getConversationRef(), threadId);
-    syncMainChatVisibility();
+    syncMainChatVisibility(getMainChatHideTargets());
     closeSidebar();
     scheduleRestoreBurst();
   }
