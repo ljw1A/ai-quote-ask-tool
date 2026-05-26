@@ -1152,6 +1152,10 @@
     inputBlocker.setBlocked(Boolean(state && state.active));
   }
 
+  function isResponseGenerating() {
+    return Boolean(findStopButton());
+  }
+
   function getNodeControlText(node) {
     return [
       node.getAttribute("aria-label") || "",
@@ -1385,6 +1389,7 @@
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,
+    isResponseGenerating,
     completePendingResponse,
     getScrollContainer,
     submitPrompt
