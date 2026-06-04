@@ -49,6 +49,9 @@
       getConversationMeta,
       validateSelection: CGQAChatGPTDom.validateSelection,
       attachSelectionAction: CGQAChatGPTDom.attachSelectionAction,
+      createTurnScanContext: CGQAChatGPTDom.createTurnScanContext,
+      getPendingResponseWatchTarget: CGQAChatGPTDom.getPendingResponseWatchTarget,
+      getAssistantWatchTarget: CGQAChatGPTDom.getAssistantWatchTarget,
       getTurnId: CGQAChatGPTDom.getTurnId,
       getMessageId: CGQAChatGPTDom.getMessageId,
       renderThreadMark: CGQAChatGPTDom.renderThreadMark,
@@ -67,6 +70,7 @@
       syncPendingResponseState: CGQAChatGPTDom.syncPendingResponseState,
       isResponseGenerating: CGQAChatGPTDom.isResponseGenerating,
       stopGeneration: CGQAChatGPTDom.stopGeneration,
+      completePendingResponse: CGQAChatGPTDom.completePendingResponse,
       getScrollContainer: CGQAChatGPTDom.getScrollContainer,
       submitPrompt: CGQAChatGPTDom.submitPrompt
     };

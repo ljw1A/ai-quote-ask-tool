@@ -41,6 +41,7 @@
     "[data-testid^='conversation-turn-'][data-turn]",
     "[data-message-author-role]"
   ].join(",");
+  const MARKDOWN_SELECTOR = ".markdown.prose, .markdown-new-styling, .markdown";
   const inputBlocker = CGQAProviderInputBlocker.create({
     getTarget: () => getComposerContainer(),
     isTargetHidden: (target) => target.classList.contains(HIDDEN_COMPOSER_CLASS)
@@ -131,6 +132,10 @@
     return uniqueRoots.filter((root) => {
       return !uniqueRoots.some((other) => other !== root && root.contains(other));
     });
+  }
+
+  function getMarkdownNodes(turn) {
+    return getAssistantContentRoots(turn);
   }
 
   function getAssistantContentRootCandidates(message) {
@@ -271,6 +276,12 @@
     const clone = root.cloneNode(true);
     prepareReadableClone(clone);
     return normalizeText(clone.innerText || clone.textContent || "");
+  }
+
+  function getFastReadableText(root) {
+    const clone = root.cloneNode(true);
+    removeNonContentNodes(clone);
+    return normalizeText(clone.textContent || "");
   }
 
   function prepareReadableClone(root) {
@@ -1103,19 +1114,96 @@
     return createRangeFromOffsets(markdown, matches[0], matches[0] + exactText.length);
   }
 
-  function getAllTurns() {
-    const sectionTurns = Array.from(document.querySelectorAll("section[data-testid^='conversation-turn-'][data-turn], section[data-turn]"))
+  function queryElements(root, selector) {
+    const scope = root || document;
+    const elements = [];
+    if (scope.nodeType === Node.ELEMENT_NODE && scope.matches(selector)) {
+      elements.push(scope);
+    }
+    elements.push(...Array.from(scope.querySelectorAll(selector)));
+    return elements;
+  }
+
+  function getAllTurns(root = document) {
+    const sectionTurns = queryElements(root, "section[data-testid^='conversation-turn-'][data-turn], section[data-turn]")
       .map(getTurnContainerForMessageNode);
-    const messageTurns = Array.from(document.querySelectorAll("[data-message-author-role='user'], [data-message-author-role='assistant']"))
+    if (sectionTurns.length) {
+      return sortElementsByDocumentOrder(uniqueElements(sectionTurns));
+    }
+    const messageTurns = queryElements(root, "[data-message-author-role='user'], [data-message-author-role='assistant']")
       .map(getTurnContainerForMessageNode);
-    return sortElementsByDocumentOrder(uniqueElements([...sectionTurns, ...messageTurns]));
+    return sortElementsByDocumentOrder(uniqueElements(messageTurns));
+  }
+
+  function createTurnScanContext() {
+    const turns = getAllTurns();
+    const tailTurn = turns[turns.length - 1] || null;
+    return {
+      tailTurn,
+      container: getTurnScanContainer(tailTurn),
+      createdAt: Date.now()
+    };
+  }
+
+  function getTurnScanContainer(tailTurn) {
+    const candidates = [
+      getChatScrollRoot(),
+      tailTurn && tailTurn.closest("main"),
+      document.querySelector("main"),
+      tailTurn && tailTurn.parentElement,
+      document.body,
+      document.documentElement
+    ];
+
+    return candidates.find((node) => {
+      if (!node || !node.isConnected) {
+        return false;
+      }
+      return !tailTurn || node === tailTurn || node.contains(tailTurn);
+    }) || document.body || document.documentElement;
+  }
+
+  function getPendingResponseWatchTarget(context) {
+    if (context && context.container && context.container.isConnected) {
+      return context.container;
+    }
+    return document.body || document.documentElement;
+  }
+
+  function getAssistantWatchTarget(signature, context) {
+    const turn = getAssistantTurnBySignature(signature, context);
+    if (!turn || !turn.isConnected) {
+      return null;
+    }
+    const markdowns = getResponseMarkdownNodes(turn, { mode: "stream" });
+    return markdowns[markdowns.length - 1] || turn;
+  }
+
+  function getTurnsFromScanContext(context) {
+    if (!context || !context.tailTurn || !context.tailTurn.isConnected) {
+      return null;
+    }
+    const container = context.container && context.container.isConnected
+      ? context.container
+      : context.tailTurn.parentElement;
+    if (!container || !container.isConnected) {
+      return null;
+    }
+    const turns = getAllTurns(container).filter((turn) => {
+      return Boolean(context.tailTurn.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    return turns.length ? turns : null;
+  }
+
+  function getTurnScope(context) {
+    return context ? getTurnsFromScanContext(context) || [] : getAllTurns();
   }
 
   function getTurnText(turn) {
     const role = getTurnRole(turn);
     const message = getMessageNodeByRole(turn, role) || turn;
     if (role === "assistant") {
-      return getAssistantContentText(getAssistantContentRoots(turn));
+      return getMarkdownText(getResponseMarkdownNodes(turn), { mode: "final" });
     }
     return getReadableText(message).trim();
   }
@@ -1128,31 +1216,102 @@
     return contentRoots.map((contentRoot) => getSanitizedHtml(contentRoot)).filter(Boolean).join("");
   }
 
-  function getAllTurnRecords() {
-    return getAllTurns().map((turn, index) => {
+  function getResponseMarkdownNodes(turn, options = {}) {
+    return selectResponseMarkdownNodes(getMarkdownNodes(turn), options);
+  }
+
+  function selectResponseMarkdownNodes(markdowns, options = {}) {
+    if (markdowns.length <= 1) {
+      return markdowns;
+    }
+
+    const lastMarkdown = markdowns[markdowns.length - 1];
+    if (options.mode === "stream") {
+      return [lastMarkdown];
+    }
+
+    const terminalGroup = getTerminalMarkdownGroup(markdowns);
+    return terminalGroup.length ? terminalGroup : [lastMarkdown];
+  }
+
+  function getTerminalMarkdownGroup(markdowns) {
+    const lastMarkdown = markdowns[markdowns.length - 1];
+    const parent = lastMarkdown && lastMarkdown.parentElement;
+    if (!parent) {
+      return lastMarkdown ? [lastMarkdown] : [];
+    }
+
+    const group = [];
+    for (let index = markdowns.length - 1; index >= 0; index -= 1) {
+      const markdown = markdowns[index];
+      if (markdown.parentElement !== parent) {
+        break;
+      }
+      group.unshift(markdown);
+    }
+
+    return group.length > 1 && group.length < markdowns.length ? group : [lastMarkdown];
+  }
+
+  function getMarkdownText(markdowns, options = {}) {
+    const readText = options.mode === "stream" ? getFastReadableText : getReadableText;
+    return markdowns.map((markdown) => readText(markdown).trim()).filter(Boolean).join("\n\n");
+  }
+
+  function getMarkdownHtml(markdowns, options = {}) {
+    if (options.mode === "stream") {
+      return markdowns.map((markdown) => markdown.innerHTML || "").filter(Boolean).join("");
+    }
+    return markdowns.map((markdown) => getSanitizedHtml(markdown)).filter(Boolean).join("");
+  }
+
+  function buildAssistantMessageRecord(turn, index, options = {}) {
+    const message = getMessageNode(turn);
+    const markdowns = getResponseMarkdownNodes(turn, options);
+    const text = getMarkdownText(markdowns, options);
+    const html = getMarkdownHtml(markdowns, options);
+    return {
+      index,
+      turn,
+      turnId: getTurnId(turn),
+      messageId: getMessageIdFromNode(message),
+      text,
+      html,
+      htmlSanitized: options.mode !== "stream",
+      contentFormat: html ? "html" : "text"
+    };
+  }
+
+  function buildAllTurnRecords(turns) {
+    return turns.map((turn, index) => {
       const role = getTurnRole(turn);
       const message = getMessageNodeByRole(turn, role);
-      const contentRoots = role === "assistant" ? getAssistantContentRoots(turn) : [];
-      const html = getAssistantContentHtml(contentRoots);
       return {
         index,
         turn,
         role,
         turnId: getTurnId(turn),
         messageId: getMessageIdFromNode(message),
-        text: getTurnText(turn),
-        html,
-        contentFormat: html ? "html" : "text"
+        text: role === "user" ? getTurnText(turn) : "",
+        html: "",
+        contentFormat: "text"
       };
     }).filter((record) => record.role && record.turn);
+  }
+
+  function getAllTurnRecords(context) {
+    return buildAllTurnRecords(getTurnScope(context));
   }
 
   function getAssistantTurns() {
     const sectionTurns = Array.from(document.querySelectorAll("section[data-turn='assistant']"))
       .map(getTurnContainerForMessageNode);
+    if (sectionTurns.length) {
+      return sortElementsByDocumentOrder(uniqueElements(sectionTurns));
+    }
     const messageTurns = Array.from(document.querySelectorAll("[data-message-author-role='assistant']"))
       .map(getTurnContainerForMessageNode);
-    return sortElementsByDocumentOrder(uniqueElements([...sectionTurns, ...messageTurns]));
+    return sortElementsByDocumentOrder(uniqueElements(messageTurns));
   }
 
   function getUserTurnCount() {
@@ -1182,27 +1341,77 @@
     });
   }
 
-  function getAssistantMessageRecords() {
-    return getAssistantTurns().map((turn, index) => {
-      const message = getMessageNode(turn);
-      const contentRoots = getAssistantContentRoots(turn);
-      const text = getAssistantContentText(contentRoots);
-      const html = getAssistantContentHtml(contentRoots);
-      return {
-        index,
-        turn,
-        turnId: getTurnId(turn),
-        messageId: getMessageIdFromNode(message),
-        text,
-        html,
-        contentFormat: html ? "html" : "text"
-      };
+  function getAssistantTurnBySignature(signature, context) {
+    const parsed = parseAssistantRecordSignature(signature);
+    if (!parsed) {
+      return null;
+    }
+
+    if (parsed.type === "message") {
+      const message = document.querySelector(`[data-message-author-role='assistant'][data-message-id='${CSS.escape(parsed.value)}']`);
+      const turn = message ? getTurnContainerForMessageNode(message) : null;
+      return isAssistantTurnInScanScope(turn, context) ? turn : null;
+    }
+
+    const turns = context ? getTurnScope(context) : getAssistantTurns();
+    if (parsed.type === "turn") {
+      return turns.find((turn) => getTurnId(turn) === parsed.value && getTurnRole(turn) === "assistant") || null;
+    }
+
+    if (parsed.type === "index") {
+      const index = Number(parsed.value);
+      const assistantTurns = turns.filter((turn) => getTurnRole(turn) === "assistant");
+      return Number.isInteger(index) ? assistantTurns[index] || null : null;
+    }
+
+    return null;
+  }
+
+  function parseAssistantRecordSignature(signature) {
+    const text = String(signature || "");
+    const separatorIndex = text.indexOf(":");
+    if (separatorIndex <= 0) {
+      return null;
+    }
+    return {
+      type: text.slice(0, separatorIndex),
+      value: text.slice(separatorIndex + 1)
+    };
+  }
+
+  function isAssistantTurnInScanScope(turn, context) {
+    if (!turn || getTurnRole(turn) !== "assistant") {
+      return false;
+    }
+    if (!context) {
+      return true;
+    }
+    if (context.container && context.container.isConnected && !context.container.contains(turn)) {
+      return false;
+    }
+    if (!context.tailTurn || !context.tailTurn.isConnected) {
+      return false;
+    }
+    return Boolean(context.tailTurn.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  function getAssistantMessageRecords(context, options = {}) {
+    if (options.signature) {
+      const turn = getAssistantTurnBySignature(options.signature, context);
+      const record = turn ? buildAssistantMessageRecord(turn, 0, options) : null;
+      return record && record.text ? [record] : [];
+    }
+
+    const turns = context ? getTurnScope(context).filter((turn) => getTurnRole(turn) === "assistant") : getAssistantTurns();
+    return turns.map((turn, index) => {
+      return buildAssistantMessageRecord(turn, index, options);
     }).filter((record) => record.text);
   }
 
-  function syncHiddenMainTurns(targets) {
+  function syncHiddenMainTurns(targets, context) {
     const normalizedTargets = normalizeHiddenTargets(targets);
-    const records = getAllTurnRecords();
+    const scopedTurns = getTurnsFromScanContext(context);
+    const records = buildAllTurnRecords(scopedTurns || getAllTurns());
     const turnsToDecorate = new Map();
 
     records.forEach((record, index) => {
@@ -1221,7 +1430,10 @@
       });
     });
 
-    document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`).forEach((turn) => {
+    const hiddenTurns = scopedTurns
+      ? scopedTurns.filter((turn) => turn.classList.contains(HIDDEN_TURN_CLASS))
+      : Array.from(document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`));
+    hiddenTurns.forEach((turn) => {
       if (!turnsToDecorate.has(turn)) {
         unhideMainTurn(turn);
       }
@@ -1234,6 +1446,11 @@
       }
       hideMainTurn(turn, target);
     });
+    return {
+      local: Boolean(scopedTurns),
+      matched: turnsToDecorate.size > 0,
+      scanned: records.length
+    };
   }
 
   function syncKnownHiddenMainTurns(targets) {
@@ -1372,8 +1589,11 @@
   }
 
   function getScrollContainer() {
-    const chatScrollRoot = Array.from(document.querySelectorAll("[class*='group/scroll-root']")).find(isScrollableElement);
-    return chatScrollRoot || document.scrollingElement || document.documentElement;
+    return getChatScrollRoot() || document.scrollingElement || document.documentElement;
+  }
+
+  function getChatScrollRoot() {
+    return Array.from(document.querySelectorAll("[class*='group/scroll-root']")).find(isScrollableElement) || null;
   }
 
   function isScrollableElement(element) {
@@ -1472,6 +1692,10 @@
       && rect.height > 0
       && style.display !== "none"
       && style.visibility !== "hidden";
+  }
+
+  async function completePendingResponse() {
+    // ChatGPT does not need provider-specific cleanup after capture.
   }
 
   function getNativeGenerationControlCandidates() {
@@ -1838,6 +2062,9 @@
   globalThis.CGQAChatGPTDom = {
     validateSelection,
     attachSelectionAction,
+    createTurnScanContext,
+    getPendingResponseWatchTarget,
+    getAssistantWatchTarget,
     getConversationId,
     getTurnId,
     getMessageId,
@@ -1857,6 +2084,7 @@
     syncPendingResponseState,
     isResponseGenerating,
     stopGeneration,
+    completePendingResponse,
     getScrollContainer,
     submitPrompt
   };
