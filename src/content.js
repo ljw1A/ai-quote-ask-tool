@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.37-refresh-and-regenerate";
+  const CONTENT_VERSION = "0.7.39-light-settings";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -21,13 +21,16 @@
     pendingSelection: null,
     pendingResponse: null,
     pendingCaptureObserver: null,
+    pendingCaptureWatchTarget: null,
     restoreTimers: [],
     locationCheckTimers: [],
     pendingCaptureTimer: 0,
     pendingCaptureMutationTimer: 0,
+    pendingDecorationTimer: 0,
     pendingStableTimer: 0,
     pendingStreamSaveTimer: 0,
     pendingStreamSaveThreadId: "",
+    delayedMainChatVisibilityTimer: 0,
     active: false,
     creatingThread: false,
     loadingConversation: false,
@@ -38,17 +41,21 @@
       customPrompt: ""
     },
     compatibility: {
-      keepProviderUiVisibleDuringSend: false
+      keepProviderUiVisibleDuringSend: false,
+      hideProviderUiAfterCaptureDelay: false
     },
     theme: "green",
     cleanupTasks: [],
     activeCleanupTasks: []
   };
 
-  const RESPONSE_STABLE_DELAY_MS = 1400;
+  const RESPONSE_STABLE_DELAY_MS = 2500;
   const RESPONSE_STABLE_FALLBACK_MS = 6000;
   const RESPONSE_SUBMISSION_TIMEOUT_MS = 15000;
+  const PENDING_MUTATION_CAPTURE_DELAY_MS = 50;
+  const PENDING_DECORATION_SYNC_DELAY_MS = 250;
   const RESPONSE_TIMEOUT_MS = 120000;
+  const DELAYED_MAIN_CHAT_HIDE_MS = 3000;
   const STREAM_SAVE_DELAY_MS = 2000;
   const RESTORE_DELAYS_MS = [250, 1000, 2500, 5000];
   const LOCATION_CHECK_DELAYS_MS = [0, 250, 1000];
@@ -241,7 +248,9 @@
         });
         loadReplyStyle().then((replyStyle) => {
           state.replyStyle = replyStyle;
-          sidebar && sidebar.render(getThread(state.activeThreadId) || null);
+          if (sidebar && typeof sidebar.updateReplyStyle === "function") {
+            sidebar.updateReplyStyle(state.replyStyle);
+          }
         }).catch((error) => {
           console.error("[CGQA] apply changed reply style failed", error);
         });
@@ -375,9 +384,19 @@
     try {
       return await CGQAStorage.isProviderEnabled(providerId);
     } catch (error) {
+      if (isExtensionContextInvalidated(error)) {
+        console.warn("[CGQA] extension context invalidated; refresh the page to reload the helper.");
+        setTimeout(destroy, 0);
+        return false;
+      }
       console.error("[CGQA] load provider setting failed", error);
       return true;
     }
+  }
+
+  function isExtensionContextInvalidated(error) {
+    const message = String(error && (error.message || error.toString && error.toString()) || "");
+    return /extension context invalidated/i.test(message);
   }
 
   async function switchConversation() {
@@ -442,6 +461,7 @@
     unlockPendingScroll();
     clearPendingStableTimer();
     clearPendingStreamSaveTimer();
+    clearDelayedMainChatVisibilityTimer();
   }
 
   function handleMouseUp(event) {
@@ -628,7 +648,7 @@
     state.activeThreadId = threadId;
     lockPendingScroll({ resetPosition: true });
     provider.setActiveMark(threadId);
-    sidebar.render(thread);
+    sidebar.render(thread, { reason: "open" });
     sidebar.focusInput();
     syncPanelDecorations();
   }
@@ -701,17 +721,17 @@
     return state.threads.find((thread) => thread.threadId === threadId);
   }
 
-  async function saveAndRenderThread(thread) {
+  async function saveAndRenderThread(thread, renderOptions = {}) {
     try {
       const savedThread = await CGQAStorage.saveThread(thread, getConversationMeta());
       replaceThread(savedThread);
-      renderSavedThread(savedThread);
+      renderSavedThread(savedThread, renderOptions);
       return savedThread;
     } catch (error) {
       console.error("[CGQA] save thread failed", error);
       CGQASidebar.showToast(getSaveThreadErrorMessage(error));
       replaceThread(thread);
-      renderSavedThread(thread);
+      renderSavedThread(thread, renderOptions);
       return thread;
     }
   }
@@ -733,12 +753,12 @@
     state.threads.push(nextThread);
   }
 
-  function renderSavedThread(thread) {
+  function renderSavedThread(thread, options = {}) {
     if (hasThreadStarted(thread)) {
       ensurePersistedThreadMark(thread, { notify: true });
     }
     if (thread.threadId === state.activeThreadId) {
-      sidebar.render(thread);
+      sidebar.render(thread, options);
     }
   }
 
@@ -818,12 +838,17 @@
   }
 
   function normalizeCompatibilitySettings(compatibility) {
+    const keepProviderUiVisibleDuringSend = Boolean(compatibility && compatibility.keepProviderUiVisibleDuringSend);
+    const hideProviderUiAfterCaptureDelay = !keepProviderUiVisibleDuringSend
+      && Boolean(compatibility && compatibility.hideProviderUiAfterCaptureDelay);
     return {
-      keepProviderUiVisibleDuringSend: Boolean(compatibility && compatibility.keepProviderUiVisibleDuringSend)
+      keepProviderUiVisibleDuringSend,
+      hideProviderUiAfterCaptureDelay
     };
   }
 
   async function sendQuestion(rawQuestion) {
+    clearDelayedMainChatVisibilityTimer();
     const question = (rawQuestion || "").trim();
     const thread = getThread(state.activeThreadId);
     if (!thread || !question) {
@@ -832,7 +857,7 @@
     }
     if (state.pendingResponse || hasGeneratingMessage(thread)) {
       CGQASidebar.showToast("上一条追问仍在生成中，请稍后再发。");
-      renderSavedThread(thread);
+      renderSavedThread(thread, { reason: "update" });
       sidebar.focusInput();
       if (!state.pendingResponse) {
         unlockPanelScrollIfIdle();
@@ -868,7 +893,13 @@
   }
 
   async function submitAssistantPrompt(thread, question, assistantMessage, mainChatItem) {
-    state.pendingResponse = createResponseTracker(thread.threadId, mainChatItem.promptToken);
+    const scanContext = createTurnScanContext();
+    state.pendingResponse = createResponseTracker(
+      thread.threadId,
+      mainChatItem.promptToken,
+      scanContext,
+      thread.messages.length - 1
+    );
     state.submittingPrompt = shouldKeepProviderUiVisibleDuringSubmit();
     if (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt) {
       syncPanelDecorations();
@@ -877,7 +908,7 @@
     lockPendingScroll();
 
     try {
-      await saveAndRenderThread(thread);
+      await saveAndRenderThread(thread, { reason: "send" });
       syncPageDecorations();
       if (state.submittingPrompt) {
         syncPanelDecorations();
@@ -896,7 +927,7 @@
       clearPendingStreamSaveTimer();
       assistantMessage.content = error.message || "发送失败。";
       assistantMessage.status = "failed";
-      await saveAndRenderThread(thread);
+      await saveAndRenderThread(thread, { reason: "complete" });
       syncPageDecorations();
       syncPanelDecorations();
       CGQASidebar.showToast(assistantMessage.content);
@@ -927,8 +958,9 @@
       const latest = findPendingAssistantCandidate(thread);
       const latestText = latest && latest.text || "";
       if (latestText && latestText !== thread.quoteText) {
+        const latestHtml = latest.htmlSanitized === false ? "" : latest.html || "";
         generating.content = latestText;
-        generating.html = latest.html || "";
+        generating.html = latestHtml;
         generating.contentFormat = generating.html ? "html" : "text";
       } else if (!String(generating.content || "").trim() || generating.content === "生成中...") {
         generating.content = "已停止生成。";
@@ -943,10 +975,11 @@
       clearPendingStableTimer();
       clearPendingStreamSaveTimer();
       unlockPendingScroll();
-      await saveAndRenderThread(thread);
+      await saveAndRenderThread(thread, { reason: "complete" });
       await completeProviderPendingResponse(pending);
       syncPageDecorations();
       syncPanelDecorations();
+      scheduleDelayedMainChatVisibilitySync();
     } catch (error) {
       console.error("[CGQA] stop generation failed", error);
       CGQASidebar.showToast("停止生成失败，请稍后重试。");
@@ -1015,7 +1048,7 @@
     return targets;
   }
 
-  function syncMainChatVisibility(targets) {
+  function syncMainChatVisibility(targets, options = {}) {
     if (!provider.syncHiddenMainTurns) {
       return;
     }
@@ -1027,14 +1060,27 @@
     if (!hasExplicitTargets && resolvedTargets.length === 0) {
       return;
     }
-    provider.syncHiddenMainTurns(resolvedTargets);
+    const scanContext = options.scanContext || (!hasExplicitTargets ? getPendingScanContextForVisibility() : null);
+    const result = provider.syncHiddenMainTurns(resolvedTargets, scanContext);
+    recordPendingVisibilityScanResult(result, scanContext);
   }
 
   function shouldKeepProviderUiVisibleDuringSend() {
     return Boolean(
       state.pendingResponse
       && state.compatibility
-      && state.compatibility.keepProviderUiVisibleDuringSend
+      && (
+        state.compatibility.keepProviderUiVisibleDuringSend
+        || state.compatibility.hideProviderUiAfterCaptureDelay
+      )
+    );
+  }
+
+  function shouldHideProviderUiAfterCaptureDelay() {
+    return Boolean(
+      state.compatibility
+      && state.compatibility.hideProviderUiAfterCaptureDelay
+      && !state.compatibility.keepProviderUiVisibleDuringSend
     );
   }
 
@@ -1126,19 +1172,59 @@
     syncProviderPendingResponseState();
   }
 
-  function createResponseTracker(threadId, promptToken) {
-    const baselineRecords = provider.getAssistantMessageRecords();
-    const baselineTextBySignature = {};
-    baselineRecords.forEach((record) => {
-      baselineTextBySignature[getAssistantRecordSignature(record)] = record.text || "";
-    });
+  function createTurnScanContext() {
+    if (!provider || typeof provider.createTurnScanContext !== "function") {
+      return null;
+    }
+    try {
+      return provider.createTurnScanContext() || null;
+    } catch (error) {
+      console.warn("[CGQA] create turn scan context failed", error);
+      return null;
+    }
+  }
+
+  function createResponseTracker(threadId, promptToken, scanContext, messageIndex) {
     return {
       threadId,
       promptToken,
-      baselineTextBySignature,
+      scanContext: scanContext || null,
+      messageIndex: Number.isInteger(messageIndex) ? messageIndex : -1,
+      assistantSignature: "",
       candidate: null,
+      latestText: "",
+      latestHtml: "",
+      localCaptureMissCount: 0,
+      localVisibilityMissCount: 0,
+      watchTargetSignature: "",
       startedAt: Date.now(),
     };
+  }
+
+  function getPendingScanContext() {
+    return state.pendingResponse && state.pendingResponse.scanContext || null;
+  }
+
+  function getPendingScanContextForVisibility() {
+    const tracker = state.pendingResponse;
+    if (!tracker || !tracker.scanContext) {
+      return null;
+    }
+    return tracker.localVisibilityMissCount < 4 ? tracker.scanContext : null;
+  }
+
+  function recordPendingVisibilityScanResult(result, scanContext) {
+    const tracker = state.pendingResponse;
+    if (!tracker || !scanContext) {
+      return;
+    }
+    if (result && result.local && result.matched) {
+      tracker.localVisibilityMissCount = 0;
+      return;
+    }
+    if (result && result.local) {
+      tracker.localVisibilityMissCount += 1;
+    }
   }
 
   function capturePendingAssistantIfReady() {
@@ -1178,7 +1264,7 @@
       unlockPendingScroll();
       clearPendingStableTimer();
       clearPendingStreamSaveTimer();
-      saveAndRenderThread(thread).then(syncPageDecorations).catch((error) => {
+      saveAndRenderThread(thread, { reason: "complete" }).then(syncPageDecorations).catch((error) => {
         console.error("[CGQA] save timeout state failed", error);
       });
       syncPanelDecorations();
@@ -1195,7 +1281,7 @@
         unlockPendingScroll();
         clearPendingStableTimer();
         clearPendingStreamSaveTimer();
-        saveAndRenderThread(thread).then(syncPageDecorations).catch((error) => {
+        saveAndRenderThread(thread, { reason: "complete" }).then(syncPageDecorations).catch((error) => {
           console.error("[CGQA] save missing submission state failed", error);
         });
         syncPanelDecorations();
@@ -1203,38 +1289,68 @@
       return;
     }
 
-    updateStreamingAssistantMessage(thread, generating, candidate);
+    applyStreamingCandidate(thread, generating, candidate);
     scheduleStableCandidateCapture(thread, generating, candidate);
   }
 
-  function updateStreamingAssistantMessage(thread, generating, candidate) {
-    if (!thread || !generating || !candidate || !candidate.text) {
+  function applyStreamingCandidate(thread, generating, candidate) {
+    const tracker = state.pendingResponse;
+    const text = candidate && candidate.text || "";
+    if (!tracker || !text || text === thread.quoteText || !isUsableAssistantAnswer(text, thread)) {
       return;
     }
 
-    const text = candidate.text;
-    const html = candidate.html || "";
-    const contentFormat = html ? "html" : "text";
-    if (
-      text === thread.quoteText
-      || (
-        generating.content === text
-        && (generating.html || "") === html
-        && generating.contentFormat === contentFormat
-      )
-    ) {
+    const html = candidate && candidate.html || "";
+    const htmlSanitized = !candidate || candidate.htmlSanitized !== false;
+    if (text === tracker.latestText && html === tracker.latestHtml) {
       return;
     }
 
+    tracker.latestText = text;
+    tracker.latestHtml = html;
     generating.content = text;
-    generating.html = html;
-    generating.contentFormat = contentFormat;
+    generating.html = htmlSanitized ? html : "";
+    generating.contentFormat = htmlSanitized && html ? "html" : "text";
+    generating.status = "generating";
     thread.updatedAt = Date.now();
-
-    if (thread.threadId === state.activeThreadId && sidebar) {
-      sidebar.render(thread);
-    }
+    updateStreamingMessage(thread, generating, createStreamingDisplayUpdate(text, html, { htmlSanitized }));
     queueStreamingSave(thread);
+  }
+
+  function flushStreamingCandidate(thread, generating, text, html) {
+    const tracker = state.pendingResponse;
+    if (!tracker) {
+      return;
+    }
+    tracker.latestText = text || tracker.latestText || "";
+    tracker.latestHtml = html || tracker.latestHtml || "";
+    generating.content = tracker.latestText;
+    updateStreamingMessage(
+      thread,
+      generating,
+      createStreamingDisplayUpdate(generating.content, tracker.latestHtml, {
+        htmlSanitized: true
+      })
+    );
+  }
+
+  function createStreamingDisplayUpdate(text, html, options = {}) {
+    if (html) {
+      return { text, html, htmlSanitized: options.htmlSanitized !== false };
+    }
+    return { text, markdown: true };
+  }
+
+  function updateStreamingMessage(thread, generating, update) {
+    const tracker = state.pendingResponse;
+    if (!tracker || !thread || thread.threadId !== state.activeThreadId || !sidebar) {
+      return;
+    }
+    if (typeof sidebar.updateStreamingMessage !== "function") {
+      renderSavedThread(thread, { reason: "update" });
+      return;
+    }
+    sidebar.updateStreamingMessage(thread.threadId, tracker.messageIndex, update || generating.content || "");
   }
 
   function scheduleStableCandidateCapture(thread, generating, candidate) {
@@ -1245,10 +1361,7 @@
     }
 
     const candidateHtml = candidate.html || "";
-    const sameCandidate = pending.candidate
-      && pending.candidate.signature === signature
-      && pending.candidate.text === candidate.text
-      && (pending.candidate.html || "") === candidateHtml;
+    const sameCandidate = isSameStableCandidate(pending, signature, candidate);
     if (sameCandidate && state.pendingStableTimer) {
       return;
     }
@@ -1264,39 +1377,33 @@
         return;
       }
 
-      const latest = findAssistantRecordBySignature(signature) || findPendingAssistantCandidate(thread);
+      const latest = readLatestPendingCandidate(signature, pending, thread);
       const text = latest ? latest.text : candidate.text;
-      if (!text || text === thread.quoteText) {
+      if (!canCompletePendingResponse(pending, thread, text)) {
         return;
       }
-      if (isProviderResponseStillGenerating() && !isStableCandidatePastFallback()) {
+
+      if (isProviderResponseGenerating(pending.scanContext) && !isStableCandidatePastFallback()) {
+        scheduleStableCandidateCapture(thread, generating, latest || candidate);
         return;
       }
-      generating.content = text;
-      generating.html = latest && latest.html || candidate.html || "";
-      generating.contentFormat = generating.html ? "html" : "text";
-      generating.status = "completed";
-      const completedResponse = state.pendingResponse;
-      stopPendingCaptureWatcher();
-      clearPendingStreamSaveTimer();
-      await saveAndRenderThread(thread);
-      await completeProviderPendingResponse(completedResponse);
-      state.pendingResponse = null;
-      unlockPendingScroll();
-      syncPanelDecorations();
+
+      await finalizePendingResponse(thread, generating, latest || null, candidate, text);
     }, RESPONSE_STABLE_DELAY_MS);
   }
 
+  function isSameStableCandidate(pending, signature, candidate) {
+    return Boolean(
+      pending
+      && pending.candidate
+      && pending.candidate.signature === signature
+      && pending.candidate.text === candidate.text
+      && (pending.candidate.html || "") === (candidate && candidate.html || "")
+    );
+  }
+
   function isProviderResponseStillGenerating() {
-    if (!provider || typeof provider.isResponseGenerating !== "function") {
-      return false;
-    }
-    try {
-      return Boolean(provider.isResponseGenerating());
-    } catch (error) {
-      console.warn("[CGQA] provider generation state check failed", error);
-      return false;
-    }
+    return isProviderResponseGenerating(getPendingScanContext());
   }
 
   function isStableCandidatePastFallback() {
@@ -1316,17 +1423,78 @@
   }
 
   function hasPromptTokenUserRecord(promptToken) {
-    if (!promptToken || !provider || typeof provider.getAllTurnRecords !== "function") {
+    if (!promptToken) {
       return false;
     }
     try {
-      return provider.getAllTurnRecords().some((record) => {
+      return getAllTurnRecords(null).some((record) => {
         return record.role === "user" && record.text && record.text.includes(promptToken);
       });
     } catch (error) {
       console.warn("[CGQA] prompt token check failed", error);
       return false;
     }
+  }
+
+  function readLatestPendingCandidate(signature, pending, thread) {
+    return findAssistantRecordBySignature(signature, pending.scanContext, {
+      mode: "final"
+    }) || findPendingAssistantCandidate(thread);
+  }
+
+  function canCompletePendingResponse(pending, thread, text) {
+    if (!pending || !thread || !text || text === thread.quoteText) {
+      return false;
+    }
+    return true;
+  }
+
+  async function finalizePendingResponse(thread, generating, latest, candidate, text) {
+    const latestHtml = latest && latest.htmlSanitized === false ? "" : latest && latest.html || "";
+    const candidateHtml = candidate.htmlSanitized === false ? "" : candidate.html || "";
+    const finalHtml = latestHtml || candidateHtml;
+    flushStreamingCandidate(thread, generating, text, finalHtml);
+    generating.content = text;
+    generating.html = finalHtml;
+    generating.contentFormat = generating.html ? "html" : "text";
+    generating.status = "completed";
+    const completedResponse = state.pendingResponse;
+    stopPendingCaptureWatcher();
+    clearPendingStreamSaveTimer();
+    await saveAndRenderThread(thread, { reason: "complete" });
+    await completeProviderPendingResponse(completedResponse);
+    state.pendingResponse = null;
+    unlockPendingScroll();
+    syncPanelDecorations();
+    scheduleDelayedMainChatVisibilitySync();
+  }
+
+  function scheduleDelayedMainChatVisibilitySync() {
+    clearDelayedMainChatVisibilityTimer();
+    if (!shouldHideProviderUiAfterCaptureDelay()) {
+      return;
+    }
+    state.delayedMainChatVisibilityTimer = setTimeout(() => {
+      state.delayedMainChatVisibilityTimer = 0;
+      syncDelayedMainChatVisibility();
+    }, DELAYED_MAIN_CHAT_HIDE_MS);
+  }
+
+  function syncDelayedMainChatVisibility() {
+    if (!state.active || !provider || !shouldHideProviderUiAfterCaptureDelay()) {
+      return;
+    }
+    const targets = getMainChatHideTargets();
+    syncMainChatVisibility(targets);
+    syncKnownMainChatVisibility(targets);
+  }
+
+  function clearDelayedMainChatVisibilityTimer() {
+    if (!state.delayedMainChatVisibilityTimer) {
+      return;
+    }
+    clearTimeout(state.delayedMainChatVisibilityTimer);
+    state.delayedMainChatVisibilityTimer = 0;
   }
 
   function queueStreamingSave(thread) {
@@ -1348,19 +1516,23 @@
       }
 
       try {
-        const savedThread = await CGQAStorage.saveThread(latestThread, getConversationMeta());
-        replaceThread(savedThread);
-        if (savedThread.threadId === state.activeThreadId && sidebar) {
-          sidebar.render(savedThread);
-        }
+        await CGQAStorage.saveThread(latestThread, getConversationMeta());
       } catch (error) {
         console.error("[CGQA] save streaming response failed", error);
       }
     }, STREAM_SAVE_DELAY_MS);
   }
 
+  function clearPendingStreamSaveTimer() {
+    if (state.pendingStreamSaveTimer) {
+      clearTimeout(state.pendingStreamSaveTimer);
+      state.pendingStreamSaveTimer = 0;
+    }
+    state.pendingStreamSaveThreadId = "";
+  }
+
   async function completeProviderPendingResponse(responseTracker) {
-    if (!provider.completePendingResponse || !responseTracker) {
+    if (!provider || !provider.completePendingResponse || !responseTracker) {
       return;
     }
     try {
@@ -1374,18 +1546,63 @@
   }
 
   function findPendingAssistantCandidate(thread) {
-    const records = provider.getAssistantMessageRecords();
     const tracker = state.pendingResponse;
     if (!tracker) {
       return null;
     }
 
-    const followupRecord = findAssistantRecordAfterPromptToken(thread, records, tracker.promptToken);
+    if (tracker.assistantSignature) {
+      const record = findAssistantRecordBySignature(tracker.assistantSignature, tracker.scanContext, {
+        mode: "stream"
+      });
+      if (record && isUsableAssistantAnswer(record.text, thread)) {
+        tracker.localCaptureMissCount = 0;
+        maybeNarrowPendingCaptureWatcher();
+        return record;
+      }
+    }
+
+    const scanContext = tracker.localCaptureMissCount < 4 ? tracker.scanContext : null;
+    const records = getAssistantMessageRecords(scanContext, { mode: "stream" });
+    const turnRecords = getAllTurnRecords(scanContext);
+    const followupRecord = findAssistantRecordAfterPromptToken(thread, records, tracker.promptToken, turnRecords);
     if (followupRecord) {
+      tracker.assistantSignature = getAssistantRecordSignature(followupRecord);
+      tracker.localCaptureMissCount = 0;
+      maybeNarrowPendingCaptureWatcher();
       return followupRecord;
     }
 
-    return findChangedAssistantRecord(thread, records, tracker.baselineTextBySignature);
+    if (scanContext) {
+      tracker.localCaptureMissCount += 1;
+      if (tracker.localCaptureMissCount < 4) {
+        return null;
+      }
+    }
+
+    const fullAssistantRecords = scanContext
+      ? getAssistantMessageRecords(null, { mode: "stream" })
+      : records;
+    const fullTurnRecords = scanContext ? getAllTurnRecords(null) : turnRecords;
+    const fullFollowupRecord = findAssistantRecordAfterPromptToken(thread, fullAssistantRecords, tracker.promptToken, fullTurnRecords);
+    if (fullFollowupRecord) {
+      tracker.assistantSignature = getAssistantRecordSignature(fullFollowupRecord);
+      maybeNarrowPendingCaptureWatcher();
+      return fullFollowupRecord;
+    }
+    return null;
+  }
+
+  function isProviderResponseGenerating(scanContext) {
+    if (!provider || typeof provider.isResponseGenerating !== "function") {
+      return false;
+    }
+    try {
+      return Boolean(provider.isResponseGenerating(scanContext || null));
+    } catch (error) {
+      console.warn("[CGQA] response generation state check failed", error);
+      return false;
+    }
   }
 
   function startPendingCaptureWatcher() {
@@ -1394,10 +1611,77 @@
       capturePendingAssistantIfReady();
     }, 1000);
 
-    if (document.body) {
-      state.pendingCaptureObserver = new MutationObserver(handlePendingMutation);
-      state.pendingCaptureObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    bindPendingCaptureObserver(getPendingResponseWatchTarget());
+  }
+
+  function bindPendingCaptureObserver(watchTarget) {
+    if (!watchTarget || watchTarget.nodeType !== Node.ELEMENT_NODE || !watchTarget.isConnected) {
+      return false;
     }
+    if (state.pendingCaptureObserver && state.pendingCaptureWatchTarget === watchTarget) {
+      return true;
+    }
+    if (state.pendingCaptureObserver) {
+      state.pendingCaptureObserver.disconnect();
+      state.pendingCaptureObserver = null;
+      state.pendingCaptureWatchTarget = null;
+    }
+    try {
+      state.pendingCaptureObserver = new MutationObserver(handlePendingMutation);
+      state.pendingCaptureObserver.observe(watchTarget, { childList: true, subtree: true, characterData: true });
+      state.pendingCaptureWatchTarget = watchTarget;
+      return true;
+    } catch (error) {
+      console.warn("[CGQA] bind pending response watcher failed", error);
+      state.pendingCaptureObserver = null;
+      state.pendingCaptureWatchTarget = null;
+      return false;
+    }
+  }
+
+  function maybeNarrowPendingCaptureWatcher() {
+    const tracker = state.pendingResponse;
+    if (
+      !tracker
+      || !tracker.assistantSignature
+      || !provider
+      || typeof provider.getAssistantWatchTarget !== "function"
+    ) {
+      return;
+    }
+    if (
+      tracker.watchTargetSignature === tracker.assistantSignature
+      && state.pendingCaptureWatchTarget
+      && state.pendingCaptureWatchTarget.isConnected
+    ) {
+      return;
+    }
+
+    try {
+      const watchTarget = provider.getAssistantWatchTarget(tracker.assistantSignature, tracker.scanContext);
+      if (!watchTarget || watchTarget.nodeType !== Node.ELEMENT_NODE || !watchTarget.isConnected) {
+        return;
+      }
+      if (bindPendingCaptureObserver(watchTarget)) {
+        tracker.watchTargetSignature = tracker.assistantSignature;
+      }
+    } catch (error) {
+      console.warn("[CGQA] narrow pending response watcher failed", error);
+    }
+  }
+
+  function getPendingResponseWatchTarget() {
+    if (provider && typeof provider.getPendingResponseWatchTarget === "function") {
+      try {
+        const target = provider.getPendingResponseWatchTarget(getPendingScanContext());
+        if (target && target.nodeType === Node.ELEMENT_NODE) {
+          return target;
+        }
+      } catch (error) {
+        console.warn("[CGQA] get pending response watch target failed", error);
+      }
+    }
+    return document.body || document.documentElement;
   }
 
   function stopPendingCaptureWatcher() {
@@ -1409,22 +1693,51 @@
       state.pendingCaptureObserver.disconnect();
       state.pendingCaptureObserver = null;
     }
+    state.pendingCaptureWatchTarget = null;
     if (state.pendingCaptureMutationTimer) {
       clearTimeout(state.pendingCaptureMutationTimer);
       state.pendingCaptureMutationTimer = 0;
     }
+    clearPendingDecorationTimer();
   }
 
   function handlePendingMutation() {
-    if (!state.pendingResponse || state.pendingCaptureMutationTimer) {
+    if (!state.pendingResponse) {
       return;
     }
 
+    schedulePendingCapture();
+    schedulePendingDecorationSync();
+  }
+
+  function schedulePendingCapture() {
+    if (state.pendingCaptureMutationTimer) {
+      return;
+    }
     state.pendingCaptureMutationTimer = setTimeout(() => {
       state.pendingCaptureMutationTimer = 0;
       capturePendingAssistantIfReady();
-      syncPageDecorations();
-    }, 120);
+    }, PENDING_MUTATION_CAPTURE_DELAY_MS);
+  }
+
+  function schedulePendingDecorationSync() {
+    if (state.pendingDecorationTimer) {
+      return;
+    }
+    state.pendingDecorationTimer = setTimeout(() => {
+      state.pendingDecorationTimer = 0;
+      if (state.pendingResponse) {
+        syncPageDecorations();
+      }
+    }, PENDING_DECORATION_SYNC_DELAY_MS);
+  }
+
+  function clearPendingDecorationTimer() {
+    if (!state.pendingDecorationTimer) {
+      return;
+    }
+    clearTimeout(state.pendingDecorationTimer);
+    state.pendingDecorationTimer = 0;
   }
 
   function clearPendingStableTimer() {
@@ -1435,31 +1748,12 @@
     state.pendingStableTimer = 0;
   }
 
-  function clearPendingStreamSaveTimer() {
-    if (state.pendingStreamSaveTimer) {
-      clearTimeout(state.pendingStreamSaveTimer);
-      state.pendingStreamSaveTimer = 0;
-    }
-    state.pendingStreamSaveThreadId = "";
-  }
-
-  function findChangedAssistantRecord(thread, records, baselineTextBySignature) {
-    return [...records].reverse().find((record) => {
-      if (!record.text || !isUsableAssistantAnswer(record.text, thread)) {
-        return false;
-      }
-
-      const signature = getAssistantRecordSignature(record);
-      return record.text !== (baselineTextBySignature && baselineTextBySignature[signature] || "");
-    }) || null;
-  }
-
-  function findAssistantRecordAfterPromptToken(thread, assistantRecords, promptToken) {
+  function findAssistantRecordAfterPromptToken(thread, assistantRecords, promptToken, turnRecords) {
     if (!promptToken) {
       return null;
     }
 
-    const records = provider.getAllTurnRecords();
+    const records = Array.isArray(turnRecords) ? turnRecords : getAllTurnRecords(null);
     const promptIndex = findLastPromptUserRecordIndex(records, promptToken);
     if (promptIndex < 0) {
       return null;
@@ -1470,10 +1764,14 @@
       if (record.role === "user") {
         return null;
       }
-      if (record.role !== "assistant" || !isUsableAssistantAnswer(record.text, thread)) {
+      if (record.role !== "assistant") {
         continue;
       }
-      return findMatchingAssistantRecord(record, assistantRecords) || record;
+      const assistantRecord = findMatchingAssistantRecord(record, assistantRecords) || record;
+      if (!isUsableAssistantAnswer(assistantRecord.text, thread)) {
+        continue;
+      }
+      return assistantRecord;
     }
 
     return null;
@@ -1492,7 +1790,12 @@
       return;
     }
 
-    const record = findAssistantRecordAfterPromptToken(thread, provider.getAssistantMessageRecords(), promptToken);
+    const record = findAssistantRecordAfterPromptToken(
+      thread,
+      getAssistantMessageRecords(null),
+      promptToken,
+      getAllTurnRecords(null)
+    );
     if (!record || !record.text) {
       CGQASidebar.showToast("暂未获取到更新内容。");
       return;
@@ -1510,7 +1813,7 @@
     message.contentFormat = nextHtml ? "html" : "text";
     message.status = "completed";
     thread.updatedAt = Date.now();
-    await saveAndRenderThread(thread);
+    await saveAndRenderThread(thread, { reason: "complete" });
     syncPageDecorations();
     CGQASidebar.showToast("已重新获取回复。");
   }
@@ -1596,10 +1899,31 @@
     }) || null;
   }
 
-  function findAssistantRecordBySignature(signature) {
-    return provider.getAssistantMessageRecords().find((record) => {
+  function findAssistantRecordBySignature(signature, scanContext, options = {}) {
+    const recordOptions = { ...options, signature };
+    const local = scanContext ? getAssistantMessageRecords(scanContext, recordOptions).find((record) => {
+      return getAssistantRecordSignature(record) === signature;
+    }) : null;
+    if (local) {
+      return local;
+    }
+    return getAssistantMessageRecords(null, recordOptions).find((record) => {
       return getAssistantRecordSignature(record) === signature;
     });
+  }
+
+  function getAssistantMessageRecords(scanContext, options = {}) {
+    if (!provider || typeof provider.getAssistantMessageRecords !== "function") {
+      return [];
+    }
+    return provider.getAssistantMessageRecords(scanContext || null, options) || [];
+  }
+
+  function getAllTurnRecords(scanContext) {
+    if (!provider || typeof provider.getAllTurnRecords !== "function") {
+      return [];
+    }
+    return provider.getAllTurnRecords(scanContext || null) || [];
   }
 
   function getAssistantRecordSignature(record) {
@@ -1647,6 +1971,7 @@
       return;
     }
 
+    clearDelayedMainChatVisibilityTimer();
     removeThreadFromRuntime(threadId);
     if (state.pendingResponse && state.pendingResponse.threadId === threadId) {
       state.pendingResponse = null;
@@ -1700,7 +2025,15 @@
     if (state.active) {
       deactivateProvider();
     }
-    state.cleanupTasks.splice(0).forEach((cleanup) => cleanup());
+    state.cleanupTasks.splice(0).forEach((cleanup) => {
+      try {
+        cleanup();
+      } catch (error) {
+        if (!isExtensionContextInvalidated(error)) {
+          console.warn("[CGQA] cleanup failed", error);
+        }
+      }
+    });
   }
 
   globalThis[RUNTIME_KEY] = {

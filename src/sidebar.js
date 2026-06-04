@@ -6,8 +6,10 @@
   const PANEL_DEFAULT_RIGHT = 28;
   const PANEL_DEFAULT_TOP = 140;
   const INPUT_MAX_HEIGHT = 96;
-  const MESSAGE_SCROLL_BOTTOM_THRESHOLD = 6;
+  const MESSAGE_SCROLL_BOTTOM_THRESHOLD = 24;
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
+  const STREAM_FORMAT_MIN_INTERVAL_MS = 400;
+  const STREAM_FORMAT_MIN_TEXT_DELTA = 120;
 
   let panelPosition = readPanelPosition();
   let selectionCleanup = null;
@@ -102,55 +104,55 @@
   function buildSidebar(callbacks) {
     let root = null;
     let input = null;
-    let renderedThreadId = "";
-    let pendingMessageScrollMode = "";
-    const messageScrollByThreadId = {};
+    let activeThreadId = "";
+    let autoScrollMessages = true;
+    let streamingFrame = 0;
+    let pendingStreamingUpdate = null;
+    let streamingRenderStates = new Map();
 
     function render(thread, options = {}) {
+      cancelPendingStreamingUpdate();
+      clearStreamingRenderStates();
       if (!thread) {
         removePanel();
         root = null;
         input = null;
-        renderedThreadId = "";
-        pendingMessageScrollMode = "";
+        activeThreadId = "";
+        autoScrollMessages = true;
         return;
       }
 
-      const sameThread = Boolean(thread.threadId && thread.threadId === renderedThreadId);
-      const previousMessageScroll = sameThread
-        ? captureMessageScroll(root) || messageScrollByThreadId[thread.threadId] || null
-        : messageScrollByThreadId[thread.threadId] || null;
-      const requestedScrollMode = normalizeMessageScrollMode(options.messageScrollMode);
-      const messageScrollMode = pendingMessageScrollMode === "bottom" || requestedScrollMode === "bottom" || !sameThread
-        ? "bottom"
-        : "preserve";
-      pendingMessageScrollMode = "";
+      const previousMessages = root && root.querySelector(".cgqa-messages");
+      const scrollSnapshot = getMessageScrollSnapshot(previousMessages);
+      const sameThread = activeThreadId === thread.threadId;
+      const reason = options.reason || "update";
+      if (!sameThread || reason === "open" || reason === "send") {
+        autoScrollMessages = true;
+      }
 
       root = createPanel(callbacks, thread, {
-        messageScrollMode,
-        previousMessageScroll,
-        onMessageScroll: (scrollState) => rememberMessageScroll(thread.threadId, scrollState),
         onRequestMessageScrollToBottom: requestMessageScrollToBottom
       });
       input = root.querySelector(".cgqa-input");
-      renderedThreadId = thread.threadId || "";
+      activeThreadId = thread.threadId;
+      const messages = root.querySelector(".cgqa-messages");
+      bindMessageScrollState(messages);
+      applyMessageScrollState(messages, scrollSnapshot, {
+        sameThread,
+        reason,
+        shouldAutoScroll: autoScrollMessages
+      });
+      syncCurrentMessageScrollStatus();
       syncPanelToViewport(root);
     }
 
     function requestMessageScrollToBottom() {
-      pendingMessageScrollMode = "bottom";
       const messages = getMessageScrollElement(root);
-      if (messages && !isMessageScrollAtBottom(messages)) {
+      autoScrollMessages = true;
+      if (messages) {
         scrollMessagesToBottom(messages);
-        rememberMessageScroll(renderedThreadId, captureMessagesScroll(messages));
+        syncCurrentMessageScrollStatus();
       }
-    }
-
-    function rememberMessageScroll(threadId, scrollState) {
-      if (!threadId || !scrollState) {
-        return;
-      }
-      messageScrollByThreadId[threadId] = scrollState;
     }
 
     function focusInput() {
@@ -168,6 +170,39 @@
       return Boolean(root && root.isConnected);
     }
 
+    function updateReplyStyle(replyStyle) {
+      if (!root || !root.isConnected) {
+        return;
+      }
+      const control = root.querySelector(".cgqa-reply-style");
+      if (control) {
+        updateReplyStyleControl(control, replyStyle);
+      }
+    }
+
+    function updateStreamingMessage(threadId, messageIndex, update) {
+      if (!root || !root.isConnected || threadId !== activeThreadId) {
+        return false;
+      }
+      pendingStreamingUpdate = {
+        threadId,
+        messageIndex,
+        ...normalizeStreamingUpdate(update)
+      };
+      if (streamingFrame) {
+        return true;
+      }
+      streamingFrame = requestAnimationFrame(() => {
+        streamingFrame = 0;
+        const update = pendingStreamingUpdate;
+        pendingStreamingUpdate = null;
+        if (update) {
+          applyStreamingMessageUpdate(update);
+        }
+      });
+      return true;
+    }
+
     function handleResize() {
       if (root && root.isConnected) {
         syncPanelToViewport(root);
@@ -176,16 +211,134 @@
 
     function destroy() {
       window.removeEventListener("resize", handleResize);
+      cancelPendingStreamingUpdate();
+      clearStreamingRenderStates();
       removePanel();
       root = null;
       input = null;
-      renderedThreadId = "";
-      pendingMessageScrollMode = "";
+      activeThreadId = "";
+      autoScrollMessages = true;
     }
 
     window.addEventListener("resize", handleResize);
 
-    return { render, focusInput, isOpen, destroy };
+    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, destroy };
+
+    function bindMessageScrollState(messages) {
+      if (!messages) {
+        return;
+      }
+      messages.addEventListener("scroll", () => {
+        autoScrollMessages = isMessageScrollNearBottom(messages);
+      }, { passive: true });
+    }
+
+    function applyStreamingMessageUpdate(update) {
+      if (!root || !root.isConnected || update.threadId !== activeThreadId) {
+        return;
+      }
+      const messages = root.querySelector(".cgqa-messages");
+      const body = getMessageBodyByIndex(messages, update.messageIndex);
+      if (!body) {
+        return;
+      }
+      applyMixedStreamingMessageUpdate(body, update);
+      if (autoScrollMessages) {
+        scrollMessagesToBottom(messages);
+      }
+      syncCurrentMessageScrollStatus();
+    }
+
+    function syncCurrentMessageScrollStatus() {
+      if (!root || !root.isConnected) {
+        return;
+      }
+      const messages = root.querySelector(".cgqa-messages");
+      const status = root.querySelector(".cgqa-message-scroll-status");
+      updateMessageScrollStatus(messages, status, root.dataset.cgqaInputDisabled === "true");
+    }
+
+    function cancelPendingStreamingUpdate() {
+      if (streamingFrame) {
+        cancelAnimationFrame(streamingFrame);
+        streamingFrame = 0;
+      }
+      pendingStreamingUpdate = null;
+    }
+
+    function clearStreamingRenderStates() {
+      streamingRenderStates.clear();
+    }
+
+    function getStreamingRenderState(update) {
+      const key = `${update.threadId}:${update.messageIndex}`;
+      let state = streamingRenderStates.get(key);
+      if (!state) {
+        state = {
+          lastFormattedText: "",
+          lastFormattedAt: 0,
+          formattedView: false
+        };
+        streamingRenderStates.set(key, state);
+      }
+      return state;
+    }
+
+    function applyMixedStreamingMessageUpdate(body, update) {
+      const state = getStreamingRenderState(update);
+      if (!hasFormattedStreamingPayload(update)) {
+        replaceMessageBodyText(body, update.text);
+        state.formattedView = false;
+        return;
+      }
+
+      if (shouldRenderFormattedStreamingUpdate(update, state)) {
+        renderFormattedStreamingUpdate(body, update, state);
+        return;
+      }
+
+      if (!state.formattedView) {
+        replaceMessageBodyText(body, update.text);
+      }
+    }
+
+    function hasFormattedStreamingPayload(update) {
+      return Boolean(update && (update.html || update.markdown));
+    }
+
+    function shouldRenderFormattedStreamingUpdate(update, state) {
+      const now = Date.now();
+      const text = update.text || "";
+      const textDelta = Math.abs(text.length - (state.lastFormattedText || "").length);
+      if (!state.lastFormattedAt) {
+        return text.length >= STREAM_FORMAT_MIN_TEXT_DELTA
+          || hasStreamingStructureBoundary(text, "");
+      }
+      return now - state.lastFormattedAt >= STREAM_FORMAT_MIN_INTERVAL_MS
+        || textDelta >= STREAM_FORMAT_MIN_TEXT_DELTA
+        || hasStreamingStructureBoundary(text, state.lastFormattedText || "");
+    }
+
+    function renderFormattedStreamingUpdate(body, update, state) {
+      try {
+        if (update.html) {
+          replaceMessageBodyHtml(body, update.html, { sanitized: update.htmlSanitized });
+        } else if (update.markdown) {
+          replaceMessageBodyMarkdown(body, update.text);
+        } else {
+          replaceMessageBodyText(body, update.text);
+          state.formattedView = false;
+          return;
+        }
+        state.lastFormattedText = update.text || "";
+        state.lastFormattedAt = Date.now();
+        state.formattedView = true;
+      } catch (error) {
+        console.warn("[CGQA] streaming formatted render failed", error);
+        replaceMessageBodyText(body, update.text);
+        state.formattedView = false;
+      }
+    }
   }
 
   function createPanel(callbacks, thread, options = {}) {
@@ -286,7 +439,6 @@
     appendOverlayRoot(panel);
     autoResizeInput(input);
     updateSendState(input, send, inputDisabled);
-    applyMessageScroll(messages, options);
     updateMessageScrollStatus(messages, scrollStatus, generating);
     return panel;
   }
@@ -295,41 +447,41 @@
     return root && root.querySelector(".cgqa-messages");
   }
 
-  function captureMessageScroll(root) {
-    const messages = getMessageScrollElement(root);
-    return captureMessagesScroll(messages);
-  }
-
   function captureMessagesScroll(messages) {
     if (!messages) {
       return null;
     }
     return {
-      top: messages.scrollTop
+      top: messages.scrollTop,
+      nearBottom: isMessageScrollNearBottom(messages)
     };
   }
 
-  function normalizeMessageScrollMode(mode) {
-    return mode === "bottom" || mode === "preserve" ? mode : "";
+  function getMessageScrollSnapshot(messages) {
+    return captureMessagesScroll(messages);
   }
 
-  function applyMessageScroll(messages, options = {}) {
+  function applyMessageScrollState(messages, snapshot, options = {}) {
     if (!messages) {
       return;
     }
-    if (options.messageScrollMode === "preserve" && options.previousMessageScroll) {
-      restoreMessageScroll(messages, options.previousMessageScroll);
-      reportMessageScroll(messages, options);
+
+    const forceBottom = !options.sameThread || options.reason === "open" || options.reason === "send";
+    if (forceBottom || options.shouldAutoScroll || snapshot && snapshot.nearBottom) {
+      scrollMessagesToBottom(messages);
       return;
     }
-    scrollMessagesToBottom(messages);
-    reportMessageScroll(messages, options);
+
+    if (snapshot) {
+      messages.scrollTop = Math.min(snapshot.top, messages.scrollHeight);
+    }
   }
 
-  function restoreMessageScroll(messages, scrollState) {
-    const maxTop = Math.max(0, messages.scrollHeight - messages.clientHeight);
-    const top = Number(scrollState && scrollState.top);
-    messages.scrollTop = Number.isFinite(top) ? Math.min(Math.max(0, top), maxTop) : 0;
+  function isMessageScrollNearBottom(messages) {
+    if (!messages) {
+      return true;
+    }
+    return messages.scrollHeight - messages.scrollTop - messages.clientHeight <= MESSAGE_SCROLL_BOTTOM_THRESHOLD;
   }
 
   function scrollMessagesToBottom(messages) {
@@ -337,7 +489,7 @@
   }
 
   function isMessageScrollAtBottom(messages) {
-    return messages.scrollHeight - messages.scrollTop - messages.clientHeight <= MESSAGE_SCROLL_BOTTOM_THRESHOLD;
+    return isMessageScrollNearBottom(messages);
   }
 
   function bindMessageScroll(messages, options = {}, scrollStatus, generating) {
@@ -420,6 +572,113 @@
       dots.append(createElement("span", "cgqa-scroll-status-dot"));
     }
     return dots;
+  }
+
+  function hasStreamingStructureBoundary(text, previousText) {
+    const nextText = String(text || "");
+    const oldText = String(previousText || "");
+    const addedText = nextText.startsWith(oldText) ? nextText.slice(oldText.length) : nextText;
+    const sample = `${oldText.slice(-24)}${addedText}`;
+    return /\n\s*\n/.test(sample)
+      || /(^|\n)\s*```/.test(sample)
+      || /(^|\n)\s{0,3}#{1,6}\s+\S/.test(sample)
+      || /(^|\n)\s*([-*+]\s+|\d+[.)]\s+)/.test(sample)
+      || /(^|\n)\s*>\s+\S/.test(sample)
+      || /(^|\n)\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*($|\n)/.test(sample);
+  }
+
+  function getMessageBodyByIndex(messages, messageIndex) {
+    if (!messages || !Number.isInteger(messageIndex)) {
+      return null;
+    }
+    const item = messages.querySelector(`.cgqa-message[data-message-index='${messageIndex}']`);
+    return item ? item.querySelector(".cgqa-message-body") : null;
+  }
+
+  function replaceMessageBodyText(body, text) {
+    if (body.classList.contains("is-html") && body.querySelector(".cgqa-message-html")) {
+      return;
+    }
+    let content = body.querySelector(".cgqa-message-stream-text");
+    const time = body.querySelector(".cgqa-message-time");
+    if (!content) {
+      body.classList.remove("is-html");
+      Array.from(body.childNodes).forEach((node) => {
+        if (node !== time) {
+          node.remove();
+        }
+      });
+      content = createElement("span", "cgqa-message-stream-text");
+      body.insertBefore(content, time || null);
+    }
+    if (content.firstChild && content.firstChild.nodeType === Node.TEXT_NODE) {
+      content.firstChild.nodeValue = text;
+      return;
+    }
+    content.textContent = text;
+  }
+
+  function replaceMessageBodyHtml(body, html, options = {}) {
+    const time = body.querySelector(".cgqa-message-time");
+    let htmlBody = body.querySelector(".cgqa-message-html");
+    if (!htmlBody) {
+      Array.from(body.childNodes).forEach((node) => {
+        if (node !== time) {
+          node.remove();
+        }
+      });
+      htmlBody = createElement("div", "cgqa-message-html");
+      body.insertBefore(htmlBody, time || null);
+    }
+    const nextHtml = options.sanitized ? String(html || "") : CGQASanitize.sanitizeMessageHtml(html);
+    if (htmlBody.__cgqaHtml === nextHtml) {
+      body.classList.add("is-html");
+      return;
+    }
+    htmlBody.__cgqaHtml = nextHtml;
+    htmlBody.innerHTML = nextHtml;
+    body.classList.add("is-html");
+  }
+
+  function replaceMessageBodyMarkdown(body, text) {
+    if (
+      !globalThis.CGQASanitize
+      || typeof CGQASanitize.renderStreamingMarkdown !== "function"
+    ) {
+      replaceMessageBodyText(body, text);
+      return;
+    }
+
+    const time = body.querySelector(".cgqa-message-time");
+    let htmlBody = body.querySelector(".cgqa-message-html");
+    if (!htmlBody) {
+      Array.from(body.childNodes).forEach((node) => {
+        if (node !== time) {
+          node.remove();
+        }
+      });
+      htmlBody = createElement("div", "cgqa-message-html");
+      body.classList.add("is-html");
+      body.insertBefore(htmlBody, time || null);
+    }
+    htmlBody.innerHTML = CGQASanitize.renderStreamingMarkdown(text);
+  }
+
+  function normalizeStreamingUpdate(update) {
+    if (update && typeof update === "object") {
+      return {
+        text: String(update.text || ""),
+        html: String(update.html || ""),
+        markdown: Boolean(update.markdown),
+        htmlSanitized: Boolean(update.htmlSanitized)
+      };
+    }
+    return {
+      text: String(update || ""),
+      html: "",
+      markdown: false,
+      htmlSanitized: false
+    };
   }
 
   function canSubmitInput(input, inputDisabled) {
@@ -778,6 +1037,7 @@
 
   function renderMessage(message, assistantLabel, callbacks, thread, messageIndex) {
     const item = createElement("article", `cgqa-message cgqa-message-${message.role}`);
+    item.dataset.messageIndex = String(messageIndex);
     const content = createElement("div", "cgqa-message-content");
     const labelRow = createElement("div", "cgqa-message-label-row");
     const meta = createElement("div", "cgqa-message-meta", message.role === "user" ? "你" : assistantLabel);
