@@ -154,8 +154,52 @@ button {
   overflow: auto;
   max-height: calc(100vh - 210px);
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
   padding: 0 12px 14px;
+}
+
+.conversation-provider-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-provider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 5px;
+}
+
+.conversation-provider-label {
+  min-width: 0;
+  overflow: hidden;
+  color: #202124;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-provider-count {
+  flex: 0 0 auto;
+  color: var(--cgqa-accent-strong);
+  background: var(--cgqa-accent-soft);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 800;
+}
+
+.conversation-provider-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .conversation-item {

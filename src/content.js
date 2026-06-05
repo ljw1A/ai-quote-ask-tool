@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.43-chatgpt-generation-detection";
+  const CONTENT_VERSION = "0.7.44-quick-settings-menu";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -107,7 +107,9 @@
     });
     if (CGQASidebar.mountQuickAskDock) {
       const destroyQuickAskDock = CGQASidebar.mountQuickAskDock({
-        onOpen: openQuickAskThread
+        onOpen: openQuickAskThread,
+        getQuickSettings: getQuickSettingsSnapshot,
+        onQuickSettingAction: handleQuickSettingAction
       });
       state.activeCleanupTasks.push(destroyQuickAskDock);
     }
@@ -532,6 +534,7 @@
       ".cgqa-selection-menu",
       ".cgqa-selection-attached-button",
       ".cgqa-quick-ask-dock",
+      ".cgqa-quick-settings-menu",
       ".cgqa-block-reference-bar",
       ".cgqa-block-reference-chip",
       ".cgqa-block-reference-more",
@@ -966,6 +969,136 @@
       CGQASidebar.showToast("回复风格保存失败，本页临时生效。");
     }
     return state.replyStyle;
+  }
+
+  function getQuickSettingsSnapshot() {
+    return {
+      provider: {
+        id: state.providerId,
+        label: state.providerLabel || "AI",
+        enabled: Boolean(state.active && state.providerId)
+      },
+      compatibility: {
+        ...normalizeCompatibilitySettings(state.compatibility)
+      },
+      theme: state.theme,
+      themes: getThemeItems()
+    };
+  }
+
+  function getThemeItems() {
+    const themes = globalThis.CGQATheme && Array.isArray(CGQATheme.THEMES)
+      ? CGQATheme.THEMES
+      : [
+          { id: "green", label: "默认绿" },
+          { id: "pink", label: "淡粉色" },
+          { id: "blue", label: "淡蓝色" },
+          { id: "gold", label: "淡金色" },
+          { id: "slate", label: "石墨灰" }
+        ];
+    return themes.map((theme) => {
+      return {
+        id: normalizeTheme(theme.id),
+        label: String(theme.label || theme.id || "").trim() || "主题",
+        color: String(theme.color || "").trim()
+      };
+    });
+  }
+
+  async function handleQuickSettingAction(action) {
+    if (!action || typeof action !== "object") {
+      return getQuickSettingsSnapshot();
+    }
+
+    if (action.type === "openManager") {
+      await openManagerPage();
+      return getQuickSettingsSnapshot();
+    }
+
+    if (action.type === "repairPage") {
+      const result = await repairCurrentPage();
+      CGQASidebar.showToast(result && result.message || "已整理当前页面。");
+      return getQuickSettingsSnapshot();
+    }
+
+    if (action.type === "setCurrentProviderEnabled") {
+      await saveCurrentProviderEnabled(action.enabled);
+      return getQuickSettingsSnapshot();
+    }
+
+    if (action.type === "setCompatibility") {
+      await saveCompatibilitySettings(action.compatibility);
+      return getQuickSettingsSnapshot();
+    }
+
+    if (action.type === "setTheme") {
+      await saveThemeSetting(action.theme);
+      return getQuickSettingsSnapshot();
+    }
+
+    return getQuickSettingsSnapshot();
+  }
+
+  async function openManagerPage() {
+    if (!chrome.runtime || typeof chrome.runtime.sendMessage !== "function") {
+      CGQASidebar.showToast("当前页面无法打开提问管理。");
+      return;
+    }
+    try {
+      const response = await sendRuntimeMessage({ type: "CGQA_OPEN_MANAGER" });
+      if (!response || response.ok === false) {
+        CGQASidebar.showToast(response && response.message || "打开提问管理失败。");
+      }
+    } catch (error) {
+      CGQASidebar.showToast(error && error.message || "打开提问管理失败。");
+    }
+  }
+
+  function sendRuntimeMessage(message) {
+    return new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage(message, (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message || "扩展后台暂不可用。"));
+          return;
+        }
+        resolve(response || null);
+      });
+    });
+  }
+
+  async function saveCurrentProviderEnabled(enabled) {
+    if (!state.providerId || !CGQAStorage || typeof CGQAStorage.saveProviderSettings !== "function") {
+      return;
+    }
+    await CGQAStorage.saveProviderSettings({
+      [state.providerId]: Boolean(enabled)
+    });
+    CGQASidebar.showToast(Boolean(enabled) ? `已启用 ${state.providerLabel || "当前页面"}` : `已停用 ${state.providerLabel || "当前页面"}`);
+    await reconcileLocation();
+  }
+
+  async function saveCompatibilitySettings(compatibility) {
+    const nextCompatibility = normalizeCompatibilitySettings({
+      ...state.compatibility,
+      ...compatibility
+    });
+    if (CGQAStorage && typeof CGQAStorage.saveCompatibilitySettings === "function") {
+      state.compatibility = normalizeCompatibilitySettings(await CGQAStorage.saveCompatibilitySettings(nextCompatibility));
+    } else {
+      state.compatibility = nextCompatibility;
+    }
+    syncPageDecorations();
+    return state.compatibility;
+  }
+
+  async function saveThemeSetting(theme) {
+    const nextTheme = normalizeTheme(theme);
+    if (CGQAStorage && typeof CGQAStorage.saveThemeSettings === "function") {
+      applyTheme(await CGQAStorage.saveThemeSettings(nextTheme));
+    } else {
+      applyTheme(nextTheme);
+    }
+    return state.theme;
   }
 
   function normalizeReplyStyle(replyStyle) {
