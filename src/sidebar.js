@@ -2,9 +2,14 @@
   "use strict";
 
   const PANEL_POSITION_KEY = "cgqa:panel-position";
+  const QUICK_ASK_DOCK_POSITION_KEY = "cgqa:quick-ask-dock-position";
   const PANEL_MARGIN = 12;
   const PANEL_DEFAULT_RIGHT = 28;
   const PANEL_DEFAULT_TOP = 140;
+  const QUICK_ASK_DOCK_MARGIN = 6;
+  const QUICK_ASK_DOCK_DEFAULT_TOP_RATIO = 0.48;
+  const QUICK_ASK_DOCK_VISIBLE_WIDTH = 16;
+  const QUICK_ASK_DOCK_HIDE_THRESHOLD = 22;
   const INPUT_MAX_HEIGHT = 96;
   const MESSAGE_SCROLL_BOTTOM_THRESHOLD = 24;
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
@@ -12,7 +17,9 @@
   const STREAM_FORMAT_MIN_TEXT_DELTA = 120;
 
   let panelPosition = readPanelPosition();
+  let quickAskDockPosition = readQuickAskDockPosition();
   let selectionCleanup = null;
+  let programmaticScrollResetTimer = 0;
 
   function createElement(tag, className, text) {
     const element = document.createElement(tag);
@@ -52,7 +59,9 @@
       arrowDown: ["M12 5v14", "M19 12l-7 7-7-7"],
       arrowUp: ["M12 19V5", "M5 12l7-7 7 7"],
       chevronUp: ["M6 15l6-6 6 6"],
+      panel: ["M4 5h16v14H4z", "M9 5v14", "M13 9h4", "M13 13h3"],
       refresh: ["M21 12a9 9 0 0 1-15.4 6.4L3 16", "M3 21v-5h5", "M3 12A9 9 0 0 1 18.4 5.6L21 8", "M21 3v5h-5"],
+      map: ["M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z", "M9 3v15", "M15 6v15"],
       sparkles: [
         "M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15l-1.6-4.2L6 9.2l4.4-1.6L12 3z",
         "M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14z"
@@ -87,7 +96,8 @@
       "display: flex !important",
       "flex-direction: column !important",
       "width: min(408px, calc(100vw - 24px)) !important",
-      "max-height: min(632px, calc(100vh - 48px)) !important",
+      "height: min(720px, calc(100vh - 24px)) !important",
+      "max-height: min(720px, calc(100vh - 24px)) !important",
       "overflow: hidden !important",
       "visibility: visible !important",
       "opacity: 1 !important",
@@ -105,6 +115,7 @@
     let root = null;
     let input = null;
     let activeThreadId = "";
+    let quoteMapExpanded = false;
     let autoScrollMessages = true;
     let streamingFrame = 0;
     let pendingStreamingUpdate = null;
@@ -118,7 +129,9 @@
         root = null;
         input = null;
         activeThreadId = "";
+        quoteMapExpanded = false;
         autoScrollMessages = true;
+        clearProgrammaticScrollReset();
         return;
       }
 
@@ -126,11 +139,17 @@
       const scrollSnapshot = getMessageScrollSnapshot(previousMessages);
       const sameThread = activeThreadId === thread.threadId;
       const reason = options.reason || "update";
-      if (!sameThread || reason === "open" || reason === "send") {
+      if (!sameThread || reason === "open") {
+        quoteMapExpanded = false;
+      }
+      if (!sameThread || reason === "open") {
         autoScrollMessages = true;
       }
 
       root = createPanel(callbacks, thread, {
+        quoteMapExpanded,
+        onToggleQuoteMap: toggleQuoteMapExpanded,
+        onOpenThreadFromQuoteMap: openThreadFromQuoteMap,
         onRequestMessageScrollToBottom: requestMessageScrollToBottom
       });
       input = root.querySelector(".cgqa-input");
@@ -140,10 +159,28 @@
       applyMessageScrollState(messages, scrollSnapshot, {
         sameThread,
         reason,
-        shouldAutoScroll: autoScrollMessages
+        shouldAutoScroll: autoScrollMessages,
+        onAutoScrollChange: (enabled) => {
+          autoScrollMessages = enabled;
+        }
       });
       syncCurrentMessageScrollStatus();
       syncPanelToViewport(root);
+    }
+
+    function toggleQuoteMapExpanded() {
+      quoteMapExpanded = !quoteMapExpanded;
+      applyQuoteMapExpandedState(root, quoteMapExpanded);
+      syncCurrentMessageScrollStatus();
+    }
+
+    function openThreadFromQuoteMap(threadId) {
+      quoteMapExpanded = false;
+      applyQuoteMapExpandedState(root, false);
+      syncCurrentMessageScrollStatus();
+      if (typeof callbacks.onOpenThread === "function") {
+        callbacks.onOpenThread(threadId);
+      }
     }
 
     function requestMessageScrollToBottom() {
@@ -213,10 +250,12 @@
       window.removeEventListener("resize", handleResize);
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
+      clearProgrammaticScrollReset();
       removePanel();
       root = null;
       input = null;
       activeThreadId = "";
+      quoteMapExpanded = false;
       autoScrollMessages = true;
     }
 
@@ -229,6 +268,9 @@
         return;
       }
       messages.addEventListener("scroll", () => {
+        if (messages.dataset.cgqaProgrammaticScroll === "true") {
+          return;
+        }
         autoScrollMessages = isMessageScrollNearBottom(messages);
       }, { passive: true });
     }
@@ -348,13 +390,15 @@
     panel.id = "cgqa-root";
     panel.setAttribute("aria-live", "polite");
     applyPanelStyle(panel);
+    const quickAsk = isQuickAskThread(thread);
+    panel.classList.toggle("is-quick-ask", quickAsk);
     const inputDisabled = hasGeneratingMessage(thread);
     panel.dataset.cgqaInputDisabled = inputDisabled ? "true" : "false";
 
     const header = createElement("header", "cgqa-panel-header");
     const titleWrap = createElement("div", "cgqa-panel-title-wrap");
-    const title = createElement("h2", "cgqa-panel-title", `提问 ${thread.displayIndex}`);
-    const subtitle = createElement("div", "cgqa-panel-subtitle", "围绕该内容继续追问");
+    const title = createElement("h2", "cgqa-panel-title", quickAsk ? `隐藏提问 ${thread.displayIndex}` : `提问 ${thread.displayIndex}`);
+    const subtitle = createElement("div", "cgqa-panel-subtitle", quickAsk ? "通过侧栏提问，不污染主对话" : "围绕该内容继续追问");
     const close = createElement("button", "cgqa-icon-button", "×");
     close.type = "button";
     close.title = "关闭";
@@ -363,13 +407,20 @@
     header.append(titleWrap, close);
     bindPanelDrag(panel, header);
 
-    const quote = createElement("blockquote", "cgqa-quote-preview", thread.quoteText || "");
+    const quoteMap = quickAsk ? null : createQuoteMap(callbacks, thread, {
+      expanded: options.quoteMapExpanded,
+      onToggle: options.onToggleQuoteMap,
+      onOpenThread: options.onOpenThreadFromQuoteMap
+    });
+    panel.classList.toggle("has-quote-map", Boolean(quoteMap));
+    panel.classList.toggle("has-expanded-quote-map", Boolean(quoteMap && options.quoteMapExpanded));
+    const quote = quickAsk ? null : createElement("blockquote", "cgqa-quote-preview", thread.quoteText || "");
     const messagesShell = createElement("div", "cgqa-messages-shell");
     const messages = createElement("div", "cgqa-messages");
     const assistantLabel = getAssistantLabel(callbacks, thread);
     const generating = hasGeneratingMessage(thread);
     if (!thread.messages || thread.messages.length === 0) {
-      messages.append(createElement("div", "cgqa-empty", "还没有围绕这段内容的提问。"));
+      messages.append(createElement("div", "cgqa-empty", quickAsk ? "还没有隐藏提问。" : "还没有围绕这段内容的提问。"));
     } else {
       thread.messages.forEach((message, index) => {
         messages.append(renderMessage(message, assistantLabel, callbacks, thread, index));
@@ -379,7 +430,7 @@
     const footer = createElement("footer", "cgqa-panel-footer");
     const inputRow = createElement("div", "cgqa-input-row");
     const input = createElement("textarea", "cgqa-input");
-    input.placeholder = "继续追问...";
+    input.placeholder = quickAsk ? "输入问题..." : "继续追问...";
     input.rows = 1;
     input.disabled = inputDisabled;
     const send = createElement("button", "cgqa-send-button");
@@ -434,13 +485,168 @@
       updateMessageScrollStatus(messages, scrollStatus, generating);
     });
     messagesShell.append(messages, scrollStatus);
-    panel.append(header, quote, messagesShell, footer);
+    panel.append(header);
+    if (quoteMap) {
+      panel.append(quoteMap);
+    }
+    if (quote) {
+      panel.append(quote);
+    }
+    panel.append(messagesShell, footer);
     bindMessageScroll(messages, options, scrollStatus, generating);
     appendOverlayRoot(panel);
     autoResizeInput(input);
     updateSendState(input, send, inputDisabled);
     updateMessageScrollStatus(messages, scrollStatus, generating);
     return panel;
+  }
+
+  function createQuoteMap(callbacks, activeThread, options = {}) {
+    const items = normalizeQuoteMapItems(callbacks.getQuoteMapItems && callbacks.getQuoteMapItems());
+    if (items.length <= 1) {
+      return null;
+    }
+
+    const expanded = Boolean(options.expanded);
+    const activeItem = getActiveQuoteMapItem(items, activeThread);
+    const map = createElement("nav", "cgqa-quote-map");
+    map.classList.toggle("is-expanded", expanded);
+    map.setAttribute("aria-label", "引用地图");
+
+    const toggle = createElement("button", "cgqa-quote-map-toggle");
+    toggle.type = "button";
+    toggle.title = expanded ? "收起引用地图" : "展开引用地图";
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    toggle.addEventListener("click", () => {
+      if (typeof options.onToggle === "function") {
+        options.onToggle();
+      }
+    });
+
+    const heading = createElement("span", "cgqa-quote-map-heading");
+    heading.append(
+      createElement("span", "cgqa-quote-map-title", "引用地图"),
+      createElement("span", "cgqa-quote-map-summary", getQuoteMapSummaryLabel(activeItem))
+    );
+    toggle.append(
+      createSvgIcon("map", "cgqa-svg-icon cgqa-quote-map-icon"),
+      heading,
+      createElement("span", "cgqa-quote-map-total", `${items.length} 个引用`),
+      createSvgIcon("chevronUp", "cgqa-svg-icon cgqa-quote-map-chevron")
+    );
+
+    const list = createElement("div", "cgqa-quote-map-list");
+    list.hidden = !expanded;
+    items.forEach((item) => {
+      list.append(createQuoteMapItem(callbacks, activeThread, item, options));
+    });
+
+    map.append(toggle, list);
+    return map;
+  }
+
+  function applyQuoteMapExpandedState(root, expanded) {
+    const map = root && root.querySelector(".cgqa-quote-map");
+    if (!map) {
+      return;
+    }
+    const toggle = map.querySelector(".cgqa-quote-map-toggle");
+    const list = map.querySelector(".cgqa-quote-map-list");
+    map.classList.toggle("is-expanded", expanded);
+    root.classList.toggle("has-expanded-quote-map", expanded);
+    if (toggle) {
+      toggle.title = expanded ? "收起引用地图" : "展开引用地图";
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+    if (list) {
+      list.hidden = !expanded;
+    }
+    syncPanelToViewport(root);
+  }
+
+  function normalizeQuoteMapItems(items) {
+    if (!Array.isArray(items)) {
+      return [];
+    }
+    return items
+      .filter((item) => item && item.threadId)
+      .sort((first, second) => {
+        return (Number(first.displayIndex) || 0) - (Number(second.displayIndex) || 0);
+      });
+  }
+
+  function getActiveQuoteMapItem(items, activeThread) {
+    if (activeThread && activeThread.threadId) {
+      const activeItem = items.find((item) => item.threadId === activeThread.threadId);
+      if (activeItem) {
+        return activeItem;
+      }
+    }
+    return items[0] || null;
+  }
+
+  function createQuoteMapItem(callbacks, activeThread, item, options = {}) {
+    const active = Boolean(activeThread && activeThread.threadId === item.threadId);
+    const button = createElement("button", "cgqa-quote-map-item");
+    button.type = "button";
+    button.dataset.threadId = item.threadId;
+    button.classList.toggle("is-active", active);
+    button.classList.toggle("is-draft", item.status === "draft");
+    button.classList.toggle("is-generating", item.status === "generating");
+    if (active) {
+      button.setAttribute("aria-current", "true");
+    }
+    button.setAttribute("aria-label", `打开提问 ${item.displayIndex || ""}`.trim());
+    button.title = getQuoteMapFullTitle(item);
+    button.addEventListener("click", () => {
+      if (active) {
+        return;
+      }
+      if (typeof options.onOpenThread === "function") {
+        options.onOpenThread(item.threadId);
+      } else if (typeof callbacks.onOpenThread === "function") {
+        callbacks.onOpenThread(item.threadId);
+      }
+    });
+
+    const meta = createElement("span", "cgqa-quote-map-meta");
+    meta.append(
+      createElement("span", "cgqa-quote-map-index", `提问 ${item.displayIndex || "?"}`),
+      createElement("span", "cgqa-quote-map-count", getQuoteMapStatusLabel(item))
+    );
+    button.append(meta, createElement("span", "cgqa-quote-map-quote", getQuoteMapSnippet(item.quoteText)));
+    return button;
+  }
+
+  function getQuoteMapSummaryLabel(item) {
+    if (!item) {
+      return "";
+    }
+    return `当前：提问 ${item.displayIndex || "?"} · ${getQuoteMapStatusLabel(item)}`;
+  }
+
+  function getQuoteMapStatusLabel(item) {
+    if (item.status === "generating") {
+      return "生成中";
+    }
+    if (item.status === "draft") {
+      return "草稿";
+    }
+    const count = Number(item.questionCount) || 0;
+    return count > 0 ? `${count} 问` : "未提问";
+  }
+
+  function getQuoteMapSnippet(text) {
+    const value = String(text || "").replace(/\s+/g, " ").trim();
+    if (!value) {
+      return "无引用文本";
+    }
+    return value.length > 58 ? `${value.slice(0, 58)}...` : value;
+  }
+
+  function getQuoteMapFullTitle(item) {
+    const quote = String(item.quoteText || "").replace(/\s+/g, " ").trim();
+    return quote ? `提问 ${item.displayIndex || "?"}: ${quote}` : `提问 ${item.displayIndex || "?"}`;
   }
 
   function getMessageScrollElement(root) {
@@ -468,7 +674,11 @@
 
     const forceBottom = !options.sameThread || options.reason === "open" || options.reason === "send";
     if (forceBottom || options.shouldAutoScroll || snapshot && snapshot.nearBottom) {
-      scrollMessagesToBottom(messages);
+      const freezeAfterSend = options.reason === "send";
+      scrollMessagesToBottom(messages, { silent: freezeAfterSend });
+      if (freezeAfterSend) {
+        setMessageAutoScroll(options, false);
+      }
       return;
     }
 
@@ -484,8 +694,36 @@
     return messages.scrollHeight - messages.scrollTop - messages.clientHeight <= MESSAGE_SCROLL_BOTTOM_THRESHOLD;
   }
 
-  function scrollMessagesToBottom(messages) {
+  function scrollMessagesToBottom(messages, options = {}) {
+    if (!messages) {
+      return;
+    }
+    if (options.silent) {
+      messages.dataset.cgqaProgrammaticScroll = "true";
+    }
     messages.scrollTop = messages.scrollHeight;
+    if (options.silent) {
+      clearProgrammaticScrollReset();
+      programmaticScrollResetTimer = window.setTimeout(() => {
+        programmaticScrollResetTimer = 0;
+        if (messages && messages.dataset) {
+          delete messages.dataset.cgqaProgrammaticScroll;
+        }
+      }, 120);
+    }
+  }
+
+  function clearProgrammaticScrollReset() {
+    if (programmaticScrollResetTimer) {
+      clearTimeout(programmaticScrollResetTimer);
+      programmaticScrollResetTimer = 0;
+    }
+  }
+
+  function setMessageAutoScroll(options, enabled) {
+    if (options && typeof options.onAutoScrollChange === "function") {
+      options.onAutoScrollChange(Boolean(enabled));
+    }
   }
 
   function isMessageScrollAtBottom(messages) {
@@ -974,7 +1212,7 @@
     const rect = panel.getBoundingClientRect();
     return {
       width: rect.width || Math.min(408, window.innerWidth - PANEL_MARGIN * 2),
-      height: rect.height || Math.min(632, window.innerHeight - PANEL_MARGIN * 2)
+      height: rect.height || Math.min(720, window.innerHeight - PANEL_MARGIN * 2)
     };
   }
 
@@ -1001,9 +1239,80 @@
     panel.style.setProperty("right", "auto", "important");
   }
 
+  function syncQuickAskDockToViewport(dock) {
+    const nextPosition = settleQuickAskDockPosition(dock, quickAskDockPosition || getDefaultQuickAskDockPosition(dock));
+    quickAskDockPosition = nextPosition;
+    applyQuickAskDockPosition(dock, nextPosition);
+  }
+
+  function getDefaultQuickAskDockPosition(dock) {
+    const size = getQuickAskDockSize(dock);
+    return {
+      x: window.innerWidth - QUICK_ASK_DOCK_VISIBLE_WIDTH,
+      y: Math.round((window.innerHeight - size.height) * QUICK_ASK_DOCK_DEFAULT_TOP_RATIO)
+    };
+  }
+
+  function getQuickAskDockSize(dock) {
+    const rect = dock.getBoundingClientRect();
+    return {
+      width: rect.width || 50,
+      height: rect.height || 50
+    };
+  }
+
+  function clampQuickAskDockPosition(dock, position) {
+    const size = getQuickAskDockSize(dock);
+    const minX = QUICK_ASK_DOCK_VISIBLE_WIDTH - size.width;
+    const maxX = Math.max(minX, window.innerWidth - QUICK_ASK_DOCK_VISIBLE_WIDTH);
+    const maxY = Math.max(QUICK_ASK_DOCK_MARGIN, window.innerHeight - size.height - QUICK_ASK_DOCK_MARGIN);
+    return {
+      x: clamp(Number(position && position.x), minX, maxX),
+      y: clamp(Number(position && position.y), QUICK_ASK_DOCK_MARGIN, maxY)
+    };
+  }
+
+  function settleQuickAskDockPosition(dock, position) {
+    const clamped = clampQuickAskDockPosition(dock, position);
+    const size = getQuickAskDockSize(dock);
+    const leftX = QUICK_ASK_DOCK_VISIBLE_WIDTH - size.width;
+    const rightX = Math.max(leftX, window.innerWidth - QUICK_ASK_DOCK_VISIBLE_WIDTH);
+    const nearLeftEdge = clamped.x <= QUICK_ASK_DOCK_HIDE_THRESHOLD;
+    const nearRightEdge = clamped.x + size.width >= window.innerWidth - QUICK_ASK_DOCK_HIDE_THRESHOLD;
+    if (!nearLeftEdge && !nearRightEdge) {
+      return {
+        x: clamped.x,
+        y: clamped.y
+      };
+    }
+    return {
+      x: nearLeftEdge ? leftX : rightX,
+      y: clamped.y
+    };
+  }
+
+  function applyQuickAskDockPosition(dock, position) {
+    const size = getQuickAskDockSize(dock);
+    const leftEdge = position.x <= QUICK_ASK_DOCK_VISIBLE_WIDTH - size.width + 1;
+    const rightEdge = position.x >= window.innerWidth - QUICK_ASK_DOCK_VISIBLE_WIDTH - 1;
+    dock.classList.toggle("is-left-edge", leftEdge);
+    dock.classList.toggle("is-right-edge", rightEdge);
+    dock.style.setProperty("left", `${Math.round(position.x)}px`);
+    dock.style.setProperty("top", `${Math.round(position.y)}px`);
+    dock.style.setProperty("right", "auto");
+  }
+
   function readPanelPosition() {
+    return readStoredPosition(PANEL_POSITION_KEY);
+  }
+
+  function readQuickAskDockPosition() {
+    return readStoredPosition(QUICK_ASK_DOCK_POSITION_KEY);
+  }
+
+  function readStoredPosition(key) {
     try {
-      const parsed = JSON.parse(localStorage.getItem(PANEL_POSITION_KEY) || "null");
+      const parsed = JSON.parse(localStorage.getItem(key) || "null");
       if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
         return parsed;
       }
@@ -1014,11 +1323,19 @@
   }
 
   function savePanelPosition(position) {
+    saveStoredPosition(PANEL_POSITION_KEY, position);
+  }
+
+  function saveQuickAskDockPosition(position) {
+    saveStoredPosition(QUICK_ASK_DOCK_POSITION_KEY, position);
+  }
+
+  function saveStoredPosition(key, position) {
     if (!position) {
       return;
     }
     try {
-      localStorage.setItem(PANEL_POSITION_KEY, JSON.stringify(position));
+      localStorage.setItem(key, JSON.stringify(position));
     } catch (_error) {
       // Position persistence is a convenience; dragging should still work.
     }
@@ -1028,6 +1345,10 @@
     return Boolean(thread && Array.isArray(thread.messages) && thread.messages.some((message) => {
       return message.role === "assistant" && message.status === "generating";
     }));
+  }
+
+  function isQuickAskThread(thread) {
+    return Boolean(thread && thread.threadType === "quick");
   }
 
   function getAssistantLabel(callbacks, thread) {
@@ -1166,6 +1487,112 @@
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
+  function mountQuickAskDock(options = {}) {
+    document.querySelectorAll(".cgqa-quick-ask-dock").forEach((node) => node.remove());
+
+    const dock = createElement("div", "cgqa-quick-ask-dock");
+    const button = createElement("button", "cgqa-quick-ask-button");
+    let suppressClickUntil = 0;
+    button.type = "button";
+    button.title = "隐藏提问";
+    button.setAttribute("aria-label", "隐藏提问");
+    button.append(
+      createSvgIcon("panel", "cgqa-svg-icon cgqa-quick-ask-panel-icon"),
+      createSvgIcon("sparkles", "cgqa-svg-icon cgqa-quick-ask-spark-icon")
+    );
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (Date.now() < suppressClickUntil) {
+        return;
+      }
+      if (typeof options.onOpen === "function") {
+        options.onOpen();
+      }
+    });
+
+    dock.append(button);
+    appendOverlayRoot(dock);
+    syncQuickAskDockToViewport(dock);
+    bindQuickAskDockDrag(dock, button, {
+      onDragged: () => {
+        suppressClickUntil = Date.now() + 250;
+      }
+    });
+
+    const handleResize = () => syncQuickAskDockToViewport(dock);
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      dock.remove();
+    };
+  }
+
+  function bindQuickAskDockDrag(dock, handle, options = {}) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+
+      const rect = dock.getBoundingClientRect();
+      quickAskDockPosition = clampQuickAskDockPosition(dock, {
+        x: rect.left,
+        y: rect.top
+      });
+      applyQuickAskDockPosition(dock, quickAskDockPosition);
+      const pointerId = event.pointerId;
+      const offsetX = event.clientX - quickAskDockPosition.x;
+      const offsetY = event.clientY - quickAskDockPosition.y;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let moved = false;
+
+      dock.classList.add("is-dragging");
+      handle.setPointerCapture(pointerId);
+
+      const move = (moveEvent) => {
+        if (moveEvent.pointerId !== pointerId) {
+          return;
+        }
+        if (!moved && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 3) {
+          moved = true;
+        }
+        const nextPosition = clampQuickAskDockPosition(dock, {
+          x: moveEvent.clientX - offsetX,
+          y: moveEvent.clientY - offsetY
+        });
+        quickAskDockPosition = nextPosition;
+        applyQuickAskDockPosition(dock, nextPosition);
+        moveEvent.preventDefault();
+      };
+
+      const stop = (stopEvent) => {
+        if (stopEvent.pointerId !== pointerId) {
+          return;
+        }
+        dock.classList.remove("is-dragging");
+        if (moved) {
+          quickAskDockPosition = settleQuickAskDockPosition(dock, quickAskDockPosition);
+          applyQuickAskDockPosition(dock, quickAskDockPosition);
+          saveQuickAskDockPosition(quickAskDockPosition);
+          if (typeof options.onDragged === "function") {
+            options.onDragged();
+          }
+        }
+        if (handle.hasPointerCapture(pointerId)) {
+          handle.releasePointerCapture(pointerId);
+        }
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+      };
+
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+    });
+  }
+
   function showSelectionMenu(rect, onAnnotate, options = {}) {
     hideSelectionMenu();
     const button = createSelectionButton(onAnnotate);
@@ -1277,6 +1704,7 @@
 
   globalThis.CGQASidebar = {
     buildSidebar,
+    mountQuickAskDock,
     showSelectionMenu,
     showThreadChoiceMenu,
     hideSelectionMenu,

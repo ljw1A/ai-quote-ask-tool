@@ -1648,7 +1648,8 @@
   }
 
   function isResponseGenerating() {
-    return getNativeGenerationControlCandidates().some(isVisibleIgnoringPluginHiddenClass);
+    const button = findNativeGenerationButton();
+    return Boolean(button && isVisibleIgnoringPluginHiddenClass(button));
   }
 
   async function stopGeneration() {
@@ -1701,29 +1702,9 @@
   function getNativeGenerationControlCandidates() {
     const nodes = Array.from(document.querySelectorAll([
       "button",
-      "[role='button']",
-      "[role='tooltip']",
-      "[data-radix-popper-content-wrapper]"
+      "[role='button']"
     ].join(",")));
-    const candidates = new Set();
-
-    nodes.forEach((node) => {
-      if (node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast")) {
-        return;
-      }
-
-      const text = getNodeControlText(node);
-      if (!isGenerationControlText(text)) {
-        return;
-      }
-
-      const tooltipWrapper = node.getAttribute("role") === "tooltip"
-        ? node.closest("[data-radix-popper-content-wrapper]")
-        : null;
-      candidates.add(tooltipWrapper || node);
-    });
-
-    return Array.from(candidates);
+    return nodes.filter(isGenerationControlButton);
   }
 
   function findNativeGenerationButton() {
@@ -1768,7 +1749,7 @@
   }
 
   function isGenerationControlText(text) {
-    return /停止|stop|中止|cancel/.test(text)
+    return (/停止|stop|中止/.test(text) || /cancel\s+(generation|response|stream)/.test(text))
       && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/.test(text);
   }
 

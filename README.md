@@ -49,6 +49,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 - Sending the first question promotes the draft mark into a persisted thread.
 - Repeated questions on the same quote stay in the same local thread.
 - Multiple quote threads can exist in the same conversation, including overlapping normal text marks.
+- The floating quick-ask dock opens a hidden side-panel question without requiring a quote selection.
 
 ## Floating Follow-up Panel
 
@@ -56,12 +57,14 @@ Compatibility options can keep provider-native messages visible during sending, 
 - Only one thread panel is shown at a time.
 - The panel displays:
   - quote preview,
+  - collapsible quote map for switching between saved quote threads in the same conversation,
   - user questions,
   - assistant replies,
   - reply style control,
   - bottom follow-up input,
   - delete action.
 - The native page composer is visually hidden while a panel is open, so the user naturally works through the panel.
+- Hidden quick-ask panels use the same send, capture, and temporary main-chat hiding flow without creating quote marks.
 - During a panel-sent response, a shared input blocker prevents accidental typing into the provider composer.
 - A compatibility option can keep the provider-native generated message visible during generation and hide or unload it automatically after capture completes.
 - Opening a follow-up panel locks the current page scroll position. Closing an unsent panel unlocks it; sent follow-ups keep the lock until response capture finishes.
