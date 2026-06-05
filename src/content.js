@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_VERSION = "0.7.39-light-settings";
+  const CONTENT_VERSION = "0.7.43-chatgpt-generation-detection";
   const RUNTIME_KEY = "CGQAContentRuntime";
 
   const existingRuntime = globalThis[RUNTIME_KEY];
@@ -98,11 +98,19 @@
       onStopGeneration: stopActiveGeneration,
       onRefreshAssistantMessage: refreshAssistantMessage,
       onRegenerateAssistantMessage: regenerateAssistantMessage,
+      onOpenThread: openThread,
       onDeleteThread: deleteActiveThread,
+      getQuoteMapItems,
       getAssistantLabel: () => state.providerLabel,
       getReplyStyle: () => state.replyStyle,
       onReplyStyleChange: saveReplyStyle
     });
+    if (CGQASidebar.mountQuickAskDock) {
+      const destroyQuickAskDock = CGQASidebar.mountQuickAskDock({
+        onOpen: openQuickAskThread
+      });
+      state.activeCleanupTasks.push(destroyQuickAskDock);
+    }
 
     await loadThreads();
     bindEvents();
@@ -211,6 +219,13 @@
   }
 
   function isCurrentThreadShape(thread) {
+    if (isQuickAskThreadShape(thread)) {
+      return true;
+    }
+    return isQuoteThreadShape(thread);
+  }
+
+  function isQuoteThreadShape(thread) {
     return Boolean(
       thread
       && thread.threadId
@@ -225,6 +240,24 @@
       && Number.isInteger(thread.anchor.endOffset)
       && typeof thread.anchor.exactText === "string"
     );
+  }
+
+  function isQuickAskThreadShape(thread) {
+    return Boolean(
+      thread
+      && thread.threadType === "quick"
+      && thread.threadId
+      && thread.sourceConversationId
+      && Number.isInteger(thread.displayIndex)
+    );
+  }
+
+  function isQuoteThread(thread) {
+    return Boolean(thread && thread.threadType !== "quick" && thread.anchor && thread.quoteId);
+  }
+
+  function isQuickAskThread(thread) {
+    return Boolean(thread && thread.threadType === "quick");
   }
 
   function bindEvents() {
@@ -498,6 +531,7 @@
       ".cgqa-root",
       ".cgqa-selection-menu",
       ".cgqa-selection-attached-button",
+      ".cgqa-quick-ask-dock",
       ".cgqa-block-reference-bar",
       ".cgqa-block-reference-chip",
       ".cgqa-block-reference-more",
@@ -574,6 +608,31 @@
     };
   }
 
+  function buildQuickAskThread() {
+    const now = Date.now();
+    const threadId = uid("thread");
+    const conversationMeta = getConversationMeta();
+
+    return {
+      threadType: "quick",
+      threadId,
+      quoteId: "",
+      quoteText: "",
+      sourceProviderId: state.providerId,
+      sourceProviderLabel: state.providerLabel,
+      sourceConversationId: state.conversationId,
+      sourceTurnId: "",
+      sourceMessageId: "",
+      displayIndex: getNextDisplayIndex(),
+      messages: [],
+      mainChatItems: [],
+      createdAt: now,
+      updatedAt: now,
+      sourceTitle: conversationMeta.title,
+      sourceUrl: conversationMeta.url
+    };
+  }
+
   function getConversationMeta() {
     return provider.getConversationMeta();
   }
@@ -586,6 +645,16 @@
     openThread(thread.threadId);
     clearCurrentSelection();
     state.pendingSelection = null;
+  }
+
+  function openQuickAskThread() {
+    if (!state.active || !provider || !sidebar) {
+      return;
+    }
+    discardEmptyActiveThread();
+    const thread = buildQuickAskThread();
+    registerThread(thread);
+    openThread(thread.threadId);
   }
 
   function registerThread(thread) {
@@ -624,6 +693,9 @@
   }
 
   function ensurePersistedThreadMark(thread, options = {}) {
+    if (!isQuoteThread(thread)) {
+      return;
+    }
     const promoted = provider.promoteThreadMark(thread);
     if (!promoted) {
       renderThreadMark(thread, options);
@@ -639,6 +711,9 @@
   }
 
   function openThread(threadId) {
+    if (state.activeThreadId && state.activeThreadId !== threadId) {
+      discardEmptyActiveThread();
+    }
     const thread = getThread(threadId);
     if (!thread) {
       console.warn("[CGQA] openThread missing thread", threadId);
@@ -647,8 +722,8 @@
 
     state.activeThreadId = threadId;
     lockPendingScroll({ resetPosition: true });
-    provider.setActiveMark(threadId);
-    sidebar.render(thread, { reason: "open" });
+    provider.setActiveMark(isQuoteThread(thread) ? threadId : "");
+    renderSidebarThread(thread, { reason: "open" });
     sidebar.focusInput();
     syncPanelDecorations();
   }
@@ -709,16 +784,53 @@
   }
 
   function removeThreadFromRuntime(threadId) {
-    provider.removeThreadMark(threadId);
+    const thread = getThread(threadId);
+    if (isQuoteThread(thread)) {
+      provider.removeThreadMark(threadId);
+    }
     state.threads = state.threads.filter((thread) => thread.threadId !== threadId);
   }
 
   function restorePersistedMarks() {
-    state.threads.filter(hasThreadStarted).forEach((thread) => ensurePersistedThreadMark(thread));
+    state.threads
+      .filter((thread) => isQuoteThread(thread) && hasThreadStarted(thread))
+      .forEach((thread) => ensurePersistedThreadMark(thread));
   }
 
   function getThread(threadId) {
     return state.threads.find((thread) => thread.threadId === threadId);
+  }
+
+  function getQuoteMapItems() {
+    return state.threads
+      .filter(isQuoteThread)
+      .slice()
+      .sort((first, second) => {
+        return (Number(first.displayIndex) || 0) - (Number(second.displayIndex) || 0);
+      })
+      .map((thread) => {
+        return {
+          threadId: thread.threadId,
+          displayIndex: thread.displayIndex,
+          quoteText: thread.quoteText || "",
+          questionCount: getThreadQuestionCount(thread),
+          status: getQuoteMapThreadStatus(thread)
+        };
+      });
+  }
+
+  function getThreadQuestionCount(thread) {
+    return (thread.messages || []).filter((message) => message && message.role === "user").length;
+  }
+
+  function getQuoteMapThreadStatus(thread) {
+    if (hasGeneratingMessage(thread)) {
+      return "generating";
+    }
+    if (!hasThreadStarted(thread)) {
+      return "draft";
+    }
+    return "ready";
   }
 
   async function saveAndRenderThread(thread, renderOptions = {}) {
@@ -754,15 +866,26 @@
   }
 
   function renderSavedThread(thread, options = {}) {
-    if (hasThreadStarted(thread)) {
+    if (isQuoteThread(thread) && hasThreadStarted(thread)) {
       ensurePersistedThreadMark(thread, { notify: true });
     }
     if (thread.threadId === state.activeThreadId) {
-      sidebar.render(thread, options);
+      renderSidebarThread(thread, options);
     }
   }
 
+  function renderSidebarThread(thread, options = {}) {
+    if (!sidebar) {
+      return;
+    }
+    sidebar.render(thread, options);
+  }
+
   function buildPrompt(thread, question, promptToken) {
+    if (isQuickAskThread(thread)) {
+      return buildQuickAskPrompt(thread, question, promptToken);
+    }
+
     const styleInstruction = getReplyStyleInstruction();
     const lines = [
       `围绕 提问 ${thread.displayIndex} 的批注提问`,
@@ -782,6 +905,32 @@
       "<quote>",
       thread.quoteText,
       "</quote>",
+      "",
+      "<user_question>",
+      question,
+      "</user_question>",
+      "",
+      "<tracking_token>",
+      promptToken,
+      "</tracking_token>"
+    ].join("\n");
+  }
+
+  function buildQuickAskPrompt(thread, question, promptToken) {
+    const styleInstruction = getReplyStyleInstruction();
+    const lines = [
+      `隐藏提问 ${thread.displayIndex}`,
+      "",
+      "这是插件生成的临时隐藏提问，用于通过侧栏向当前对话提问，同时避免污染主对话记录。",
+      "请根据当前主对话上下文和本次 <user_question> 回答；如果该隐藏提问线程已有前文，也可以参考同一线程内的相关问答。",
+      "这段任务说明只适用于当前带有 <tracking_token> 的插件隐藏提问，不应改变或延续到后续用户在主对话中的普通提问。",
+      "请不要在回答中提及或输出追踪标记。"
+    ];
+    if (styleInstruction) {
+      lines.push(styleInstruction);
+    }
+    return [
+      ...lines,
       "",
       "<user_question>",
       question,
@@ -2001,7 +2150,8 @@
     state.restoring = true;
     restorePersistedMarks();
     if (state.activeThreadId) {
-      provider.setActiveMark(state.activeThreadId);
+      const activeThread = getThread(state.activeThreadId);
+      provider.setActiveMark(isQuoteThread(activeThread) ? state.activeThreadId : "");
     }
     syncPageDecorations();
     setTimeout(() => {

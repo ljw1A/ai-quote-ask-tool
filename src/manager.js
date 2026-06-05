@@ -168,8 +168,9 @@
     const card = createElement("article", "thread-card");
     const header = createElement("header", "thread-card-header");
     const titleWrap = createElement("div");
+    const quickAsk = thread && thread.threadType === "quick";
     titleWrap.append(
-      createElement("h3", "thread-card-title", `提问 ${thread.displayIndex || ""}`),
+      createElement("h3", "thread-card-title", `${quickAsk ? "隐藏提问" : "提问"} ${thread.displayIndex || ""}`),
       createElement("div", "thread-card-time", formatTime(thread.updatedAt || thread.createdAt))
     );
     const remove = createElement("button", "danger-button", "删除提问");
@@ -183,7 +184,7 @@
     });
     header.append(titleWrap, remove);
 
-    const quote = createElement("blockquote", "quote-block", thread.quoteText || "");
+    const quote = createElement("blockquote", "quote-block", quickAsk ? "无引用内容，通过侧栏直接提问。" : thread.quoteText || "");
     const messages = createElement("div", "message-list");
     const assistantLabel = String(thread.sourceProviderLabel || conversation.providerLabel || "AI").trim() || "AI";
     (thread.messages || []).forEach((message) => messages.append(renderMessage(message, assistantLabel)));
