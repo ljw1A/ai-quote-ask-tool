@@ -8,6 +8,9 @@
     "default_title": "AI 提问助手",
     "default_popup": "popup.html"
   },
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "content_scripts": [
     {
       "matches": [

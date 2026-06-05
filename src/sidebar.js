@@ -19,6 +19,8 @@
   let panelPosition = readPanelPosition();
   let quickAskDockPosition = readQuickAskDockPosition();
   let selectionCleanup = null;
+  let quickSettingsMenu = null;
+  let quickSettingsCleanup = null;
   let programmaticScrollResetTimer = 0;
 
   function createElement(tag, className, text) {
@@ -59,8 +61,14 @@
       arrowDown: ["M12 5v14", "M19 12l-7 7-7-7"],
       arrowUp: ["M12 19V5", "M5 12l7-7 7 7"],
       chevronUp: ["M6 15l6-6 6 6"],
+      check: ["M20 6L9 17l-5-5"],
+      clock: ["M12 6v6l4 2", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
+      externalLink: ["M7 17 17 7", "M9 7h8v8"],
+      eye: ["M2 12s3.5-7 10-7 10 7-10 7-10-7z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
       panel: ["M4 5h16v14H4z", "M9 5v14", "M13 9h4", "M13 13h3"],
+      power: ["M12 2v10", "M18.4 6.6a9 9 0 1 1-12.8 0"],
       refresh: ["M21 12a9 9 0 0 1-15.4 6.4L3 16", "M3 21v-5h5", "M3 12A9 9 0 0 1 18.4 5.6L21 8", "M21 3v5h-5"],
+      settings: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M2 14h4", "M10 8h4", "M18 16h4"],
       map: ["M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z", "M9 3v15", "M15 6v15"],
       sparkles: [
         "M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15l-1.6-4.2L6 9.2l4.4-1.6L12 3z",
@@ -1496,6 +1504,7 @@
     button.type = "button";
     button.title = "隐藏提问";
     button.setAttribute("aria-label", "隐藏提问");
+    button.setAttribute("aria-haspopup", "menu");
     button.append(
       createSvgIcon("panel", "cgqa-svg-icon cgqa-quick-ask-panel-icon"),
       createSvgIcon("sparkles", "cgqa-svg-icon cgqa-quick-ask-spark-icon")
@@ -1506,9 +1515,23 @@
       if (Date.now() < suppressClickUntil) {
         return;
       }
+      hideQuickSettingsMenu();
       if (typeof options.onOpen === "function") {
         options.onOpen();
       }
+    });
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      toggleQuickSettingsMenu(dock, button, options);
+    });
+    dock.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleQuickSettingsMenu(dock, button, options);
     });
 
     dock.append(button);
@@ -1524,8 +1547,285 @@
     window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("resize", handleResize);
+      hideQuickSettingsMenu();
       dock.remove();
     };
+  }
+
+  function toggleQuickSettingsMenu(dock, button, callbacks) {
+    if (quickSettingsMenu) {
+      hideQuickSettingsMenu();
+      return;
+    }
+    showQuickSettingsMenu(dock, button, callbacks);
+  }
+
+  function showQuickSettingsMenu(dock, button, callbacks) {
+    hideQuickSettingsMenu();
+
+    const menu = createElement("div", "cgqa-quick-settings-menu");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "快捷设置");
+    renderQuickSettingsMenu(menu, callbacks);
+    appendOverlayRoot(menu);
+    positionQuickSettingsMenu(menu, dock);
+    quickSettingsMenu = menu;
+    button.setAttribute("aria-expanded", "true");
+
+    const closeOnPointerDown = (event) => {
+      if (
+        !quickSettingsMenu
+        || quickSettingsMenu.contains(event.target)
+        || dock.contains(event.target)
+      ) {
+        return;
+      }
+      hideQuickSettingsMenu();
+    };
+    const closeOnKeydown = (event) => {
+      if (event.key === "Escape") {
+        hideQuickSettingsMenu();
+      }
+    };
+    const closeOnResize = () => hideQuickSettingsMenu();
+
+    document.addEventListener("pointerdown", closeOnPointerDown, true);
+    document.addEventListener("keydown", closeOnKeydown, true);
+    window.addEventListener("resize", closeOnResize);
+    quickSettingsCleanup = () => {
+      document.removeEventListener("pointerdown", closeOnPointerDown, true);
+      document.removeEventListener("keydown", closeOnKeydown, true);
+      window.removeEventListener("resize", closeOnResize);
+      button.removeAttribute("aria-expanded");
+    };
+  }
+
+  function hideQuickSettingsMenu() {
+    if (quickSettingsCleanup) {
+      quickSettingsCleanup();
+      quickSettingsCleanup = null;
+    }
+    if (quickSettingsMenu) {
+      quickSettingsMenu.remove();
+      quickSettingsMenu = null;
+    }
+  }
+
+  function renderQuickSettingsMenu(menu, callbacks) {
+    const settings = getQuickSettings(callbacks);
+    menu.replaceChildren(
+      createQuickSettingsHeader(),
+      createQuickSettingsActionGroup(callbacks),
+      createQuickSettingsProviderGroup(callbacks, settings),
+      createQuickSettingsCompatibilityGroup(callbacks, settings),
+      createQuickSettingsThemeGroup(callbacks, settings)
+    );
+  }
+
+  function createQuickSettingsHeader() {
+    const header = createElement("header", "cgqa-quick-settings-header");
+    header.append(
+      createSvgIcon("settings", "cgqa-svg-icon cgqa-quick-settings-header-icon"),
+      createElement("span", "cgqa-quick-settings-title", "快捷设置")
+    );
+    return header;
+  }
+
+  function createQuickSettingsActionGroup(callbacks) {
+    const group = createElement("section", "cgqa-quick-settings-group");
+    group.append(
+      createQuickSettingsItem(callbacks, {
+        icon: "externalLink",
+        label: "打开提问管理",
+        action: { type: "openManager" },
+        closeAfterAction: true
+      }),
+      createQuickSettingsItem(callbacks, {
+        icon: "refresh",
+        label: "整理当前页面",
+        action: { type: "repairPage" },
+        closeAfterAction: true
+      })
+    );
+    return group;
+  }
+
+  function createQuickSettingsProviderGroup(callbacks, settings) {
+    const provider = settings.provider || {};
+    const label = String(provider.label || "当前页面").trim() || "当前页面";
+    const group = createQuickSettingsGroup("启用页面");
+    group.append(createQuickSettingsItem(callbacks, {
+      icon: "power",
+      label,
+      checked: provider.enabled !== false,
+      action: {
+        type: "setCurrentProviderEnabled",
+        enabled: provider.enabled === false
+      }
+    }));
+    return group;
+  }
+
+  function createQuickSettingsCompatibilityGroup(callbacks, settings) {
+    const compatibility = settings.compatibility || {};
+    const keepVisible = Boolean(compatibility.keepProviderUiVisibleDuringSend);
+    const delayedHide = Boolean(compatibility.hideProviderUiAfterCaptureDelay);
+    const group = createQuickSettingsGroup("兼容选项");
+    group.append(
+      createQuickSettingsItem(callbacks, {
+        icon: "eye",
+        label: "发送时保留原生界面",
+        checked: keepVisible,
+        action: {
+          type: "setCompatibility",
+          compatibility: {
+            keepProviderUiVisibleDuringSend: !keepVisible,
+            hideProviderUiAfterCaptureDelay: !keepVisible ? false : delayedHide
+          }
+        }
+      }),
+      createQuickSettingsItem(callbacks, {
+        icon: "clock",
+        label: "完成后延迟隐藏原生消息",
+        checked: delayedHide,
+        action: {
+          type: "setCompatibility",
+          compatibility: {
+            keepProviderUiVisibleDuringSend: !delayedHide ? false : keepVisible,
+            hideProviderUiAfterCaptureDelay: !delayedHide
+          }
+        }
+      })
+    );
+    return group;
+  }
+
+  function createQuickSettingsThemeGroup(callbacks, settings) {
+    const group = createQuickSettingsGroup("主题色");
+    const themes = Array.isArray(settings.themes) ? settings.themes : [];
+    const list = createElement("div", "cgqa-quick-settings-theme-list");
+    themes.forEach((theme) => {
+      list.append(createQuickSettingsThemeButton(callbacks, theme, settings.theme));
+    });
+    group.append(list);
+    return group;
+  }
+
+  function createQuickSettingsGroup(title) {
+    const group = createElement("section", "cgqa-quick-settings-group");
+    group.append(createElement("div", "cgqa-quick-settings-group-title", title));
+    return group;
+  }
+
+  function createQuickSettingsItem(callbacks, options) {
+    const button = createElement("button", "cgqa-quick-settings-item");
+    const checked = Boolean(options.checked);
+    button.type = "button";
+    button.setAttribute("role", options.checked === undefined ? "menuitem" : "menuitemcheckbox");
+    if (options.checked !== undefined) {
+      button.setAttribute("aria-checked", checked ? "true" : "false");
+    }
+    button.append(
+      createSvgIcon(options.icon || "settings", "cgqa-svg-icon cgqa-quick-settings-item-icon"),
+      createElement("span", "cgqa-quick-settings-item-label", options.label || ""),
+      createQuickSettingsItemStatus(checked, options.checked !== undefined)
+    );
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      runQuickSettingAction(callbacks, options.action, {
+        closeAfterAction: Boolean(options.closeAfterAction)
+      });
+    });
+    return button;
+  }
+
+  function createQuickSettingsItemStatus(checked, visible) {
+    const status = createElement("span", "cgqa-quick-settings-item-status");
+    if (!visible) {
+      status.setAttribute("aria-hidden", "true");
+      return status;
+    }
+    status.textContent = checked ? "开" : "关";
+    status.classList.toggle("is-on", checked);
+    return status;
+  }
+
+  function createQuickSettingsThemeButton(callbacks, theme, activeTheme) {
+    const button = createElement("button", "cgqa-quick-settings-theme");
+    const active = theme.id === activeTheme;
+    const swatch = createElement("span", "cgqa-quick-settings-theme-swatch");
+    button.type = "button";
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", active ? "true" : "false");
+    button.classList.toggle("is-active", active);
+    button.title = theme.label || "";
+    if (theme.color) {
+      swatch.style.setProperty("--cgqa-theme-swatch", theme.color);
+    }
+    button.append(
+      swatch,
+      createElement("span", "cgqa-quick-settings-theme-label", theme.label || theme.id || "主题"),
+      active ? createSvgIcon("check", "cgqa-svg-icon cgqa-quick-settings-theme-check") : createElement("span", "cgqa-quick-settings-theme-check")
+    );
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      runQuickSettingAction(callbacks, {
+        type: "setTheme",
+        theme: theme.id
+      });
+    });
+    return button;
+  }
+
+  async function runQuickSettingAction(callbacks, action, options = {}) {
+    if (!quickSettingsMenu || !callbacks || typeof callbacks.onQuickSettingAction !== "function") {
+      return;
+    }
+    quickSettingsMenu.classList.add("is-busy");
+    try {
+      await callbacks.onQuickSettingAction(action);
+      if (options.closeAfterAction) {
+        hideQuickSettingsMenu();
+        return;
+      }
+      if (quickSettingsMenu && quickSettingsMenu.isConnected) {
+        renderQuickSettingsMenu(quickSettingsMenu, callbacks);
+      }
+    } catch (error) {
+      console.error("[CGQA] quick setting action failed", error);
+      showToast("快捷设置保存失败。");
+    } finally {
+      if (quickSettingsMenu) {
+        quickSettingsMenu.classList.remove("is-busy");
+      }
+    }
+  }
+
+  function getQuickSettings(callbacks) {
+    if (!callbacks || typeof callbacks.getQuickSettings !== "function") {
+      return {};
+    }
+    try {
+      return callbacks.getQuickSettings() || {};
+    } catch (error) {
+      console.error("[CGQA] quick settings snapshot failed", error);
+      return {};
+    }
+  }
+
+  function positionQuickSettingsMenu(menu, dock) {
+    const margin = 10;
+    const dockRect = dock.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const openToLeft = dockRect.left + dockRect.width / 2 > window.innerWidth / 2;
+    const preferredLeft = openToLeft ? dockRect.left - menuRect.width - margin : dockRect.right + margin;
+    const preferredTop = dockRect.top + dockRect.height / 2 - menuRect.height / 2;
+    const left = clamp(preferredLeft, margin, Math.max(margin, window.innerWidth - menuRect.width - margin));
+    const top = clamp(preferredTop, margin, Math.max(margin, window.innerHeight - menuRect.height - margin));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
   }
 
   function bindQuickAskDockDrag(dock, handle, options = {}) {

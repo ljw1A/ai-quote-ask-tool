@@ -3,11 +3,11 @@
 
   const DEFAULT_THEME = "green";
   const THEMES = [
-    { id: "green", label: "默认绿" },
-    { id: "pink", label: "淡粉色" },
-    { id: "blue", label: "淡蓝色" },
-    { id: "gold", label: "淡金色" },
-    { id: "slate", label: "石墨灰" }
+    { id: "green", label: "默认绿", color: "#10b981" },
+    { id: "pink", label: "淡粉色", color: "#ec4899" },
+    { id: "blue", label: "淡蓝色", color: "#3b82f6" },
+    { id: "gold", label: "淡金色", color: "#f59e0b" },
+    { id: "slate", label: "石墨灰", color: "#64748b" }
   ];
   const THEME_IDS = new Set(THEMES.map((theme) => theme.id));
 

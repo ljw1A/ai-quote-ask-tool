@@ -50,6 +50,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 - Repeated questions on the same quote stay in the same local thread.
 - Multiple quote threads can exist in the same conversation, including overlapping normal text marks.
 - The floating quick-ask dock opens a hidden side-panel question without requiring a quote selection.
+- Right-clicking the floating quick-ask dock opens shortcut settings for page repair, provider enablement, compatibility options, and theme switching.
 
 ## Floating Follow-up Panel
 

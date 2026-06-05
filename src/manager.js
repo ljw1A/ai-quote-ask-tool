@@ -1,6 +1,13 @@
 (function () {
   "use strict";
 
+  const PROVIDER_ORDER = ["chatgpt", "gemini", "deepseek"];
+  const PROVIDER_LABELS = {
+    chatgpt: "ChatGPT",
+    gemini: "Gemini",
+    deepseek: "DeepSeek"
+  };
+
   const state = {
     conversations: [],
     activeStorageId: "",
@@ -77,18 +84,90 @@
     listEl.replaceChildren();
     countEl.textContent = String(state.conversations.length);
 
-    state.conversations.forEach((conversation) => {
-      const item = conversationTemplate.content.firstElementChild.cloneNode(true);
-      item.classList.toggle("is-active", conversation.storageId === state.activeStorageId);
-      item.querySelector(".conversation-title").textContent = conversation.title || "未命名会话";
-      item.querySelector(".conversation-meta").textContent = `${conversation.threadCount || 0} 个提问 · ${formatTime(conversation.updatedAt)}`;
-      item.addEventListener("click", async () => {
-        state.activeStorageId = conversation.storageId;
-        renderConversations();
-        await renderActiveConversation();
-      });
-      listEl.append(item);
+    groupConversationsByProvider(state.conversations).forEach((group) => {
+      listEl.append(renderProviderGroup(group));
     });
+  }
+
+  function renderProviderGroup(group) {
+    const section = createElement("section", "conversation-provider-group");
+    const header = createElement("header", "conversation-provider-header");
+    header.append(
+      createElement("span", "conversation-provider-label", group.providerLabel),
+      createElement("span", "conversation-provider-count", `${group.conversations.length} 个会话`)
+    );
+    section.append(header);
+
+    const items = createElement("div", "conversation-provider-list");
+    group.conversations.forEach((conversation) => {
+      items.append(renderConversationItem(conversation));
+    });
+    section.append(items);
+    return section;
+  }
+
+  function renderConversationItem(conversation) {
+    const item = conversationTemplate.content.firstElementChild.cloneNode(true);
+    item.classList.toggle("is-active", conversation.storageId === state.activeStorageId);
+    item.querySelector(".conversation-title").textContent = conversation.title || "未命名会话";
+    item.querySelector(".conversation-meta").textContent = `${conversation.threadCount || 0} 个提问 · ${formatTime(conversation.updatedAt)}`;
+    item.addEventListener("click", async () => {
+      state.activeStorageId = conversation.storageId;
+      renderConversations();
+      await renderActiveConversation();
+    });
+    return item;
+  }
+
+  function groupConversationsByProvider(conversations) {
+    const groupsById = new Map();
+    conversations.forEach((conversation) => {
+      const providerId = normalizeProviderId(conversation.providerId);
+      if (!groupsById.has(providerId)) {
+        groupsById.set(providerId, {
+          providerId,
+          providerLabel: getProviderLabel(conversation, providerId),
+          updatedAt: 0,
+          conversations: []
+        });
+      }
+      const group = groupsById.get(providerId);
+      group.updatedAt = Math.max(group.updatedAt, Number(conversation.updatedAt) || 0);
+      group.conversations.push(conversation);
+    });
+
+    return Array.from(groupsById.values())
+      .map((group) => {
+        return {
+          ...group,
+          conversations: group.conversations
+            .slice()
+            .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+        };
+      })
+      .sort(compareProviderGroups);
+  }
+
+  function compareProviderGroups(first, second) {
+    const firstRank = getProviderSortRank(first.providerId);
+    const secondRank = getProviderSortRank(second.providerId);
+    if (firstRank !== secondRank) {
+      return firstRank - secondRank;
+    }
+    return (Number(second.updatedAt) || 0) - (Number(first.updatedAt) || 0);
+  }
+
+  function getProviderSortRank(providerId) {
+    const index = PROVIDER_ORDER.indexOf(providerId);
+    return index >= 0 ? index : PROVIDER_ORDER.length;
+  }
+
+  function normalizeProviderId(providerId) {
+    return String(providerId || "chatgpt").trim().toLowerCase() || "chatgpt";
+  }
+
+  function getProviderLabel(conversation, providerId) {
+    return String(conversation.providerLabel || PROVIDER_LABELS[providerId] || providerId || "AI").trim() || "AI";
   }
 
   async function renderActiveConversation() {
@@ -128,7 +207,7 @@
     const text = createElement("div");
     text.append(
       createElement("h2", "", conversation.title || "未命名会话"),
-      createElement("div", "summary-meta", `${conversation.threadCount} 个提问 · ${conversation.messageCount} 条用户追问 · 更新于 ${formatTime(conversation.updatedAt)}`)
+      createElement("div", "summary-meta", `${conversation.providerLabel || "AI"} · ${conversation.threadCount} 个提问 · ${conversation.messageCount} 条用户追问 · 更新于 ${formatTime(conversation.updatedAt)}`)
     );
 
     const actions = createElement("div", "summary-actions");

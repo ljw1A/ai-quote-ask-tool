@@ -1635,12 +1635,14 @@
     });
 
     if (!hidden) {
+      clearNativeControlTooltips();
       return;
     }
 
     getNativeGenerationControlCandidates().forEach((node) => {
       hideNativeGenerationControl(node);
     });
+    clearNativeControlTooltips();
   }
 
   function syncPendingResponseState(state) {
@@ -1665,6 +1667,7 @@
     if (typeof button.click === "function") {
       button.click();
     }
+    clearNativeControlTooltips();
     await new Promise((resolve) => setTimeout(resolve, 250));
     return true;
   }
@@ -1906,6 +1909,7 @@
     const button = await waitForSendButton({ hasPromptText: Boolean(text && text.trim()) });
     if (button) {
       clickElement(button);
+      clearNativeControlTooltips();
       if (await waitForSubmissionStarted(initialUserTurnCount, text, 4200)) {
         blurActiveElement();
         return;
@@ -1918,6 +1922,7 @@
 
     pressEnterOnPrompt();
     if (await waitForSubmissionStarted(initialUserTurnCount, text, 2200)) {
+      clearNativeControlTooltips();
       blurActiveElement();
       return;
     }
@@ -1928,6 +1933,7 @@
 
     submitComposerForm();
     if (await waitForSubmissionStarted(initialUserTurnCount, text, 2200)) {
+      clearNativeControlTooltips();
       blurActiveElement();
       return;
     }
@@ -1944,13 +1950,50 @@
       clientX: rect.left + rect.width / 2,
       clientY: rect.top + rect.height / 2
     };
-    element.dispatchEvent(new PointerEvent("pointerover", { ...eventInit, pointerType: "mouse" }));
-    element.dispatchEvent(new MouseEvent("mouseover", eventInit));
     element.dispatchEvent(new PointerEvent("pointerdown", { ...eventInit, pointerType: "mouse" }));
     element.dispatchEvent(new MouseEvent("mousedown", eventInit));
     element.dispatchEvent(new PointerEvent("pointerup", { ...eventInit, pointerType: "mouse" }));
     element.dispatchEvent(new MouseEvent("mouseup", eventInit));
     element.dispatchEvent(new MouseEvent("click", eventInit));
+  }
+
+  function clearNativeControlTooltips() {
+    getNativeControlTooltipCandidates().forEach((node) => {
+      node.remove();
+    });
+  }
+
+  function getNativeControlTooltipCandidates() {
+    return Array.from(document.querySelectorAll([
+      "[role='tooltip']",
+      "[data-radix-popper-content-wrapper]",
+      "[data-radix-tooltip-content-wrapper]",
+      "[data-radix-tooltip-content]"
+    ].join(","))).filter(isNativeControlTooltip);
+  }
+
+  function isNativeControlTooltip(node) {
+    if (!node || node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast, .cgqa-quick-settings-menu")) {
+      return false;
+    }
+    const text = String(node.textContent || "").trim().toLowerCase();
+    return isGenerationControlText(text)
+      || isSendControlTooltipText(text)
+      || isTopLeftFloatingTooltip(node, text);
+  }
+
+  function isSendControlTooltipText(text) {
+    return /发送|send|submit|提交|enter|return|↵/.test(text)
+      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/.test(text);
+  }
+
+  function isTopLeftFloatingTooltip(node, text) {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0
+      && rect.height > 0
+      && rect.left < 96
+      && rect.top < 96
+      && /答|发送|停止|stop|send|enter|return|↵/.test(text);
   }
 
   function pressEnterOnPrompt() {
