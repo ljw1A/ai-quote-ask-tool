@@ -6,6 +6,10 @@
   const PANEL_MARGIN = 12;
   const PANEL_DEFAULT_RIGHT = 28;
   const PANEL_DEFAULT_TOP = 140;
+  const PANEL_DEFAULT_WIDTH = 408;
+  const PANEL_DEFAULT_HEIGHT = 720;
+  const PANEL_MIN_WIDTH = 320;
+  const PANEL_MIN_HEIGHT = 480;
   const QUICK_ASK_DOCK_MARGIN = 6;
   const QUICK_ASK_DOCK_DEFAULT_TOP_RATIO = 0.48;
   const QUICK_ASK_DOCK_VISIBLE_WIDTH = 16;
@@ -19,8 +23,7 @@
   let panelPosition = readPanelPosition();
   let quickAskDockPosition = readQuickAskDockPosition();
   let selectionCleanup = null;
-  let quickSettingsMenu = null;
-  let quickSettingsCleanup = null;
+  let dockMenu = null;
   let programmaticScrollResetTimer = 0;
 
   function createElement(tag, className, text) {
@@ -64,12 +67,12 @@
       check: ["M20 6L9 17l-5-5"],
       clock: ["M12 6v6l4 2", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
       externalLink: ["M7 17 17 7", "M9 7h8v8"],
-      eye: ["M2 12s3.5-7 10-7 10 7-10 7-10-7z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
-      panel: ["M4 5h16v14H4z", "M9 5v14", "M13 9h4", "M13 13h3"],
+      eye: ["M2 12C6 3 18 3 22 12c-4 9-16 9-20 0z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
       power: ["M12 2v10", "M18.4 6.6a9 9 0 1 1-12.8 0"],
+      quote: ["M4 7h6v6H4z", "M10 13c0 4-2 5-5 5", "M14 7h6v6h-6z", "M20 13c0 4-2 5-5 5"],
       refresh: ["M21 12a9 9 0 0 1-15.4 6.4L3 16", "M3 21v-5h5", "M3 12A9 9 0 0 1 18.4 5.6L21 8", "M21 3v5h-5"],
+      resize: ["M8 20 20 8", "M14 20l6-6"],
       settings: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M2 14h4", "M10 8h4", "M18 16h4"],
-      map: ["M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z", "M9 3v15", "M15 6v15"],
       sparkles: [
         "M12 3l1.6 4.6L18 9.2l-4.4 1.6L12 15l-1.6-4.2L6 9.2l4.4-1.6L12 3z",
         "M19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14z"
@@ -79,7 +82,8 @@
         "M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z",
         "M8 9h8",
         "M8 13h5"
-      ]
+      ],
+      list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"]
     };
     return icons[name] || [];
   }
@@ -100,18 +104,19 @@
       "top: 0 !important",
       "left: 0 !important",
       "right: auto !important",
-      "z-index: 2147483647 !important",
+      "z-index: 2147483646 !important",
       "display: flex !important",
       "flex-direction: column !important",
-      "width: min(408px, calc(100vw - 24px)) !important",
-      "height: min(720px, calc(100vh - 24px)) !important",
-      "max-height: min(720px, calc(100vh - 24px)) !important",
+      `width: min(${PANEL_DEFAULT_WIDTH}px, calc(100vw - 24px)) !important`,
+      `height: min(${PANEL_DEFAULT_HEIGHT}px, calc(100vh - 24px)) !important`,
+      "max-width: calc(100vw - 24px) !important",
+      "max-height: calc(100vh - 24px) !important",
       "overflow: hidden !important",
       "visibility: visible !important",
       "opacity: 1 !important",
       "pointer-events: auto !important",
-      "color: #1f2933 !important",
-      "background: rgba(255,255,255,0.97) !important",
+      "color: var(--cgqa-panel-text) !important",
+      "background: var(--cgqa-panel-bg) !important",
       "border: 1px solid rgba(218,226,223,0.96) !important",
       "border-radius: 24px !important",
       "box-shadow: 0 26px 70px rgba(15,23,42,0.13), 0 12px 30px rgba(15,23,42,0.08), 0 2px 8px rgba(15,23,42,0.05) !important",
@@ -123,13 +128,20 @@
     let root = null;
     let input = null;
     let activeThreadId = "";
-    let quoteMapExpanded = false;
     let autoScrollMessages = true;
     let streamingFrame = 0;
     let pendingStreamingUpdate = null;
+    let formattedStreamingTimer = 0;
+    let deferredFormattedUpdate = null;
     let streamingRenderStates = new Map();
+    let panelSize = null;
+    let panelInteractions = null;
+    let quoteView = null;
+    let quoteState = createQuoteViewState();
+    let replySourcePicker = null;
 
     function render(thread, options = {}) {
+      clearPanelInteractions();
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
       if (!thread) {
@@ -137,8 +149,9 @@
         root = null;
         input = null;
         activeThreadId = "";
-        quoteMapExpanded = false;
         autoScrollMessages = true;
+        panelSize = null;
+        quoteState = createQuoteViewState();
         clearProgrammaticScrollReset();
         return;
       }
@@ -147,22 +160,43 @@
       const scrollSnapshot = getMessageScrollSnapshot(previousMessages);
       const sameThread = activeThreadId === thread.threadId;
       const reason = options.reason || "update";
-      if (!sameThread || reason === "open") {
-        quoteMapExpanded = false;
+      const disclosureStates = new Map();
+      if (sameThread && reason !== "open" && previousMessages) {
+        previousMessages.querySelectorAll(".cgqa-message").forEach((message) => {
+          disclosureStates.set(message.dataset.messageIndex, readDisclosureStates(message));
+        });
       }
       if (!sameThread || reason === "open") {
         autoScrollMessages = true;
+        panelSize = null;
+        quoteState = createQuoteViewState();
       }
 
-      root = createPanel(callbacks, thread, {
-        quoteMapExpanded,
-        onToggleQuoteMap: toggleQuoteMapExpanded,
-        onOpenThreadFromQuoteMap: openThreadFromQuoteMap,
+      const panelView = createPanel(callbacks, thread, {
+        quoteState,
+        onQuoteLayoutChange: () => {
+          autoScrollMessages = isMessageScrollNearBottom(getMessageScrollElement(root));
+          syncCurrentMessageScrollStatus();
+        },
         onRequestMessageScrollToBottom: requestMessageScrollToBottom
       });
+      root = panelView.root;
+      quoteView = panelView.quoteView;
       input = root.querySelector(".cgqa-input");
       activeThreadId = thread.threadId;
+      syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+      autoResizeInput(input);
+      syncQuoteView();
+      panelInteractions = bindPanelInteractions(root, (size) => {
+        panelSize = size;
+        autoResizeInput(input);
+        syncQuoteView();
+        syncCurrentMessageScrollStatus();
+      });
       const messages = root.querySelector(".cgqa-messages");
+      messages.querySelectorAll(".cgqa-message").forEach((message) => {
+        restoreDisclosureStates(message, disclosureStates.get(message.dataset.messageIndex));
+      });
       bindMessageScrollState(messages);
       applyMessageScrollState(messages, scrollSnapshot, {
         sameThread,
@@ -173,22 +207,6 @@
         }
       });
       syncCurrentMessageScrollStatus();
-      syncPanelToViewport(root);
-    }
-
-    function toggleQuoteMapExpanded() {
-      quoteMapExpanded = !quoteMapExpanded;
-      applyQuoteMapExpandedState(root, quoteMapExpanded);
-      syncCurrentMessageScrollStatus();
-    }
-
-    function openThreadFromQuoteMap(threadId) {
-      quoteMapExpanded = false;
-      applyQuoteMapExpandedState(root, false);
-      syncCurrentMessageScrollStatus();
-      if (typeof callbacks.onOpenThread === "function") {
-        callbacks.onOpenThread(threadId);
-      }
     }
 
     function requestMessageScrollToBottom() {
@@ -249,13 +267,19 @@
     }
 
     function handleResize() {
+      closeReplySourcePicker();
       if (root && root.isConnected) {
-        syncPanelToViewport(root);
+        panelInteractions.cancel();
+        syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+        autoResizeInput(input);
+        syncQuoteView();
+        syncCurrentMessageScrollStatus();
       }
     }
 
     function destroy() {
       window.removeEventListener("resize", handleResize);
+      clearPanelInteractions();
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
       clearProgrammaticScrollReset();
@@ -263,13 +287,110 @@
       root = null;
       input = null;
       activeThreadId = "";
-      quoteMapExpanded = false;
       autoScrollMessages = true;
+      panelSize = null;
+      quoteState = createQuoteViewState();
+    }
+
+    function clearPanelInteractions() {
+      closeReplySourcePicker();
+      if (quoteView) {
+        quoteView.destroy();
+        quoteView = null;
+      }
+      if (panelInteractions) {
+        panelInteractions.destroy();
+        panelInteractions = null;
+      }
+    }
+
+    function syncQuoteView() {
+      if (quoteView) {
+        quoteView.sync();
+      }
+    }
+
+    function closeReplySourcePicker(restoreFocus = false) {
+      const picker = replySourcePicker;
+      if (!picker) {
+        return;
+      }
+      replySourcePicker = null;
+      document.removeEventListener("pointerdown", picker.onOutsidePointer, true);
+      document.removeEventListener("keydown", picker.onEscape, true);
+      picker.dialog.remove();
+      if (restoreFocus && picker.previousFocus?.isConnected) {
+        picker.previousFocus.focus({preventScroll: true});
+      }
+    }
+
+    function showReplySourcePicker(threadId, sources, onChoose) {
+      closeReplySourcePicker();
+      if (!root?.isConnected || threadId !== activeThreadId || !sources.length) {
+        return false;
+      }
+      if (quoteView) {
+        quoteView.close();
+      }
+      const panel = root;
+      const previousFocus = document.activeElement;
+      const dialog = createElement("section", "cgqa-reply-source-picker");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-label", "选择对应的图片");
+      const header = createElement("header", "cgqa-reply-source-header");
+      header.append(createElement("strong", "", "选择对应的图片"));
+      const close = createElement("button", "cgqa-icon-button", "×");
+      close.type = "button";
+      close.setAttribute("aria-label", "关闭图片选择");
+      close.addEventListener("click", () => closeReplySourcePicker(true));
+      header.append(close);
+      const description = createElement("p", "cgqa-reply-source-description", "主页面提问已不可用，请选中这次生成的图片。");
+      const choices = createElement("div", "cgqa-reply-source-choices");
+      sources.forEach((source) => {
+        const choice = createElement("button", "cgqa-reply-source-choice");
+        choice.type = "button";
+        const preview = createElement("div", "cgqa-message-html cgqa-reply-source-preview");
+        preview.innerHTML = CGQASanitize.sanitizeMessageHtml(source.html || "");
+        const image = preview.querySelector("img");
+        if (image) {
+          image.loading = "eager";
+          preview.replaceChildren(image);
+        } else {
+          preview.textContent = source.text || "图片预览";
+        }
+        choice.append(preview, createElement("span", "cgqa-reply-source-label", "使用这张图片"));
+        choice.addEventListener("click", () => {
+          if (replySourcePicker?.dialog !== dialog || root !== panel || activeThreadId !== threadId) {
+            return;
+          }
+          closeReplySourcePicker();
+          onChoose(source.key);
+        });
+        choices.append(choice);
+      });
+      const onOutsidePointer = (event) => {
+        if (!dialog.contains(event.target)) closeReplySourcePicker();
+      };
+      const onEscape = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeReplySourcePicker(true);
+        }
+      };
+      dialog.append(header, description, choices);
+      dialog.style.setProperty("--cgqa-reply-source-top", `${panel.querySelector(".cgqa-panel-header").offsetHeight + 8}px`);
+      panel.append(dialog);
+      replySourcePicker = {dialog, previousFocus, onOutsidePointer, onEscape};
+      document.addEventListener("pointerdown", onOutsidePointer, true);
+      document.addEventListener("keydown", onEscape, true);
+      choices.querySelector("button").focus({preventScroll: true});
+      return true;
     }
 
     window.addEventListener("resize", handleResize);
 
-    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, destroy };
+    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, showReplySourcePicker, destroy };
 
     function bindMessageScrollState(messages) {
       if (!messages) {
@@ -281,6 +402,15 @@
         }
         autoScrollMessages = isMessageScrollNearBottom(messages);
       }, { passive: true });
+      // Images can change message height after the HTML snapshot is rendered.
+      // These listeners belong to this message container and leave with it.
+      messages.addEventListener("load", () => {
+        if (autoScrollMessages) {
+          scrollMessagesToBottom(messages);
+        }
+        syncCurrentMessageScrollStatus();
+      }, true);
+      messages.addEventListener("toggle", syncCurrentMessageScrollStatus, true);
     }
 
     function applyStreamingMessageUpdate(update) {
@@ -314,6 +444,33 @@
         streamingFrame = 0;
       }
       pendingStreamingUpdate = null;
+      clearFormattedStreamingUpdate();
+    }
+
+    function clearFormattedStreamingUpdate() {
+      if (formattedStreamingTimer) {
+        clearTimeout(formattedStreamingTimer);
+        formattedStreamingTimer = 0;
+      }
+      deferredFormattedUpdate = null;
+    }
+
+    function deferFormattedStreamingUpdate(update, state) {
+      deferredFormattedUpdate = update;
+      if (formattedStreamingTimer) {
+        return;
+      }
+      const delay = state.lastFormattedAt
+        ? Math.max(0, STREAM_FORMAT_MIN_INTERVAL_MS - (Date.now() - state.lastFormattedAt))
+        : STREAM_FORMAT_MIN_INTERVAL_MS;
+      formattedStreamingTimer = setTimeout(() => {
+        formattedStreamingTimer = 0;
+        const next = deferredFormattedUpdate;
+        deferredFormattedUpdate = null;
+        if (next) {
+          applyStreamingMessageUpdate({ ...next, forceFormatted: true });
+        }
+      }, delay);
     }
 
     function clearStreamingRenderStates() {
@@ -337,15 +494,19 @@
     function applyMixedStreamingMessageUpdate(body, update) {
       const state = getStreamingRenderState(update);
       if (!hasFormattedStreamingPayload(update)) {
+        clearFormattedStreamingUpdate();
         replaceMessageBodyText(body, update.text);
         state.formattedView = false;
         return;
       }
 
-      if (shouldRenderFormattedStreamingUpdate(update, state)) {
+      if (update.forceFormatted || shouldRenderFormattedStreamingUpdate(update, state)) {
+        clearFormattedStreamingUpdate();
         renderFormattedStreamingUpdate(body, update, state);
         return;
       }
+
+      deferFormattedStreamingUpdate(update, state);
 
       if (!state.formattedView) {
         replaceMessageBodyText(body, update.text);
@@ -361,7 +522,7 @@
       const text = update.text || "";
       const textDelta = Math.abs(text.length - (state.lastFormattedText || "").length);
       if (!state.lastFormattedAt) {
-        return text.length >= STREAM_FORMAT_MIN_TEXT_DELTA
+        return Boolean(update.html) || text.length >= STREAM_FORMAT_MIN_TEXT_DELTA
           || hasStreamingStructureBoundary(text, "");
       }
       return now - state.lastFormattedAt >= STREAM_FORMAT_MIN_INTERVAL_MS
@@ -406,23 +567,16 @@
     const header = createElement("header", "cgqa-panel-header");
     const titleWrap = createElement("div", "cgqa-panel-title-wrap");
     const title = createElement("h2", "cgqa-panel-title", quickAsk ? `隐藏提问 ${thread.displayIndex}` : `提问 ${thread.displayIndex}`);
+    const titleRow = createElement("div", "cgqa-panel-title-row");
     const subtitle = createElement("div", "cgqa-panel-subtitle", quickAsk ? "通过侧栏提问，不污染主对话" : "围绕该内容继续追问");
     const close = createElement("button", "cgqa-icon-button", "×");
     close.type = "button";
     close.title = "关闭";
     close.addEventListener("click", () => callbacks.onClose());
-    titleWrap.append(title, subtitle);
+    titleRow.append(title);
+    titleWrap.append(titleRow, subtitle);
     header.append(titleWrap, close);
-    bindPanelDrag(panel, header);
 
-    const quoteMap = quickAsk ? null : createQuoteMap(callbacks, thread, {
-      expanded: options.quoteMapExpanded,
-      onToggle: options.onToggleQuoteMap,
-      onOpenThread: options.onOpenThreadFromQuoteMap
-    });
-    panel.classList.toggle("has-quote-map", Boolean(quoteMap));
-    panel.classList.toggle("has-expanded-quote-map", Boolean(quoteMap && options.quoteMapExpanded));
-    const quote = quickAsk ? null : createElement("blockquote", "cgqa-quote-preview", thread.quoteText || "");
     const messagesShell = createElement("div", "cgqa-messages-shell");
     const messages = createElement("div", "cgqa-messages");
     const assistantLabel = getAssistantLabel(callbacks, thread);
@@ -493,168 +647,144 @@
       updateMessageScrollStatus(messages, scrollStatus, generating);
     });
     messagesShell.append(messages, scrollStatus);
-    panel.append(header);
-    if (quoteMap) {
-      panel.append(quoteMap);
-    }
-    if (quote) {
-      panel.append(quote);
-    }
-    panel.append(messagesShell, footer);
+    panel.append(header, messagesShell, footer);
+    const quoteView = quickAsk ? null : createPanelQuoteView(panel, thread, options);
     bindMessageScroll(messages, options, scrollStatus, generating);
     appendOverlayRoot(panel);
     autoResizeInput(input);
     updateSendState(input, send, inputDisabled);
     updateMessageScrollStatus(messages, scrollStatus, generating);
-    return panel;
+    return { root: panel, quoteView };
   }
 
-  function createQuoteMap(callbacks, activeThread, options = {}) {
-    const items = normalizeQuoteMapItems(callbacks.getQuoteMapItems && callbacks.getQuoteMapItems());
-    if (items.length <= 1) {
-      return null;
-    }
-
-    const expanded = Boolean(options.expanded);
-    const activeItem = getActiveQuoteMapItem(items, activeThread);
-    const map = createElement("nav", "cgqa-quote-map");
-    map.classList.toggle("is-expanded", expanded);
-    map.setAttribute("aria-label", "引用地图");
-
-    const toggle = createElement("button", "cgqa-quote-map-toggle");
-    toggle.type = "button";
-    toggle.title = expanded ? "收起引用地图" : "展开引用地图";
-    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-    toggle.addEventListener("click", () => {
-      if (typeof options.onToggle === "function") {
-        options.onToggle();
-      }
-    });
-
-    const heading = createElement("span", "cgqa-quote-map-heading");
-    heading.append(
-      createElement("span", "cgqa-quote-map-title", "引用地图"),
-      createElement("span", "cgqa-quote-map-summary", getQuoteMapSummaryLabel(activeItem))
-    );
-    toggle.append(
-      createSvgIcon("map", "cgqa-svg-icon cgqa-quote-map-icon"),
-      heading,
-      createElement("span", "cgqa-quote-map-total", `${items.length} 个引用`),
-      createSvgIcon("chevronUp", "cgqa-svg-icon cgqa-quote-map-chevron")
-    );
-
-    const list = createElement("div", "cgqa-quote-map-list");
-    list.hidden = !expanded;
-    items.forEach((item) => {
-      list.append(createQuoteMapItem(callbacks, activeThread, item, options));
-    });
-
-    map.append(toggle, list);
-    return map;
+  function createQuoteViewState() {
+    return { expanded: false, peekOpen: false };
   }
 
-  function applyQuoteMapExpandedState(root, expanded) {
-    const map = root && root.querySelector(".cgqa-quote-map");
-    if (!map) {
-      return;
-    }
-    const toggle = map.querySelector(".cgqa-quote-map-toggle");
-    const list = map.querySelector(".cgqa-quote-map-list");
-    map.classList.toggle("is-expanded", expanded);
-    root.classList.toggle("has-expanded-quote-map", expanded);
-    if (toggle) {
-      toggle.title = expanded ? "收起引用地图" : "展开引用地图";
-      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-    }
-    if (list) {
-      list.hidden = !expanded;
-    }
-    syncPanelToViewport(root);
-  }
+  function createPanelQuoteView(panel, thread, options) {
+    const state = options.quoteState;
+    const messages = getMessageScrollElement(panel);
+    const quote = createElement("blockquote", "cgqa-quote-preview");
+    const text = createElement("div", "cgqa-quote-text", thread.quoteText || "");
+    const expand = createElement("button", "cgqa-quote-expand");
+    expand.type = "button";
+    expand.hidden = true;
+    text.id = `cgqa-quote-text-${thread.threadId}`;
+    expand.setAttribute("aria-controls", text.id);
+    quote.append(text, expand);
+    messages.prepend(quote);
 
-  function normalizeQuoteMapItems(items) {
-    if (!Array.isArray(items)) {
-      return [];
-    }
-    return items
-      .filter((item) => item && item.threadId)
-      .sort((first, second) => {
-        return (Number(first.displayIndex) || 0) - (Number(second.displayIndex) || 0);
-      });
-  }
+    const peekToggle = createElement("button", "cgqa-quote-peek-toggle");
+    peekToggle.type = "button";
+    peekToggle.title = "查看引用原文";
+    peekToggle.setAttribute("aria-haspopup", "dialog");
+    peekToggle.append(createSvgIcon("quote"), createElement("span", "", "查看引用"));
+    panel.querySelector(".cgqa-panel-title-row").append(peekToggle);
+    const popover = createElement("section", "cgqa-quote-popover");
+    popover.id = `cgqa-quote-popover-${thread.threadId}`;
+    popover.hidden = true;
+    popover.tabIndex = -1;
+    popover.setAttribute("role", "dialog");
+    peekToggle.setAttribute("aria-controls", popover.id);
+    const popoverHeader = createElement("header", "cgqa-quote-popover-header");
+    const popoverTitle = createElement("span", "cgqa-quote-popover-title", "引用原文");
+    popoverTitle.id = `${popover.id}-title`;
+    popover.setAttribute("aria-labelledby", popoverTitle.id);
+    const close = createElement("button", "cgqa-icon-button", "×");
+    close.type = "button";
+    close.title = "关闭引用预览";
+    close.setAttribute("aria-label", close.title);
+    const popoverText = createElement("div", "cgqa-quote-popover-text", thread.quoteText || "");
+    popoverText.tabIndex = 0;
+    popoverText.setAttribute("role", "region");
+    popoverText.setAttribute("aria-label", "引用原文内容");
+    popoverHeader.append(popoverTitle, close);
+    popover.append(popoverHeader, popoverText);
+    panel.append(popover);
+    let listening = false;
 
-  function getActiveQuoteMapItem(items, activeThread) {
-    if (activeThread && activeThread.threadId) {
-      const activeItem = items.find((item) => item.threadId === activeThread.threadId);
-      if (activeItem) {
-        return activeItem;
+    function sync() {
+      quote.classList.toggle("is-expanded", state.expanded);
+      expand.textContent = state.expanded ? "收起" : "展开";
+      expand.setAttribute("aria-expanded", String(state.expanded));
+      const lineHeight = parseFloat(getComputedStyle(text).lineHeight);
+      expand.hidden = text.scrollHeight <= lineHeight * 2 + 1;
+      setPeekOpen(state.peekOpen);
+    }
+
+    function setPeekOpen(open, focus = false) {
+      state.peekOpen = Boolean(open);
+      popover.hidden = !state.peekOpen;
+      peekToggle.setAttribute("aria-expanded", String(state.peekOpen));
+      if (state.peekOpen) {
+        const header = panel.querySelector(".cgqa-panel-header");
+        popover.style.setProperty("--cgqa-quote-popover-top", `${header.offsetTop + header.offsetHeight + 4}px`);
+        if (!listening) {
+          document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+          document.addEventListener("keydown", closeOnEscape, true);
+          listening = true;
+        }
+        if (focus) {
+          popoverText.focus({ preventScroll: true });
+        }
+      } else {
+        stopListening();
       }
     }
-    return items[0] || null;
-  }
 
-  function createQuoteMapItem(callbacks, activeThread, item, options = {}) {
-    const active = Boolean(activeThread && activeThread.threadId === item.threadId);
-    const button = createElement("button", "cgqa-quote-map-item");
-    button.type = "button";
-    button.dataset.threadId = item.threadId;
-    button.classList.toggle("is-active", active);
-    button.classList.toggle("is-draft", item.status === "draft");
-    button.classList.toggle("is-generating", item.status === "generating");
-    if (active) {
-      button.setAttribute("aria-current", "true");
-    }
-    button.setAttribute("aria-label", `打开提问 ${item.displayIndex || ""}`.trim());
-    button.title = getQuoteMapFullTitle(item);
-    button.addEventListener("click", () => {
-      if (active) {
-        return;
+    function stopListening() {
+      if (listening) {
+        document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+        document.removeEventListener("keydown", closeOnEscape, true);
+        listening = false;
       }
-      if (typeof options.onOpenThread === "function") {
-        options.onOpenThread(item.threadId);
-      } else if (typeof callbacks.onOpenThread === "function") {
-        callbacks.onOpenThread(item.threadId);
+    }
+
+    function closeOnOutsidePointer(event) {
+      if (!popover.contains(event.target) && !peekToggle.contains(event.target)) {
+        setPeekOpen(false);
       }
-    });
-
-    const meta = createElement("span", "cgqa-quote-map-meta");
-    meta.append(
-      createElement("span", "cgqa-quote-map-index", `提问 ${item.displayIndex || "?"}`),
-      createElement("span", "cgqa-quote-map-count", getQuoteMapStatusLabel(item))
-    );
-    button.append(meta, createElement("span", "cgqa-quote-map-quote", getQuoteMapSnippet(item.quoteText)));
-    return button;
-  }
-
-  function getQuoteMapSummaryLabel(item) {
-    if (!item) {
-      return "";
     }
-    return `当前：提问 ${item.displayIndex || "?"} · ${getQuoteMapStatusLabel(item)}`;
-  }
 
-  function getQuoteMapStatusLabel(item) {
-    if (item.status === "generating") {
-      return "生成中";
+    function closeOnEscape(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPeekOpen(false);
+        peekToggle.focus({ preventScroll: true });
+      }
     }
-    if (item.status === "draft") {
-      return "草稿";
-    }
-    const count = Number(item.questionCount) || 0;
-    return count > 0 ? `${count} 问` : "未提问";
-  }
 
-  function getQuoteMapSnippet(text) {
-    const value = String(text || "").replace(/\s+/g, " ").trim();
-    if (!value) {
-      return "无引用文本";
+    function toggleExpanded() {
+      const scrollTop = messages.scrollTop;
+      state.expanded = !state.expanded;
+      sync();
+      messages.scrollTop = scrollTop;
+      options.onQuoteLayoutChange();
     }
-    return value.length > 58 ? `${value.slice(0, 58)}...` : value;
-  }
 
-  function getQuoteMapFullTitle(item) {
-    const quote = String(item.quoteText || "").replace(/\s+/g, " ").trim();
-    return quote ? `提问 ${item.displayIndex || "?"}: ${quote}` : `提问 ${item.displayIndex || "?"}`;
+    function togglePeek(event) {
+      setPeekOpen(!state.peekOpen, event.detail === 0);
+    }
+
+    function closePeek() {
+      setPeekOpen(false);
+      peekToggle.focus({ preventScroll: true });
+    }
+
+    expand.addEventListener("click", toggleExpanded);
+    peekToggle.addEventListener("click", togglePeek);
+    close.addEventListener("click", closePeek);
+    return {
+      sync,
+      close: closePeek,
+      destroy() {
+        stopListening();
+        expand.removeEventListener("click", toggleExpanded);
+        peekToggle.removeEventListener("click", togglePeek);
+        close.removeEventListener("click", closePeek);
+      }
+    };
   }
 
   function getMessageScrollElement(root) {
@@ -842,9 +972,6 @@
   }
 
   function replaceMessageBodyText(body, text) {
-    if (body.classList.contains("is-html") && body.querySelector(".cgqa-message-html")) {
-      return;
-    }
     let content = body.querySelector(".cgqa-message-stream-text");
     const time = body.querySelector(".cgqa-message-time");
     if (!content) {
@@ -882,8 +1009,26 @@
       return;
     }
     htmlBody.__cgqaHtml = nextHtml;
+    const disclosureStates = readDisclosureStates(htmlBody);
     htmlBody.innerHTML = nextHtml;
+    restoreDisclosureStates(htmlBody, disclosureStates);
     body.classList.add("is-html");
+  }
+
+  function readDisclosureStates(root) {
+    return [...root.querySelectorAll("details")].map((node) => ({
+      summary: node.querySelector(":scope > summary")?.textContent || "",
+      open: node.open
+    }));
+  }
+
+  function restoreDisclosureStates(root, states = []) {
+    root.querySelectorAll("details").forEach((node, index) => {
+      const previous = states[index];
+      if (previous && previous.summary === (node.querySelector(":scope > summary")?.textContent || "")) {
+        node.open = previous.open;
+      }
+    });
   }
 
   function replaceMessageBodyMarkdown(body, text) {
@@ -1150,59 +1295,150 @@
     input.style.overflowY = input.scrollHeight > INPUT_MAX_HEIGHT ? "auto" : "hidden";
   }
 
-  function bindPanelDrag(panel, handle) {
-    handle.classList.add("cgqa-panel-drag-handle");
-    handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || isInteractiveDragTarget(event.target)) {
+  function bindPanelInteractions(panel, onResize) {
+    const header = panel.querySelector(".cgqa-panel-header");
+    header.classList.add("cgqa-panel-drag-handle");
+    header.title = "拖动标题栏移动窗口";
+    const handles = ["n", "e", "s", "w", "ne", "se", "sw", "nw"].map((direction) => {
+      const handle = createElement("div", "cgqa-panel-resize-handle");
+      handle.dataset.direction = direction;
+      handle.title = "拖动调整窗口大小";
+      handle.setAttribute("aria-hidden", "true");
+      if (direction === "se") {
+        handle.append(createSvgIcon("resize"));
+      }
+      panel.append(handle);
+      return handle;
+    });
+    let gesture = null;
+
+    function start(event) {
+      if (event.button !== 0 || !event.isPrimary || gesture) {
         return;
       }
-
+      const resizeHandle = event.target.closest(".cgqa-panel-resize-handle");
+      if (!resizeHandle && (!header.contains(event.target) || isInteractiveDragTarget(event.target))) {
+        return;
+      }
       const rect = panel.getBoundingClientRect();
-      const pointerId = event.pointerId;
-      const offsetX = event.clientX - rect.left;
-      const offsetY = event.clientY - rect.top;
+      const direction = resizeHandle ? resizeHandle.dataset.direction : "";
+      gesture = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        rect,
+        direction
+      };
+      panel.classList.add(direction ? "is-resizing" : "is-dragging");
+      if (direction) {
+        panel.style.setProperty("--cgqa-panel-resize-cursor", `${direction}-resize`);
+      }
+      panel.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      event.stopPropagation();
+    }
 
-      panel.classList.add("is-dragging");
-      handle.setPointerCapture(pointerId);
-
-      const move = (moveEvent) => {
-        if (moveEvent.pointerId !== pointerId) {
-          return;
-        }
+    function move(event) {
+      if (!gesture || event.pointerId !== gesture.pointerId) {
+        return;
+      }
+      const deltaX = event.clientX - gesture.startX;
+      const deltaY = event.clientY - gesture.startY;
+      if (gesture.direction) {
+        const bounds = getResizedPanelBounds(gesture.rect, gesture.direction, deltaX, deltaY);
+        applyPanelSize(panel, bounds);
+        panelPosition = { x: bounds.x, y: bounds.y };
+        applyPanelPosition(panel, panelPosition);
+        onResize({ width: bounds.width, height: bounds.height });
+      } else {
         const nextPosition = clampPanelPosition(panel, {
-          x: moveEvent.clientX - offsetX,
-          y: moveEvent.clientY - offsetY
+          x: gesture.rect.left + deltaX,
+          y: gesture.rect.top + deltaY
         });
         panelPosition = nextPosition;
         applyPanelPosition(panel, nextPosition);
-      };
-
-      const stop = (stopEvent) => {
-        if (stopEvent.pointerId !== pointerId) {
-          return;
-        }
-        panel.classList.remove("is-dragging");
-        savePanelPosition(panelPosition);
-        if (handle.hasPointerCapture(pointerId)) {
-          handle.releasePointerCapture(pointerId);
-        }
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-      };
-
-      handle.addEventListener("pointermove", move);
-      handle.addEventListener("pointerup", stop);
-      handle.addEventListener("pointercancel", stop);
+      }
       event.preventDefault();
-    });
+    }
+
+    function stop(event) {
+      if (!gesture || (event && event.pointerId !== gesture.pointerId)) {
+        return;
+      }
+      const pointerId = gesture.pointerId;
+      gesture = null;
+      panel.classList.remove("is-dragging", "is-resizing");
+      panel.style.removeProperty("--cgqa-panel-resize-cursor");
+      if (panel.hasPointerCapture(pointerId)) {
+        panel.releasePointerCapture(pointerId);
+      }
+      savePanelPosition(panelPosition);
+    }
+
+    panel.addEventListener("pointerdown", start);
+    panel.addEventListener("pointermove", move);
+    panel.addEventListener("pointerup", stop);
+    panel.addEventListener("pointercancel", stop);
+    panel.addEventListener("lostpointercapture", stop);
+    return {
+      cancel: () => stop(),
+      destroy() {
+        stop();
+        panel.removeEventListener("pointerdown", start);
+        panel.removeEventListener("pointermove", move);
+        panel.removeEventListener("pointerup", stop);
+        panel.removeEventListener("pointercancel", stop);
+        panel.removeEventListener("lostpointercapture", stop);
+        handles.forEach((handle) => handle.remove());
+      }
+    };
+  }
+
+  function getPanelSizeLimits() {
+    const maxWidth = Math.max(1, window.innerWidth - PANEL_MARGIN * 2);
+    const maxHeight = Math.max(1, window.innerHeight - PANEL_MARGIN * 2);
+    return {
+      minWidth: Math.min(PANEL_MIN_WIDTH, maxWidth),
+      minHeight: Math.min(PANEL_MIN_HEIGHT, maxHeight),
+      maxWidth,
+      maxHeight
+    };
+  }
+
+  function getDefaultPanelSize() {
+    return { width: PANEL_DEFAULT_WIDTH, height: PANEL_DEFAULT_HEIGHT };
+  }
+
+  function applyPanelSize(panel, size) {
+    const limits = getPanelSizeLimits();
+    panel.style.setProperty("width", `${Math.round(clamp(size.width, limits.minWidth, limits.maxWidth))}px`, "important");
+    panel.style.setProperty("height", `${Math.round(clamp(size.height, limits.minHeight, limits.maxHeight))}px`, "important");
+  }
+
+  function getResizedPanelBounds(rect, direction, deltaX, deltaY) {
+    const limits = getPanelSizeLimits();
+    let { left, right, top, bottom } = rect;
+    if (direction.includes("e")) {
+      right = left + clamp(rect.width + deltaX, limits.minWidth, window.innerWidth - PANEL_MARGIN - left);
+    }
+    if (direction.includes("w")) {
+      left = right - clamp(rect.width - deltaX, limits.minWidth, right - PANEL_MARGIN);
+    }
+    if (direction.includes("s")) {
+      bottom = top + clamp(rect.height + deltaY, limits.minHeight, window.innerHeight - PANEL_MARGIN - top);
+    }
+    if (direction.includes("n")) {
+      top = bottom - clamp(rect.height - deltaY, limits.minHeight, bottom - PANEL_MARGIN);
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
   }
 
   function isInteractiveDragTarget(target) {
     return Boolean(target && target.closest && target.closest("button, input, textarea, select, a, [contenteditable='true']"));
   }
 
-  function syncPanelToViewport(panel) {
+  function syncPanelToViewport(panel, size = getPanelSize(panel)) {
+    applyPanelSize(panel, size);
     const nextPosition = clampPanelPosition(panel, panelPosition || getDefaultPanelPosition(panel));
     panelPosition = nextPosition;
     applyPanelPosition(panel, nextPosition);
@@ -1219,8 +1455,8 @@
   function getPanelSize(panel) {
     const rect = panel.getBoundingClientRect();
     return {
-      width: rect.width || Math.min(408, window.innerWidth - PANEL_MARGIN * 2),
-      height: rect.height || Math.min(720, window.innerHeight - PANEL_MARGIN * 2)
+      width: rect.width || Math.min(PANEL_DEFAULT_WIDTH, window.innerWidth - PANEL_MARGIN * 2),
+      height: rect.height || Math.min(PANEL_DEFAULT_HEIGHT, window.innerHeight - PANEL_MARGIN * 2)
     };
   }
 
@@ -1502,12 +1738,12 @@
     const button = createElement("button", "cgqa-quick-ask-button");
     let suppressClickUntil = 0;
     button.type = "button";
-    button.title = "隐藏提问";
-    button.setAttribute("aria-label", "隐藏提问");
+    button.title = "当前会话提问（右键打开快捷设置）";
+    button.setAttribute("aria-label", "当前会话提问");
     button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
     button.append(
-      createSvgIcon("panel", "cgqa-svg-icon cgqa-quick-ask-panel-icon"),
-      createSvgIcon("sparkles", "cgqa-svg-icon cgqa-quick-ask-spark-icon")
+      createSvgIcon("list", "cgqa-svg-icon cgqa-quick-ask-panel-icon")
     );
     button.addEventListener("click", (event) => {
       event.preventDefault();
@@ -1515,10 +1751,7 @@
       if (Date.now() < suppressClickUntil) {
         return;
       }
-      hideQuickSettingsMenu();
-      if (typeof options.onOpen === "function") {
-        options.onOpen();
-      }
+      toggleDockMenu("threads", dock, button, options, event.detail === 0);
     });
     button.addEventListener("keydown", (event) => {
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
@@ -1526,18 +1759,19 @@
       }
       event.preventDefault();
       event.stopPropagation();
-      toggleQuickSettingsMenu(dock, button, options);
+      toggleDockMenu("settings", dock, button, options, true);
     });
     dock.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      toggleQuickSettingsMenu(dock, button, options);
+      toggleDockMenu("settings", dock, button, options);
     });
 
     dock.append(button);
     appendOverlayRoot(dock);
     syncQuickAskDockToViewport(dock);
-    bindQuickAskDockDrag(dock, button, {
+    const destroyDrag = bindQuickAskDockDrag(dock, button, {
+      onDragStart: hideDockMenu,
       onDragged: () => {
         suppressClickUntil = Date.now() + 250;
       }
@@ -1547,68 +1781,178 @@
     window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("resize", handleResize);
-      hideQuickSettingsMenu();
+      destroyDrag();
+      hideDockMenu();
       dock.remove();
     };
   }
 
-  function toggleQuickSettingsMenu(dock, button, callbacks) {
-    if (quickSettingsMenu) {
-      hideQuickSettingsMenu();
+  function toggleDockMenu(kind, dock, button, callbacks, focusFirst = false) {
+    if (dockMenu && dockMenu.kind === kind) {
+      hideDockMenu();
       return;
     }
-    showQuickSettingsMenu(dock, button, callbacks);
+    showDockMenu(kind, dock, button, callbacks, focusFirst);
   }
 
-  function showQuickSettingsMenu(dock, button, callbacks) {
-    hideQuickSettingsMenu();
+  function showDockMenu(kind, dock, button, callbacks, focusFirst) {
+    hideDockMenu();
 
-    const menu = createElement("div", "cgqa-quick-settings-menu");
+    const menu = createElement("div", `cgqa-dock-menu ${kind === "threads" ? "cgqa-thread-list-menu" : "cgqa-quick-settings-menu"}`);
     menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "快捷设置");
-    renderQuickSettingsMenu(menu, callbacks);
+    menu.setAttribute("aria-label", kind === "threads" ? "当前会话提问" : "快捷设置");
+    menu.tabIndex = -1;
+    dockMenu = { kind, root: menu, dock, callbacks, snapshotKey: "", cleanup: null };
+    if (kind === "threads") {
+      refreshThreadList();
+    } else {
+      renderQuickSettingsMenu(menu, callbacks);
+    }
     appendOverlayRoot(menu);
-    positionQuickSettingsMenu(menu, dock);
-    quickSettingsMenu = menu;
+    positionDockMenu(menu, dock);
     button.setAttribute("aria-expanded", "true");
 
     const closeOnPointerDown = (event) => {
       if (
-        !quickSettingsMenu
-        || quickSettingsMenu.contains(event.target)
+        menu.contains(event.target)
         || dock.contains(event.target)
       ) {
         return;
       }
-      hideQuickSettingsMenu();
+      hideDockMenu();
     };
     const closeOnKeydown = (event) => {
       if (event.key === "Escape") {
-        hideQuickSettingsMenu();
+        event.preventDefault();
+        event.stopPropagation();
+        hideDockMenu();
+        button.focus({ preventScroll: true });
+      } else if (menu.contains(event.target)) {
+        navigateDockMenu(menu, event);
       }
     };
-    const closeOnResize = () => hideQuickSettingsMenu();
+    const closeOnResize = () => hideDockMenu();
 
     document.addEventListener("pointerdown", closeOnPointerDown, true);
     document.addEventListener("keydown", closeOnKeydown, true);
     window.addEventListener("resize", closeOnResize);
-    quickSettingsCleanup = () => {
+    dockMenu.cleanup = () => {
       document.removeEventListener("pointerdown", closeOnPointerDown, true);
       document.removeEventListener("keydown", closeOnKeydown, true);
       window.removeEventListener("resize", closeOnResize);
-      button.removeAttribute("aria-expanded");
+      button.setAttribute("aria-expanded", "false");
     };
+    if (focusFirst) {
+      (menu.querySelector("button") || menu).focus({ preventScroll: true });
+    }
   }
 
-  function hideQuickSettingsMenu() {
-    if (quickSettingsCleanup) {
-      quickSettingsCleanup();
-      quickSettingsCleanup = null;
+  function hideDockMenu() {
+    const current = dockMenu;
+    dockMenu = null;
+    if (current) {
+      if (current.cleanup) {
+        current.cleanup();
+      }
+      current.root.remove();
     }
-    if (quickSettingsMenu) {
-      quickSettingsMenu.remove();
-      quickSettingsMenu = null;
+  }
+
+  function navigateDockMenu(menu, event) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      return;
     }
+    const buttons = [...menu.querySelectorAll("button:not(:disabled)")];
+    if (!buttons.length) {
+      return;
+    }
+    const currentIndex = buttons.indexOf(document.activeElement);
+    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+      : (currentIndex + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+    event.preventDefault();
+    event.stopPropagation();
+    buttons[nextIndex].focus();
+  }
+
+  function refreshThreadList() {
+    const current = dockMenu;
+    if (!current || current.kind !== "threads") {
+      return;
+    }
+    const snapshot = current.callbacks.getThreadList ? current.callbacks.getThreadList() : { items: [] };
+    const snapshotKey = JSON.stringify(snapshot);
+    if (snapshotKey === current.snapshotKey) {
+      return;
+    }
+    current.snapshotKey = snapshotKey;
+    const list = current.root.querySelector(".cgqa-thread-list");
+    const scrollTop = list ? list.scrollTop : 0;
+    const focusedItem = current.root.contains(document.activeElement) ? document.activeElement.dataset.threadId : "";
+    renderThreadListMenu(current.root, current.callbacks, snapshot);
+    current.root.querySelector(".cgqa-thread-list").scrollTop = scrollTop;
+    if (focusedItem) {
+      const nextFocus = [...current.root.querySelectorAll(".cgqa-thread-list-item")]
+        .find((item) => item.dataset.threadId === focusedItem);
+      (nextFocus || current.root.querySelector("button") || current.root).focus({ preventScroll: true });
+    }
+    if (current.root.isConnected) {
+      positionDockMenu(current.root, current.dock);
+    }
+  }
+
+  function renderThreadListMenu(menu, callbacks, snapshot) {
+    const items = Array.isArray(snapshot.items) ? snapshot.items : [];
+    const header = createElement("header", "cgqa-thread-list-header");
+    const title = createElement("div", "cgqa-thread-list-title");
+    title.append(createSvgIcon("list"), createElement("span", "", "当前会话提问"));
+    header.append(title, createElement("span", "cgqa-thread-list-count", snapshot.loading ? "加载中" : `${items.length} 个提问`));
+    const list = createElement("div", "cgqa-thread-list");
+    if (!items.length) {
+      list.append(createElement("div", "cgqa-thread-list-empty", snapshot.loading
+        ? "正在加载当前会话的提问…"
+        : "当前会话还没有提问。划选回复文字即可提问，也可以在右键快捷设置中发起隐藏提问。"));
+    }
+    items.forEach((item) => {
+      const button = createElement("button", "cgqa-thread-list-item");
+      const label = `${item.threadType === "quick" ? "隐藏提问" : "提问"} ${item.displayIndex}`;
+      const preview = String(item.threadType === "quick" ? item.questionPreview || "尚未输入问题" : item.quoteText || "无引用文本")
+        .replace(/\s+/g, " ").trim();
+      const active = snapshot.activeThreadId === item.threadId;
+      button.type = "button";
+      button.dataset.threadId = item.threadId;
+      button.setAttribute("role", "menuitem");
+      button.setAttribute("aria-label", `打开${label}：${preview}`);
+      if (active) {
+        button.setAttribute("aria-current", "true");
+      }
+      button.classList.toggle("is-active", active);
+      button.classList.toggle("is-generating", item.status === "generating");
+      const meta = createElement("span", "cgqa-thread-list-meta");
+      meta.append(createElement("span", "cgqa-thread-list-label", label), createElement("span", "cgqa-thread-list-status", getThreadStatusLabel(item)));
+      button.append(meta, createElement("span", "cgqa-thread-list-preview", preview));
+      button.title = `${label}：${preview}`;
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        hideDockMenu();
+        if (typeof callbacks.onOpenThread === "function") {
+          callbacks.onOpenThread(item.threadId);
+        }
+      });
+      list.append(button);
+    });
+    menu.replaceChildren(header, list);
+  }
+
+  function getThreadStatusLabel(item) {
+    if (item.status === "generating") {
+      return "生成中";
+    }
+    if (item.status === "draft") {
+      return "草稿";
+    }
+    const count = Number(item.questionCount) || 0;
+    return count > 0 ? `${count} 问` : "未提问";
   }
 
   function renderQuickSettingsMenu(menu, callbacks) {
@@ -1634,6 +1978,12 @@
   function createQuickSettingsActionGroup(callbacks) {
     const group = createElement("section", "cgqa-quick-settings-group");
     group.append(
+      createQuickSettingsItem(callbacks, {
+        icon: "sparkles",
+        label: "隐藏提问",
+        action: { type: "openQuickAsk" },
+        closeAfterAction: true
+      }),
       createQuickSettingsItem(callbacks, {
         icon: "externalLink",
         label: "打开提问管理",
@@ -1780,26 +2130,28 @@
   }
 
   async function runQuickSettingAction(callbacks, action, options = {}) {
-    if (!quickSettingsMenu || !callbacks || typeof callbacks.onQuickSettingAction !== "function") {
+    const current = dockMenu;
+    if (!current || current.kind !== "settings" || current.root.classList.contains("is-busy")
+      || !callbacks || typeof callbacks.onQuickSettingAction !== "function") {
       return;
     }
-    quickSettingsMenu.classList.add("is-busy");
+    current.root.classList.add("is-busy");
     try {
       await callbacks.onQuickSettingAction(action);
-      if (options.closeAfterAction) {
-        hideQuickSettingsMenu();
+      if (dockMenu !== current) {
         return;
       }
-      if (quickSettingsMenu && quickSettingsMenu.isConnected) {
-        renderQuickSettingsMenu(quickSettingsMenu, callbacks);
+      if (options.closeAfterAction) {
+        hideDockMenu();
+        return;
       }
+      renderQuickSettingsMenu(current.root, callbacks);
+      positionDockMenu(current.root, current.dock);
     } catch (error) {
       console.error("[CGQA] quick setting action failed", error);
-      showToast("快捷设置保存失败。");
+      showToast("快捷设置操作失败，请重试。");
     } finally {
-      if (quickSettingsMenu) {
-        quickSettingsMenu.classList.remove("is-busy");
-      }
+      current.root.classList.remove("is-busy");
     }
   }
 
@@ -1815,7 +2167,7 @@
     }
   }
 
-  function positionQuickSettingsMenu(menu, dock) {
+  function positionDockMenu(menu, dock) {
     const margin = 10;
     const dockRect = dock.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
@@ -1829,8 +2181,9 @@
   }
 
   function bindQuickAskDockDrag(dock, handle, options = {}) {
-    handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) {
+    let cancelDrag = null;
+    const start = (event) => {
+      if (event.button !== 0 || !event.isPrimary || cancelDrag) {
         return;
       }
 
@@ -1856,6 +2209,9 @@
         }
         if (!moved && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 3) {
           moved = true;
+          if (typeof options.onDragStart === "function") {
+            options.onDragStart();
+          }
         }
         const nextPosition = clampQuickAskDockPosition(dock, {
           x: moveEvent.clientX - offsetX,
@@ -1867,9 +2223,10 @@
       };
 
       const stop = (stopEvent) => {
-        if (stopEvent.pointerId !== pointerId) {
+        if (stopEvent && stopEvent.pointerId !== pointerId) {
           return;
         }
+        cancelDrag = null;
         dock.classList.remove("is-dragging");
         if (moved) {
           quickAskDockPosition = settleQuickAskDockPosition(dock, quickAskDockPosition);
@@ -1879,18 +2236,28 @@
             options.onDragged();
           }
         }
-        if (handle.hasPointerCapture(pointerId)) {
-          handle.releasePointerCapture(pointerId);
-        }
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", stop);
         handle.removeEventListener("pointercancel", stop);
+        handle.removeEventListener("lostpointercapture", stop);
+        if (handle.hasPointerCapture(pointerId)) {
+          handle.releasePointerCapture(pointerId);
+        }
       };
 
+      cancelDrag = () => stop();
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", stop);
       handle.addEventListener("pointercancel", stop);
-    });
+      handle.addEventListener("lostpointercapture", stop);
+    };
+    handle.addEventListener("pointerdown", start);
+    return () => {
+      if (cancelDrag) {
+        cancelDrag();
+      }
+      handle.removeEventListener("pointerdown", start);
+    };
   }
 
   function showSelectionMenu(rect, onAnnotate, options = {}) {
@@ -2005,6 +2372,8 @@
   globalThis.CGQASidebar = {
     buildSidebar,
     mountQuickAskDock,
+    refreshThreadList,
+    hideDockMenu,
     showSelectionMenu,
     showThreadChoiceMenu,
     hideSelectionMenu,

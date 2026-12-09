@@ -71,52 +71,53 @@
     }
   }
 
-  function readChrome(key) {
-    return new Promise((resolve) => {
-      chrome.storage.local.get([key], (result) => {
-        if (chrome.runtime.lastError) {
-          resolve(null);
-          return;
+  function getChromeStorage() {
+    const api = globalThis.chrome;
+    return api?.runtime?.id ? api.storage?.local : undefined;
+  }
+
+  function hasStorageAccess() {
+    return typeof getChromeStorage()?.get === "function";
+  }
+
+  function isExtensionContextInvalidated(error) {
+    return /extension context invalidated/i.test(String(error?.message || error || ""));
+  }
+
+  function accessChromeStorage(method, value) {
+    return new Promise((resolve, reject) => {
+      const storage = getChromeStorage();
+      if (typeof storage?.[method] !== "function") {
+        reject(new Error("Extension context invalidated."));
+        return;
+      }
+      storage[method](value, (result) => {
+        const error = globalThis.chrome?.runtime?.lastError;
+        if (!hasStorageAccess()) {
+          reject(new Error("Extension context invalidated."));
+        } else if (error && (method !== "get" || isExtensionContextInvalidated(error))) {
+          reject(error);
+        } else {
+          resolve(error ? null : result);
         }
-        resolve(result[key] || null);
       });
     });
+  }
+
+  async function readChrome(key) {
+    return (await accessChromeStorage("get", [key]))?.[key] || null;
   }
 
   function writeChrome(key, value) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.local.set({ [key]: value }, () => {
-        if (chrome.runtime.lastError) {
-          reject(chrome.runtime.lastError);
-          return;
-        }
-        resolve();
-      });
-    });
+    return accessChromeStorage("set", { [key]: value });
   }
 
-  function readAllChrome() {
-    return new Promise((resolve) => {
-      chrome.storage.local.get(null, (result) => {
-        if (chrome.runtime.lastError) {
-          resolve({});
-          return;
-        }
-        resolve(result || {});
-      });
-    });
+  async function readAllChrome() {
+    return (await accessChromeStorage("get", null)) || {};
   }
 
   function removeChrome(key) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.local.remove(key, () => {
-        if (chrome.runtime.lastError) {
-          reject(chrome.runtime.lastError);
-          return;
-        }
-        resolve();
-      });
-    });
+    return accessChromeStorage("remove", key);
   }
 
   function getConversationRefFromKey(key) {
@@ -528,6 +529,8 @@
   }
 
   globalThis.CGQAStorage = {
+    hasStorageAccess,
+    isExtensionContextInvalidated,
     listConversations,
     getConversation,
     listThreads,
