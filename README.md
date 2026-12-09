@@ -49,16 +49,20 @@ Compatibility options can keep provider-native messages visible during sending, 
 - Sending the first question promotes the draft mark into a persisted thread.
 - Repeated questions on the same quote stay in the same local thread.
 - Multiple quote threads can exist in the same conversation, including overlapping normal text marks.
-- The floating quick-ask dock opens a hidden side-panel question without requiring a quote selection.
-- Right-clicking the floating quick-ask dock opens shortcut settings for page repair, provider enablement, compatibility options, and theme switching.
+- Clicking the floating dock opens the current conversation's question list, including quote threads and saved hidden questions. Select an item to open its follow-up panel.
+- Right-clicking the floating dock opens shortcut settings for starting a hidden question without a quote selection, question management, page repair, provider enablement, compatibility options, and theme switching.
 
 ## Floating Follow-up Panel
 
 - The panel is draggable and stays as a floating overlay.
+- Each opening starts at the default 408 × 720 px size, constrained to the viewport. Drag any edge or corner to resize; the bottom-right grip indicates the resize action.
+- Manual sizing is kept while sending and refreshing the current thread, then reset when the panel is reopened or another thread is opened. Resizing respects a 320 × 480 px minimum when the viewport permits it and keeps the panel inside the viewport.
 - Only one thread panel is shown at a time.
+- Switch between threads using the floating dock's current-conversation question list.
+- Quotes scroll with the replies, with long quotes initially limited to two lines and an expand/collapse action. The header's `查看引用` button opens a temporary full-quote preview without changing the reading position; click outside or press Escape to dismiss it.
+- The panel uses an opaque background in light and dark mode so underlying page text cannot show through while scrolling.
 - The panel displays:
   - quote preview,
-  - collapsible quote map for switching between saved quote threads in the same conversation,
   - user questions,
   - assistant replies,
   - reply style control,
@@ -71,6 +75,10 @@ Compatibility options can keep provider-native messages visible during sending, 
 - Opening a follow-up panel locks the current page scroll position. Closing an unsent panel unlocks it; sent follow-ups keep the lock until response capture finishes.
 - The panel input is fixed-size, auto-wraps text, and scrolls after its maximum height.
 - Assistant messages render sanitized HTML when the provider's page DOM exposes Markdown-derived HTML.
+- Rich snapshots preserve portable cards, rows/grids, ordinary disclosures, images, superscripts/subscripts, native MathML and a safe static SVG subset. The same safe content is displayed in the management page. Disclosure state survives stream/final updates within the open thread.
+- Image-only generation keeps waiting while native image-generation controls or the current reply's image status are active. Loaded temporary images are copied into portable snapshots so the panel and saved history can display them after the original object URL expires; native edit/share overlays are excluded.
+- ChatGPT's independent generated-image cards use their native image label to retain assistant identity even when ordinary Markdown/selection markers are absent. Embedded SVG images are saved as safe raster snapshots. Confirmed native prompt/reply identities let refresh continue after prompt virtualization. If an older failed image reply has no remaining association, refresh opens image previews; select the corresponding image to recover it.
+- Plain-text diagrams and code blocks retain newlines, indentation, blank lines and tabs. ChatGPT block-styled code and CodeMirror/DIL line containers are normalized to `pre > code`; code tokens remain monospaced and long lines scroll horizontally inside the block. Ordinary inline code stays inline.
 - Each assistant message has a small icon-only refresh button with the title `重新获取回复`.
 
 ## Sending And Capturing Replies
@@ -80,7 +88,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 - The generated prompt includes the selected quote and the user's question as context.
 - The generated prompt treats panel questions as isolated annotation side questions. It asks the provider to answer from the current quote and user question, only lightly using surrounding main text when necessary, and to ignore earlier quote-marked side questions.
 - While the provider is generating, the sidebar mirrors the current assistant DOM response as a streaming runtime preview.
-- Streaming fragments are not written to storage. Only the final stable reply is saved with its completed text/HTML.
+- Streaming progress is checkpointed while the reply remains generating. The completed reply is saved after generation ends and the content settles.
 - Plugin-generated main-chat prompts and model replies are hidden from the main page while the quote thread exists.
 - The latest active thread reply is kept hidden, not unloaded, while the panel is open so the refresh button can re-read it from the page DOM.
 - When the panel is closed after a reply has been captured, hidden main-chat DOM can be unloaded to reduce page cost.
@@ -97,6 +105,9 @@ Compatibility options can keep provider-native messages visible during sending, 
 - The sidebar streaming path updates the current generating assistant message body directly. It should not repaint the whole panel for every stream update.
 - During streaming, the sidebar follows the bottom only while the user is already near the bottom. If the user scrolls away, streaming content may keep growing without forcing `scrollTop` back to the bottom. Sending the next follow-up resets the default follow-bottom behavior.
 - Final completion must wait for stable candidate content and, when the provider can report it, a finished provider generation state. Short text pauses during model generation are not enough to mark the reply completed.
+- A positive generation signal always keeps capture active; text stability cannot override it. The completion timer re-reads the current candidate and restarts the stability window when content has changed.
+- There is no two-minute total generation limit. The two-minute watchdog applies only when no usable reply is available and neither generation nor content activity has renewed the idle clock. Submission acknowledgement survives prompt virtualization; genuinely missing submissions still use the short submission timeout.
+- Stream checkpoints and manual-stop replies save sanitized HTML, including partial media/formulas. HTML-only updates participate in stability checks, and the panel flushes deferred formatting even when no later stream update arrives.
 - If streaming becomes chunky again, first check whether local scan is missing the new assistant node and falling back to full scans. Tune timing values only after the DOM boundary and assistant signature path are confirmed.
 - Smooth streaming on one provider means the current DOM path works for the tested page shape; it is not a reason to generalize provider-specific selectors into shared code.
 
@@ -104,15 +115,21 @@ Compatibility options can keep provider-native messages visible during sending, 
 
 ### ChatGPT
 
+- Assistant body resolution supports semantic turn roles when inner author-role wrappers are absent. If the known Markdown classes are absent, it conservatively resolves clean semantic paragraph/list/code/table containers and excludes status, thought, and control areas.
+- Current message units also support `data-chatgpt-search-message-ids`, selection message IDs, assistant text styles and user bubbles without legacy role attributes. `MarkdownRoot-*` / `DilResponseRoot-*` prefixes resolve content without inferring authorship from styling.
+- Message scans, quote restoration, composer lookup and generation controls exclude retained hidden workspaces. Plugin-hidden replies in the active workspace remain capturable, and the native composer remains usable while the panel hides it.
+- Quote selection, reply capture, and anchor restoration use the same resolved body roots. Connected but invisible or non-interactive native selection toolbars fall back to the floating `提问` action after bounded attachment retries.
 - Supports `/c/*` and `/g/*` conversation routes.
 - Handles thinking-model replies where a single visible assistant turn can contain multiple assistant message nodes separated by one or more thought buttons.
-- Text before and after a thought button can be selected as long as the selection stays inside one Markdown segment.
+- Text before and after a thought button can be selected as long as the selection stays inside one resolved content segment.
 - Cross-thought selection is intentionally not supported.
 - Assistant capture ignores transient status labels such as `正在思考`, `Thinking`, `Reasoning`, and `ChatGPT 说:`.
 - The plugin hides ChatGPT thought controls that belong to plugin-generated hidden turns.
-- The page scroll lock targets ChatGPT's internal `group/scroll-root` container rather than `window`.
+- The page scroll lock targets the active internal `thread-scroll-container` or legacy `group/scroll-root` container.
 - Pending-response local scan starts from ChatGPT's internal scroll root when available, then falls back to `main` or narrower ancestors. The broader root is intentional because new turns may not be siblings under the previous tail turn's direct parent.
-- ChatGPT streaming prefers the last useful Markdown segment in an assistant turn, especially for thinking-model turns with multiple Markdown blocks. Final capture still re-reads the completed reply through the full sanitizer path.
+- ChatGPT captures all readable regions of the final-answer section, including structured cards and tables alongside Markdown. Explicit thought boundaries separate preliminary sections from the final answer; DOM wrappers alone do not. Streaming snapshots exclude provider/plugin controls, and final capture re-reads the completed reply through the shared sanitizer.
+- Ordinary `details/summary`, content-bearing clickable cards and plain text sibling containers are part of the answer. The driver normalizes DIL layout into plugin-owned classes, resolves relative asset links, reads images/SVG/canvas and converts available KaTeX MathML into native math. Media-only answers remain capturable through a readable description.
+- Once the pending reply is identified, its short-lived observer watches the canonical reply boundary so newly appended sibling regions remain visible to capture.
 - The ChatGPT local scan root must remain short-lived, tail-bounded, and tied to pending-response capture. Do not turn it into a permanent broad observer.
 
 ### Gemini
@@ -194,6 +211,8 @@ Deleting a thread removes the corresponding local record and removes visible quo
 - `manager.html` and `src/manager.js` own the standalone management page.
 - `AI_WEB_DOM_CAPTURE_PROMPTS.md` contains reusable prompt sequences for collecting provider DOM samples.
 - `tools/scroll-container-probe.js` is a reusable DevTools snippet for identifying the active internal scroll container on a provider page.
+- `tools/chatgpt-selection-probe.js` reports selection structure and selector counts without logging chat text or message IDs. `tools/chatgpt-dom-regression.cjs` uses an existing Playwright installation for focused DOM and intercepted runtime checks; see `tools/chatgpt-selection-repair-plan.md` for setup and evidence limits.
+- `tools/chatgpt-rich-capture-regression.cjs` covers disclosures, cards, media and formula extraction. `tools/chatgpt-code-block-regression.cjs` covers code/diagram normalization, whitespace and code reference boundaries. `tools/rich-rendering-regression.cjs` checks the shared sanitizer, safe SVG/MathML, Markdown fallback and responsive panel rendering. These suites use an existing Playwright/Chromium installation through `CGQA_PLAYWRIGHT_MODULE` and optional `CGQA_BROWSER_PATH`; no runtime dependency is added to the extension.
 
 Provider-specific DOM behavior should stay inside `src/providers/*-dom.js`. Shared business flow should stay provider-neutral in `src/content.js`.
 
@@ -205,6 +224,8 @@ Provider-specific DOM behavior should stay inside `src/providers/*-dom.js`. Shar
 - Cross-thought selection in ChatGPT is intentionally not supported.
 - Cross-message or cross-user/assistant selection is intentionally rejected.
 - Formula marking is conservative to avoid corrupting provider-rendered DOM.
+- Rich replies are static snapshots. Provider widgets, scripts, external SVG references/animation and embedded apps are not replayed. Static SVG supports basic shapes, paths and text; definitions, reusable references, markers and filters are outside the current subset. Unreadable canvas or unsupported image sources retain a description. Formulas without usable MathML retain readable source text.
+- Previously saved content already discarded by an older capture cannot be reconstructed from storage alone. Use a reply's refresh action while its original main-page DOM is still available.
 - DeepSeek formula marking is disabled entirely. Complete formulas can still be quoted and asked about, but no visible mark is rendered on the provider page.
 - ChatGPT and Gemini code blocks/tables are referenced by a bar before the block rather than by inline text marks, so selecting exact code/table text is preserved in storage but the visible page marker is block-level.
 - DeepSeek code blocks/tables follow the same block reference strategy; formula selections are stored without a page marker.

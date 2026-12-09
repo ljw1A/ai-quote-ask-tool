@@ -1,83 +1,213 @@
-# Project Instructions
+# 项目工程指南（AGENTS.md）
 
-## Engineering Standard
+## 1. 项目概览与运行约束
 
-- Do not add feature code or bug fixes as scattered patches. Before editing, identify the owning module, the lifecycle/state model, and the single abstraction that should absorb the change.
-- Prefer systematic changes over local conditionals. If a bug requires touching more than one call site, create or refine a named helper that describes the behavior.
-- Treat cleanup as part of each feature or bug-fix commit. Do not leave temporary compatibility branches, duplicated state handling, or one-off DOM patches for a later "cleanup only" commit unless the user explicitly asks to split the work.
-- When changing behavior, update the nearest lifecycle helper and this checklist if the new behavior creates a recurring regression risk.
-- Keep behavior ownership clear:
-  - `src/content.js` owns runtime state, thread lifecycle, persistence timing, and provider-neutral send/capture orchestration.
-  - `src/provider.js` owns active page provider resolution.
-  - `src/providers/*.js` own provider registration and provider metadata. Add new AI sites here rather than adding host-specific branches to `src/content.js`.
-  - `src/providers/*-dom.js` own page-specific DOM drivers: DOM queries, selection validation, quote anchoring, mark rendering, selection-action attachment, main composer operations, assistant message extraction, provider-specific pending-response side effects, and main-page hiding for one provider.
-  - `src/provider-input-blocker.js` owns the shared pending-response overlay that provider DOM drivers can position over their native composer.
-  - `src/sidebar.js` owns plugin UI rendering and panel interactions. It may render a generic floating selection action, but provider-specific toolbar attachment belongs in the provider DOM driver.
-  - `src/storage.js` owns provider-aware persisted thread data shape and migration/reset policy.
-  - `src/sanitize.js` owns shared safe HTML rendering for saved assistant replies. Do not duplicate sanitizer allowlists in page-specific modules.
-  - `src/theme.js` / `src/theme.css` own shared theme definitions. Do not hard-code accent colors in feature modules; save only the theme key through `src/storage.js`.
-  - `src/styles.css` owns visual states only; do not encode behavior in CSS class hacks without a JS state owner.
-  - `popup.html` / `src/popup.js` own the extension action menu.
-  - `manager.html` / `src/manager.js` own the standalone management page.
-- Do not introduce a build chain, framework, CDN, or runtime dependency unless the project direction explicitly changes. This is a native Manifest V3 extension.
-- Read and write text files as UTF-8.
+- **项目形态**：原生 Chrome/Edge Manifest V3 浏览器扩展（**AI Quote Annotation / AI 提问助手**），用于在支持的 AI 对话网页中针对助手回复划选片段发起独立批注追问，以及发起不污染主界面的隐藏快捷提问。
+- **零构建约束**：**严禁**引入构建链、前端框架、外部 CDN 或运行时依赖，除非项目方向明确变更。所有脚本采用 IIFE 形式，通过 `globalThis.CGQA*` 协作。
+- **编码规范**：所有文本文件统一使用 **UTF-8** 读写。
+- **当前支持的站点与激活路由**（详见 `manifest.json` 与 `src/providers/*.js`）：
+  - **ChatGPT**：`chatgpt.com` / `chat.openai.com`，仅在 `/c/*` 与 `/g/*` 路由激活（全域名注入用于监测从首页进入会话的 SPA 导航）。
+  - **Gemini**：`gemini.google.com`，仅在 `/app/*` 路由激活（配置了 `requiresVisibleProviderUiDuringSubmit: true`）。
+  - **DeepSeek（测试版，默认关闭）**：`chat.deepseek.com`，仅在 `/a/chat/s/*` 路由激活（公式 DOM 较脆弱，需用户在弹窗中手动开启）。
+- **辅助参考文档**：
+  - `PROJECT.md`：初始产品约束文档（核心交互原则）。
+  - `AI_WEB_DOM_CAPTURE_PROMPTS.md`：适配新 AI 站点时用于采集网页样本 DOM 的标准提示词。
 
-## Provider Adaptation Principles
+## 2. 工程标准与模块职责
 
-- Reuse provider-neutral business flow, not page DOM mechanics.
-- Keep `src/content.js`, `src/storage.js`, `src/sidebar.js`, `src/manager.js`, and `src/sanitize.js` provider-neutral.
-- Do not force quote offset calculation, DOM marking, composer submission, assistant extraction, or main-page hiding into a shared abstraction before at least two providers prove the behavior is truly identical.
-- When adding a new AI site, create a provider registration file and a provider-specific DOM driver. Avoid changing the ChatGPT DOM driver unless the provider contract itself needs to evolve.
-- If a provider needs a different selection or marking strategy for better user experience, implement it inside that provider driver instead of weakening the ChatGPT path.
+### 2.1 变更原则
 
-## Watcher Lifecycle
+- **先定归属，再动手**：不要把新功能或修复写成零散补丁；修改前先明确行为归属模块、生命周期/状态模型，以及应该吸收该变更的单一抽象。
+- **系统性修复优先**：优先采用系统性修改而非局部条件分支；若一个缺陷涉及多处调用点，应提炼或完善具名 helper 来表达该行为。
+- **清理随提交完成**：清理工作是每个功能/修复改动的一部分；除非用户明确要求拆分，否则不要把临时兼容分支、重复状态逻辑或一次性 DOM 补丁留待后续“仅清理”提交。
+- **持续同步清单**：变更行为时，同步更新最近的生命周期 helper；若新行为引入长期回归风险，须同步补充到本文档的回归清单。
 
-- Do not add a permanent `MutationObserver` on `document.body` or another broad subtree for normal operation.
-- Use URL/history events for SPA navigation, bounded restore timers for delayed message rendering, and short-lived pending-response watchers only while a generated answer is being captured.
-- Every timer, interval, observer, and patched browser API must have a clear owner and be cleaned up in `destroy()`.
+### 2.2 Git 提交规范
 
-## Quote Mark Lifecycle
+- **中文 Commit Message**：所有 Git 提交信息必须使用**中文**，清晰准确地概括本次改动内容。
+- **改完主动提醒提交**：每次完成代码或文档改动后，须主动提醒用户提交 commit，并附带建议的中文 commit message；除非用户明确要求，不擅自执行 `git commit` 或 `git push`。
 
-- First visible quote mark rendering must use the live user selection/range whenever possible. Do not delay the first mark render until anchor restoration.
-- A newly opened follow-up without any sent question is a draft thread:
-  - render a draft mark immediately,
-  - keep draft and final marks visually consistent,
-  - remove the draft mark if the user closes or abandons it,
-  - promote the draft mark when the first question is sent.
-- Inline quote chips must be siblings after the text mark, not children inside `.cgqa-quote-mark`. The text mark owns highlight styling; the chip owns button styling.
-- Normal DOM mutation recovery should fill in missing persisted marks. Avoid clearing all rendered marks on every mutation, because that can turn a good live mark into a fragile anchor-restore attempt.
-- Only clear all rendered marks during initialization, conversation switch, teardown, or explicit deletion.
+### 2.3 模块职责边界
 
-## Capture And Rendering Rules
+| 模块 / 文件 | 导出对象 | 职责范围与约束 |
+| --- | --- | --- |
+| `src/content.js` | `CGQAApp` | 页面运行时状态、线程生命周期、持久化时机、Provider 无关的发送与捕获编排。 |
+| `src/provider.js` | `CGQAProvider` | 根据当前 `location` 从 `CGQAProviders` 解析激活的站点 Provider。 |
+| `src/providers/*.js` | 追加至 `CGQAProviders` | 站点注册与元数据（`chatgpt.js`、`gemini.js`、`deepseek.js`）。新增站点在此扩展，禁止向 `src/content.js` 添加域名判断分支。 |
+| `src/providers/*-dom.js` | `CGQA<Site>Dom` | 单站点 DOM 驱动：DOM 查询、选区校验、引用锚定、高亮/芯片渲染、选区按钮附着、主输入框操作、助手回复提取、站点级生成中副作用与主对话隐藏。 |
+| `src/provider-input-blocker.js` | `CGQAProviderInputBlocker` | 共享的生成中遮罩层，供各站点 DOM 驱动覆盖在原生输入框上防止误输入。 |
+| `src/scroll-lock.js` | `CGQAScrollLock` | 共享的页面滚动位置锁定器；在面板打开或追问捕获期间锁定滚动，并自动响应 `.cgqa-root` 之外的真实用户滚轮/触摸/键盘滚动手势。 |
+| `src/sidebar.js` | `CGQASidebar` | 插件页内 UI 渲染与交互（悬浮追问面板、拖拽缩放、悬浮球列表与快捷设置浮层、通用悬浮选区按钮）。站点原生选区工具栏附着归属各自 DOM 驱动。 |
+| `src/storage.js` | `CGQAStorage` | Provider 感知的本地持久化结构（`cgqa:v3:*` 会话数据、`cgqa:index:v3` 会话索引、`cgqa:settings:v1` 全局设置）及迁移/重置策略。 |
+| `src/sanitize.js` | `CGQASanitize` | 助手回复共享安全 HTML 消毒与流式 Markdown 渲染（`sanitizeMessageHtml`、`renderStreamingMarkdown`）。严禁在站点模块中重复维护消毒白名单。 |
+| `src/theme.js` / `src/theme.css` | `CGQATheme` | 共享主题色定义（`green`、`pink`、`blue`、`gold`、`slate`）与 CSS 变量。功能模块禁止硬编码强调色，仅通过 `src/storage.js` 持久化主题 key。 |
+| `src/styles.css` | — | 页内插件视觉状态样式；禁止在缺乏 JS 状态拥有者的情况下用 CSS class 技巧编码业务逻辑。 |
+| `src/background.js` | — | MV3 Service Worker，负责处理扩展级消息（如接收 `CGQA_OPEN_MANAGER` 打开独立管理页）。 |
+| `popup.html` / `src/popup.js` / `src/popup.css` | — | 扩展图标弹窗菜单：打开管理页、触发“整理当前页面”、站点开关、兼容选项与主题切换。 |
+| `manager.html` / `src/manager.js` / `src/manager.css` | — | 独立提问管理页：仅读取结构化存储数据展示历史，不扫描 AI 网页 DOM。 |
 
-- Assistant capture must ignore transient thinking/status text such as `正在思考`, `思考中`, `Thinking`, and similar one-line status labels.
-- Plugin-injected marks, chips, buttons, controls, and hidden main-chat prompts must not leak into captured assistant text or sanitized HTML.
-- When rendering assistant content in the sidebar, preserve safe HTML structure for Markdown-derived output. Keep sanitization allowlists explicit.
+### 2.4 `manifest.json` 加载顺序
 
-## UI Rules
+由于扩展使用原生脚本注入而非 ES Module，`manifest.json` 中 `content_scripts.js` 的顺序代表依赖关系，调整或新增文件时必须严格保持：
 
-- Use inline SVG for plugin icons; do not depend on external icon CDNs.
-- Use the active project theme variables for focus, hover, active, and accent states. Avoid browser default blue focus outlines and one-off hard-coded accent colors.
-- The floating follow-up panel and attached follow-up button should feel native to ChatGPT, but their behavior must remain isolated from ChatGPT's own controls.
+1. 基础能力：`src/theme.js` → `src/storage.js` → `src/sanitize.js` → `src/provider-input-blocker.js` → `src/scroll-lock.js`
+2. 站点驱动与注册（**每个 `*-dom.js` 必须在对应 `*.js` 之前**）：`chatgpt-dom.js` → `chatgpt.js` → `gemini-dom.js` → `gemini.js` → `deepseek-dom.js` → `deepseek.js`
+3. 编排与 UI：`src/provider.js` → `src/sidebar.js` → `src/content.js`
+4. 样式：`src/theme.css` → `src/styles.css`
 
-## Regression Checklist
+> **新增 AI 站点检查点**：除新增 `src/providers/<id>-dom.js` 与 `src/providers/<id>.js` 并更新 `manifest.json`（`matches` 与 `js`）外，还需同步更新 `src/storage.js`（`PROVIDER_IDS` / `DEFAULT_PROVIDER_ENABLED`）、`src/popup.js`（`PROVIDERS`）和 `src/manager.js`（`PROVIDER_ORDER` / `PROVIDER_LABELS`）。
 
-Before committing changes that touch quote selection, mark rendering, sending, capture, or sidebar display, verify these cases manually or with focused tests:
+## 3. Provider 适配原则
 
-- Select normal text, click `提问`, and confirm text highlight plus chip appear immediately.
-- Select text inside ChatGPT document/card-style assistant output; the floating `提问` action appears even when ChatGPT has no native selection toolbar.
-- Close the panel without sending; the draft mark disappears.
-- Send the first question; the draft mark remains, is promoted, and chip count updates.
-- Refresh the page; persisted marks restore conservatively without duplicate chips.
-- Select a full line or list item; the chip stays after the selected text and is not wrapped by the green text highlight.
-- Select inline code such as `<code>mypipe 数组长度太短</code>`; it should render a normal text highlight and chip. Block code inside `pre` should remain conservative.
-- Delete a thread; both the text mark and sibling chip are removed.
-- Use a thinking model; the sidebar does not capture `正在思考` as the final answer.
-- Sending a follow-up may scroll to the bottom once, but streaming generation should not keep auto-scrolling downward; the user can manually scroll to inspect content.
-- During sidebar generation, the send button shows a square status icon; overflow content shows dots while generating and a down arrow after completion.
-- Clicking the square generation button stops the provider response and saves the partial sidebar reply without leaving a generating message.
-- Clicking an assistant reply's circular arrow re-fetches the current page reply, while the sparkle action regenerates that reply from the preceding user question.
-- Captured sidebar output does not include plugin chips, hidden prompts, or tracking tokens.
-- Saving or deleting a thread updates the storage conversation index used by the management page.
-- The management page reads structured storage data only; do not scan ChatGPT DOM to reconstruct question history.
-- Changing the sidebar reply style should persist globally and affect the next generated prompt without changing existing thread history.
+- **复用业务流，不强行统一 DOM 机制**：保持 `src/content.js`、`src/storage.js`、`src/sidebar.js`、`src/manager.js` 与 `src/sanitize.js` 完全 Provider 无关。
+- **延迟抽象**：在至少两个 Provider 证明行为真正一致之前，不要强行把引用偏移计算、DOM 标记渲染、输入框提交、助手回复提取或主对话隐藏抽成跨站点公共层。
+- **隔离演进**：新增站点时编写独立注册文件与 DOM 驱动；除非 Provider 契约本身需要演进，否则避免修改 ChatGPT DOM 驱动。
+- **体验优先**：如果某站点需要不同的划选或标记策略以保证更好体验（例如 DeepSeek 的保守公式策略），应在其自身 DOM 驱动内实现，而不是削弱 ChatGPT 路径。
+
+## 4. 观察器与运行时生命周期
+
+- **禁止常驻广域 `MutationObserver`**：正常运行时不得在 `document.body` 或其他宽泛子树上挂载永久 `MutationObserver`。
+- **按需监听**：
+  - SPA 导航：依赖 URL / History 事件；
+  - 延迟渲染消息恢复：使用有界恢复定时器；
+  - 回答捕获：仅在等待生成结果期间挂载短生命周期的 pending-response 观察器。
+- **明确清理归属**：每个定时器、轮询、`MutationObserver`、事件监听与被补丁的浏览器 API 都必须有明确拥有者，并在 `destroy()` 中彻底回收。
+- **扩展上下文失效为终态**：扩展 API 丢失或显式触发 context invalidation 均视为当前页面运行时的终态——必须立即销毁 UI、监听器、定时器与页面标记，且忽略已销毁运行时滞后返回的异步结果。
+
+## 5. 引用标记生命周期
+
+- **首次渲染基于实时选区**：新建引用标记时应尽可能直接使用用户的实时 `Selection`/`Range` 渲染，不要推迟到锚点恢复阶段。
+- **草稿线程（Draft Thread）**：尚未发送任何问题的新打开追问属于草稿线程：
+  - 立即渲染草稿标记，并与正式标记保持视觉一致；
+  - 用户未发送即关闭或放弃面板时，立即移除草稿标记；
+  - 发送第一条问题后，将草稿标记晋升为正式持久化标记。
+- **标记与芯片解耦**：行内引用芯片必须是 `.cgqa-quote-mark` 之后的**兄弟节点**，严禁作为子节点嵌套在其内部——文本标记只负责高亮样式，芯片只负责按钮样式。
+- **保守增量恢复**：常规 DOM 变化恢复只应补全缺失的持久化标记；避免每次变化都清空并重绘全部标记，以免把完好的实时标记降级为脆弱的锚点恢复。
+- **允许全量清空的时机**：仅限初始化、会话切换、运行时销毁或显式删除操作。
+
+## 6. 捕获与渲染规则
+
+### 6.1 助手回复边界与思考过滤
+
+- **过滤瞬态状态文案**：助手捕获必须忽略 `正在思考`、`思考中`、`Thinking` 及类似单行状态标签。
+- **捕获完整最终回答**：须包含首个 Markdown 容器之外的正文、结构化卡片与表格；按显式思考/推理边界切分，不得仅因存在渲染包装层就丢弃回复片段。等待捕获时必须观察当前回复边界，确保后续追加的兄弟区域可被感知。
+- **防止插件内容泄漏**：插件注入的标记、芯片、按钮、控件以及主对话中的隐藏提示/追踪 token（如 `CGQA_PROMPT:`）严禁泄漏到捕获文本或消毒后的 HTML 中。
+
+### 6.2 富内容归一化与消毒
+
+- **显式白名单**：侧栏渲染 Markdown 派生的助手回复时保留安全 HTML 结构，并在 `src/sanitize.js` 中显式维护标签/属性白名单。
+- **便携语义契约**：Provider 驱动须在消毒前将宿主富内容归一化为便携语义 HTML 与显式 `cgqa-rich-*` 类名集合（`cgqa-rich-card`、`cgqa-rich-row`、`cgqa-rich-grid`、`cgqa-rich-list`、`cgqa-rich-title`、`cgqa-rich-text`、`cgqa-rich-media`、`cgqa-rich-placeholder`、`cgqa-rich-math`、`cgqa-rich-citation`）。保留普通折叠块（`details`/`summary`）、内容卡片、图片与原生 MathML，区分真实推理/控制区与普通交互内容；严禁透传宿主 class、内联 style、脚本或 SVG 外部引用。
+- **网页引用芯片**：在通用卡片与媒体提取之前，先将宿主原生网页引用归一化为内联来源芯片（`cgqa-rich-citation`），保留来源名称与计数，且仅采纳引用本身或其显式关联来源浮层中的真实 HTTP(S) 链接。
+- **代码块归一**：在剥离宿主样式前先解析 Provider 代码块，将原生代码与编辑器渲染代码统一归一为 `pre > code`，完整保留逻辑行、缩进、空行与 Tab，并排除头部栏、行号槽与操作按钮。仅当原生代码工具栏紧邻且唯一对应单个代码载荷时，才允许借其识别未识别的代码外壳，严禁吞并周围正文或相邻编辑器。捕获与块级引用栏必须共用同一代码块边界，同时锚点偏移继续留在原始 DOM 文本坐标系中；普通行内代码必须保持行内形态。
+
+### 6.3 媒体、纯图生成与身份绑定
+
+- **纯媒体回答与变更检测**：纯媒体回复须同时提供可读描述与可渲染快照；流式活跃度与稳定窗口判断必须同时对比 HTML 与纯文本；流式检查点与中断回复须保留消毒后的富 HTML。
+- **图像生成信号与快照固化**：当前助手回复中的图像生成停止控件与显式生图状态属于正向生成信号（上传/语音控件与普通正文文案不属于）。已加载的临时对象 URL（`blob:`）与内嵌 SVG 图像在消毒/持久化前必须转为便携栅格像素快照，不得私自拉取私有图像接口，也不得放宽消毒器的 URL 安全策略。
+- **纯图消息身份推断**：当缺少常规助手标记时，原生生图控件（如 `已生成图像 1`）可在其自身消息单元内标识一条纯图助手消息；一旦存在用户气泡或冲突角色立即取消该推断，任意普通图片绝不授予助手身份。
+- **持久身份与虚拟化兼容**：在主对话条目上持久化已确认的原生 prompt/reply 身份标识。主对话 prompt 被虚拟化后，刷新操作可依赖稳定的 message/turn 身份继续定位，但严禁持久化全局数组下标作为身份。实时等待捕获仅可在观测到对应原生 prompt 之后、且中间无穿插用户消息的有界扫描范围内，关联唯一出现的助手回复。历史遗留的无绑定生图失败记录，刷新时必须通过显式预览选择界面由用户确认来源后再保存替换回复。
+
+### 6.4 生成态判定、超时与清理
+
+- **正向生成信号优先**：只要 Provider 报告正向生成信号，即使文本长时间停顿也不得自动判定完成；结束前须重新读取最新候选内容，若发生变化则重置稳定观察窗口。
+- **基于非活跃度超时**：响应超时衡量的是“既无可用候选又无正向生成信号”的无活动时长，而非整条回答的总耗时。
+- **提交确认与统一收尾**：提交确认（submission acknowledgement）一旦成立即锁存；完成、手动停止与失败必须共用同一条由 tracker 持有的清理路径，且滞后的异步回调绝不得干扰替换后的新运行时。
+
+## 7. UI 规范
+
+- **内联图标**：所有插件图标均使用内联 SVG，不依赖外部图标 CDN。
+- **主题变量驱动**：焦点、悬停、激活与强调态统一使用 `src/theme.css` 的主题变量；避免浏览器默认蓝色 focus 轮廓与零散硬编码强调色。
+- **原生融合且行为隔离**：悬浮追问面板与附着式追问按钮在视觉上应贴近宿主页面（尤其是 ChatGPT），但事件与状态必须与宿主自身控件完全隔离。
+
+## 8. 测试与诊断工具（`tools/`）
+
+### 8.1 自动化回归脚本（仅开发期使用）
+
+`tools/` 下包含 4 个基于 Node + 外部 Playwright 的浏览器受控回归测试（不向扩展增加依赖），支持以下环境变量：
+
+- `CGQA_PLAYWRIGHT_MODULE`：已有 Playwright 模块路径（默认 `"playwright"`）。
+- `CGQA_BROWSER_PATH`：可选的本机 Chromium/Chrome/Edge 可执行文件路径（未设置时使用 Playwright 默认浏览器）。
+
+```powershell
+# PowerShell 运行示例（按需设置环境变量）
+$env:CGQA_PLAYWRIGHT_MODULE = "<path-to-playwright>"
+$env:CGQA_BROWSER_PATH = "<optional-path-to-chromium.exe>"
+
+node tools/chatgpt-dom-regression.cjs
+node tools/chatgpt-code-block-regression.cjs
+node tools/chatgpt-rich-capture-regression.cjs
+node tools/rich-rendering-regression.cjs
+```
+
+| 脚本 | 验证重点 |
+| --- | --- |
+| `tools/chatgpt-dom-regression.cjs` | ChatGPT 新/旧消息边界、DIL/`MarkdownRoot-*` 选区与正文解析、隐藏旧工作区排除、选区工具栏附着、图片/流式/刷新/上下文失效等核心回归。 |
+| `tools/chatgpt-code-block-regression.cjs` | 原生 `pre`、块级 `code`、CodeMirror/DIL 行容器、带工具栏的未识别外壳代码块捕获与空行/缩进/Tab 保留及块级引用栏边界。 |
+| `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
+| `tools/rich-rendering-regression.cjs` | `src/sanitize.js` 白名单消毒、恶意脚本/危险协议/SVG 外部引用拦截、流式 Markdown 渲染以及侧栏与管理页富内容排版。 |
+
+### 8.2 只读 DevTools 诊断探针
+
+以下脚本直接粘贴至目标 AI 页面的浏览器 DevTools Console 执行；均为只读诊断，不发网络请求、不写存储，且不打印聊天正文或会话 ID：
+
+- `tools/chatgpt-selection-probe.js`：采集 ChatGPT 划选节点的祖先链元数据与选择器命中情况（60 秒自动结束，可调用 `window.CGQAChatGPTSelectionProbe.stop()` 提前停止）。
+- `tools/chatgpt-image-probe.js`：采集 ChatGPT 大尺寸图像节点祖先结构、数据源类型（`blob`/`data`/`URL`）及隐藏提示气泡数量。
+- `tools/scroll-container-probe.js`：实时定位 AI 网页的实际滚动容器（调用 `window.CGQAScrollProbe.stop()` 停止）。
+- `tools/chatgpt-selection-repair-plan.md`：ChatGPT DIL 渲染器划选修复的实测 DOM 证据与排查记录。
+
+## 9. 回归验证清单
+
+提交涉及划选、标记渲染、发送、捕获、富内容消毒或面板交互的改动前，须通过上述自动化回归脚本或手工测试核对对应分组：
+
+### 9.1 选区、消息边界与标记生命周期
+
+- 划选普通正文并点击 `提问`，文本高亮与行内 `提问 N` 芯片立即出现；在无原生选区工具栏的文档/卡片类助手输出中划选时，悬浮 `提问` 按钮正常显示。
+- 当旧版 `data-message-author-role` 消失、正文类名变化或 `section`/`article` 结构共存时，ChatGPT 的选区、捕获与锚点恢复对助手正文保持一致；兜底解析排除思考/状态文本与控件，同时保留段落、代码与表格结构。
+- ChatGPT 正确区分“未识别的回复边界”与“真正的跨回复选区”；旧角色属性缺失时可用已知说话人/视觉角色标记识别回合，共享布局容器绝不得合并用户与助手消息或不同助手回复。
+- 新版 `MarkdownRoot-*` / `DilResponseRoot-*` 使用稳定前缀匹配，同一 Markdown 正文内的多个渲染片段保持为同一可选/可捕获正文；通用 Markdown 样式本身不授予助手身份。
+- 新版消息单元在完全缺失旧角色与 `data-testid` 属性时可正常工作：通过当前语义标记识别助手与用户正文，在 selection ID 到达前后保持消息身份连续，并用同一消息边界完成引用恢复；prompt-token 匹配可读用户气泡文本，而助手捕获必须排除用户气泡。
+- 宿主保留的隐藏旧工作区不得提供消息、锚点匹配、输入框、滚动容器或生成控件；当前活跃工作区中被插件隐藏的回复仍可捕获，被隐藏的活跃输入框仍可提交。
+- 已连接但透明、被裁剪、离屏或不可交互的 ChatGPT 原生选区工具栏不得抑制悬浮按钮；选区清理须取消有界附着重试并撤回对工具栏的样式修改。
+- 未发送即关闭草稿面板时草稿标记消失；发送首条问题后草稿标记保留、晋升为正式标记并更新芯片计数；刷新页面后持久化标记保守恢复且无重复芯片。
+- 划选整行或列表项时，芯片位于选中文本之后且不被文本高亮包裹；行内代码（如 `<code>mypipe 数组长度太短</code>`）渲染为普通高亮加芯片，而 `pre` 块级代码保持保守策略（块级引用栏）。
+- 删除线程时，对应文本标记与兄弟芯片同步移除。
+
+### 9.2 代码块与纯文本图谱
+
+- 从原生 `pre`、块级样式 `code` 及 CodeMirror/DIL 行容器捕获纯文本关系图：流式、终态与历史记录中完整保留换行、空格、空行与 Tab，保持等宽显示并在代码块内横向滚动长行；与正文混排的行内代码不得被误转成代码块；两个相邻编辑器在恢复后各自维持独立内容与引用栏。
+- 捕获带有语言标签和原生复制/展开头部栏的未识别外壳中的预格式化行内 `code`：排除头部栏、保留全部图形行，即便中间存在惰性包装节点，引用栏也指向同一外壳；带复制按钮的普通正文与相邻独立代码外壳保持隔离。
+
+### 9.3 富内容、网页引用与纯图片生成
+
+- 使用思考模型时，侧栏不将 `正在思考` 等状态文本捕获为最终答案。
+- 捕获包含 Markdown 引言、兄弟结构化卡片、标题、表格、普通 `details`/`summary`、可点击内容卡片、纯 `div`/`span` 兄弟块与结语的复合回答：流式、终态与手动刷新均保留完整终答与安全 HTML，并排除显式推理区及复制/分享控件。
+- 捕获段落中的旧版及 DIL 网页引用：在流式、终态与历史记录中保持来源图标、名称与计数内联；有真实链接时新标签打开，未展开且无链接时保留可读标签。
+- 捕获无周围文字的纯图片、静态 SVG 与 Canvas：保留安全图片与 SVG 绘图属性，提取可读 Canvas 像素或显式回退占位，通过原生 MathML 渲染 KaTeX 且无重复公式文本；重复消毒与管理页渲染保持结构一致。
+- 无正文纯图像生成超过 2 分钟：原生图像停止控件或当前回复生图状态维持捕获存活；完成后面板显示图像且不含编辑/分享浮层；临时对象 URL 固化为可保存快照；同一原生节点替换图像后支持刷新，撤销原 URL 后重开历史仍可正常显示；完成与销毁释放捕获资源。
+- 捕获按钮标注为 `已生成图像 1` 且缺少助手正文/selection 标记的纯图搜索消息单元：保留原生消息 ID 与安全像素，绝不误捕用户气泡内的同类图片；提示被虚拟化后仍可刷新保留图像；旧失败记录无已确认回复身份时，刷新展示图片预览且仅在用户选定后保存，Escape、外部点击、拖拽/缩放、面板重建/切换/关闭与销毁须清理选择器监听并拒绝已脱离回调。
+- 短富文本流式输出后若仅更新图片或 SVG 属性，即使不再有新文本，最后一次节流更新仍能送达面板；同一线程流式/终态更新保留折叠面板展开状态；面板重建/关闭/销毁须清理延迟渲染定时器。
+
+### 9.4 生成控制、超时、刷新与上下文失效
+
+- 活跃生成超过 2 分钟（含无正文停顿）可正常完成全部捕获；真正空闲或无响应时超时退出并释放资源；已确认提交的 prompt 被虚拟化移除后不得误报新提交失败；销毁期间的停止或保存不得影响替换后的新捕获。
+- 在面板打开且捕获进行中使扩展上下文失效：缺少存储 API 与显式失效均静默清理且不产生浏览器报错，滞后的设置回调不干扰新运行时。
+- Provider 仍报告生成中但正文停顿超过 6 秒后再追加新区域时，面板维持生成态、捕获新增区域，并在生成结束且内容稳定后落盘保存；手动停止仍保存部分回答并释放定时器与观察器。
+- 发送追问时可自动滚动到底部一次，但流式输出期间不得持续强行下拉，允许用户自由滚动查看上方内容。
+- 生成期间发送按钮显示方形停止图标，内容溢出时生成中显示省略圆点、完成后显示向下箭头；点击方形停止按钮可中止宿主回复并保存部分回答，不遗留生成中状态。
+- 点击助手回复的环形箭头重新抓取当前页面对应回复；点击星形按钮基于前一条用户问题重新生成该回复。
+- 捕获结果不得包含插件芯片、隐藏提示词或追踪 token。
+
+### 9.5 悬浮面板、引用预览与悬浮球浮层
+
+- 引用或快捷提问面板以默认尺寸打开，拖动四边与四角可缩放、拖动顶栏可移动，最小尺寸与视口边界确保控件始终可用；缩放后在发送、流式、刷新与完成期间保持当前尺寸，关闭重开或切换线程恢复默认尺寸，缩小浏览器视口时面板保持在可视区内。
+- 拖拽或缩放中途关闭、重建或销毁面板时，指针捕获与交互监听器完全释放，不影响新面板。
+- 引用预览位于消息滚动区首项并随回复滚动；长引用默认折叠两行，展开/收起状态在同一线程更新中保留，重开或切换线程重置；顶栏 `查看引用` 按钮打开完整引用预览且不改变当前滚动位置，外部点击、Escape、切换/关闭面板与销毁须清理临时监听，缩放时浮层保持在面板内；快捷提问面板不展示引用控件。
+- 浅色与深色模式下悬浮面板背景均须不透明，避免底层网页正文透出。
+- 点击悬浮球仅展示当前会话的引用线程与隐藏提问（不创建草稿），点击条目可切换/打开对应面板，右键快捷设置可发起隐藏提问；列表正确显示空态/加载态、当前草稿/生成态，以及以首条问题为预览的已保存隐藏提问；删除与会话切换不遗留陈旧条目。
+- 悬浮球列表与快捷设置共用同一浮层生命周期：切换点击、外部点击、Escape、拖拽、缩放、会话切换与销毁均须关闭浮层并清理监听与指针捕获。
+
+### 9.6 存储索引、管理页与全局设置
+
+- 保存或删除线程时同步更新管理页依赖的存储会话索引（`cgqa:index:v3`）。
+- 管理页仅读取结构化存储数据，不得通过扫描宿主网页 DOM 重建提问历史。
+- 切换侧栏回复风格全局持久化，仅作用于后续生成的提示词，不改动已有线程历史。
