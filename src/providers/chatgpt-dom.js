@@ -9,7 +9,49 @@
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
   const ATTACHED_SELECTION_GROUP_CLASS = "cgqa-selection-button-group";
   const OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS = 900;
+  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-selection-menu, .cgqa-dock-menu, .cgqa-toast";
+  const CONVERSATION_TURN_SELECTOR = "[data-testid^='conversation-turn-']";
+  const TURN_ROLE_SELECTOR = "[data-turn='assistant'], [data-turn='user']";
+  const MESSAGE_ROLE_SELECTOR = "[data-message-author-role='assistant'], [data-message-author-role='user']";
+  const VISUAL_ROLE_SELECTOR = ".agent-turn, .user-turn";
+  const MESSAGE_UNIT_SELECTOR = "[data-chatgpt-search-message-ids]";
+  const ASSISTANT_BODY_SELECTOR = "[data-markdown-text-style='assistant-message']";
+  const SELECTION_MESSAGE_SELECTOR = "[data-chatgpt-selection-message-id]";
+  const USER_BUBBLE_SELECTOR = "[data-user-message-bubble]";
+  const GENERATED_IMAGE_CONTROL_SELECTOR = "[aria-label^='已生成图像'], [aria-label^='已生成图片'], [aria-label^='已生成的图像'], [aria-label^='Generated image' i]";
+  const MODERN_ROLE_SELECTOR = `${ASSISTANT_BODY_SELECTOR}, ${SELECTION_MESSAGE_SELECTOR}, ${USER_BUBBLE_SELECTOR}`;
+  const HIDDEN_UI_SELECTOR = "[aria-hidden='true']:not(.katex):not(.katex-html):not(.katex-mathml):not(math)";
+  const MARKDOWN_ROOT_SELECTOR = "[class*='MarkdownRoot-']";
+  const DIL_RESPONSE_ROOT_SELECTOR = "[data-dil-response], [class*='DilResponseRoot-']";
+  const ROLE_BOUNDARY_SELECTOR = `${TURN_ROLE_SELECTOR}, ${MESSAGE_ROLE_SELECTOR}, ${VISUAL_ROLE_SELECTOR}, ${MODERN_ROLE_SELECTOR}`;
+  const BODY_BLOCK_SELECTOR = "p, h1, h2, h3, h4, h5, h6, ul, ol, pre, table, blockquote";
+  const CODE_BLOCK_SHELL_SELECTOR = "pre, .cm-editor, .cm-content, [data-d-component='code-block'], [data-d-component='codeblock'], [data-testid='code-block'], [class^='CodeBlock-'], [class*=' CodeBlock-']";
+  const CODE_BLOCK_PAYLOAD_SELECTOR = ".cm-content, code, [data-d-component='code-content']";
+  const CODE_BLOCK_CANDIDATE_SELECTOR = `${CODE_BLOCK_SHELL_SELECTOR}, code, [data-d-component='code']`;
+  const MEDIA_SELECTOR = "img, svg, canvas";
+  const WEB_CITATION_SELECTOR = "[data-testid='webpage-citation-pill'], a[data-testid='chatgpt-citation']";
+  const CITATION_TRIGGER_SELECTOR = "[data-d-component='popover-trigger']";
+  const CITATION_BADGE_SELECTOR = "[data-d-component='badge']";
+  const CITATION_POPOVER_SELECTOR = "[data-d-component='popover-content'], [role='tooltip'], [role='dialog'], [popover]";
+  const imageSnapshots = new WeakMap();
+  const THOUGHT_SECTION_SELECTOR = "[data-testid*='thinking' i], [data-testid*='reasoning' i], [data-testid*='thought' i]";
+  const STRUCTURED_BODY_SELECTOR = ["text", "title", "box", "row", "grid", "list", "table", "blockquote"]
+    .map((component) => `[data-d-component='${component}']`).join(",");
+  const RICH_COMPONENT_CLASSES = { box: "card", row: "row", grid: "grid", list: "list", title: "title", text: "text" };
+  const BODY_SEED_SELECTOR = `${BODY_BLOCK_SELECTOR}, ${STRUCTURED_BODY_SELECTOR}, ${CODE_BLOCK_SHELL_SELECTOR}, details, figure, dl, math, .katex, ${MEDIA_SELECTOR}`;
+  const NON_CONTENT_SELECTOR = [
+    PLUGIN_UI_SELECTOR, "[role='toolbar']", "[role='menu']",
+    "[role='status']", "[role='alert']", "input", "textarea", "select", "script", "style",
+    "[hidden]", HIDDEN_UI_SELECTOR,
+    ".sr-only:not(.katex-mathml)", THOUGHT_SECTION_SELECTOR,
+    "[aria-label='回复操作']", "[aria-label='你的消息操作']",
+    "[data-testid*='copy']", "[data-testid*='feedback']", "[data-testid*='share']",
+    "[data-message-author-role='user']", "[data-turn='user']", USER_BUBBLE_SELECTOR
+  ].join(",");
   const ASSISTANT_CONTENT_ROOT_SELECTOR = [
+    ASSISTANT_BODY_SELECTOR,
+    MARKDOWN_ROOT_SELECTOR,
+    DIL_RESPONSE_ROOT_SELECTOR,
     ".markdown.prose",
     ".markdown-new-styling",
     ".markdown",
@@ -19,29 +61,19 @@
     "[data-testid*='textdoc' i]",
     "[data-testid*='document-content' i]"
   ].join(",");
-  const BLOCK_REFERENCE_SELECTOR = "pre, table, .cm-editor, .cm-content";
   const SURFACE_SELECTOR = ".katex, math";
-  const COMPLEX_SELECTOR = `${SURFACE_SELECTOR}, ${BLOCK_REFERENCE_SELECTOR}`;
+  const COMPLEX_SELECTOR = `${SURFACE_SELECTOR}, table, ${CODE_BLOCK_SHELL_SELECTOR}`;
   const SURFACE_MARK_CLASS = "cgqa-quote-mark-surface";
   const BLOCK_REFERENCE_BAR_CLASS = "cgqa-block-reference-bar";
   const BLOCK_REFERENCE_CHIP_CLASS = "cgqa-block-reference-chip";
   const BLOCK_REFERENCE_MORE_CLASS = "cgqa-block-reference-more";
   const BLOCK_REFERENCE_VISIBLE_LIMIT = 2;
-  const BAD_SELECTION_SELECTOR = [
-    ".cgqa-root",
-    ".cgqa-selection-menu",
-    `.${BLOCK_REFERENCE_BAR_CLASS}`,
-    ".cgqa-toast",
-    "button[disabled]",
-    "[aria-label='回复操作']",
-    "[aria-label='你的消息操作']"
+  const TURN_SELECTOR = `${ROLE_BOUNDARY_SELECTOR}, ${CONVERSATION_TURN_SELECTOR}, ${MESSAGE_UNIT_SELECTOR}`;
+  const PROMPT_EDITOR_SELECTOR = [
+    "form[data-chatgpt-composer] [data-composer-markdown][contenteditable='true'][role='textbox']",
+    "#prompt-textarea[contenteditable='true'][role='textbox']",
+    "textarea[name='prompt-textarea']"
   ].join(",");
-  const TURN_SELECTOR = [
-    "section[data-turn]",
-    "[data-testid^='conversation-turn-'][data-turn]",
-    "[data-message-author-role]"
-  ].join(",");
-  const MARKDOWN_SELECTOR = ".markdown.prose, .markdown-new-styling, .markdown";
   const inputBlocker = CGQAProviderInputBlocker.create({
     getTarget: () => getComposerContainer(),
     isTargetHidden: (target) => target.classList.contains(HIDDEN_COMPOSER_CLASS)
@@ -65,16 +97,12 @@
       return null;
     }
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    if (!element) {
+    if (!element || !isInActivePageBranch(element)) {
       return null;
     }
 
-    const message = element.closest("[data-message-author-role]");
-    if (message) {
-      return getTurnContainerForMessageNode(message);
-    }
-
-    return element.closest(TURN_SELECTOR);
+    const boundary = element.closest(TURN_SELECTOR);
+    return boundary ? getTurnContainerForMessageNode(boundary) : null;
   }
 
   function getAssistantTurn(node) {
@@ -82,27 +110,58 @@
     if (!turn) {
       return null;
     }
-    if (turn.getAttribute("data-turn") === "assistant") {
-      return turn;
+    return getTurnRole(turn) === "assistant" ? turn : null;
+  }
+
+  function getOwnTurnRole(node) {
+    const role = node.getAttribute("data-message-author-role") || node.getAttribute("data-turn");
+    if (role === "assistant" || role === "user") {
+      return role;
     }
-    const message = turn.matches("[data-message-author-role]")
-      ? turn
-      : turn.querySelector("[data-message-author-role]");
-    return message && message.getAttribute("data-message-author-role") === "assistant" ? turn : null;
+    if (node.matches(USER_BUBBLE_SELECTOR)) {
+      return "user";
+    }
+    if (node.matches(`${ASSISTANT_BODY_SELECTOR}, ${SELECTION_MESSAGE_SELECTOR}`)) {
+      return "assistant";
+    }
+    if (node.classList.contains("agent-turn")) {
+      return "assistant";
+    }
+    if (node.classList.contains("user-turn")) {
+      return "user";
+    }
+    if (node.matches(MESSAGE_UNIT_SELECTOR) && isGeneratedImageResponse(node)) {
+      return "assistant";
+    }
+    if (!node.matches(CONVERSATION_TURN_SELECTOR)) {
+      return "";
+    }
+    const labels = [node.getAttribute("aria-label") || "", ...node.querySelectorAll(":scope > .sr-only, :scope > header .sr-only")]
+      .map((label) => typeof label === "string" ? label : label.textContent || "");
+    const roles = new Set(labels.map((label) => {
+      if (/^\s*(chatgpt|assistant)\s*((said|says|说|说道)\s*)?[:：]?\s*$/i.test(label)) {
+        return "assistant";
+      }
+      return /^\s*(you|你|您)\s*((said|says|说|说道)\s*)?[:：]?\s*$/i.test(label) ? "user" : "";
+    }).filter(Boolean));
+    return roles.size === 1 ? [...roles][0] : "";
   }
 
   function getTurnRole(turn) {
     if (!turn) {
       return "";
     }
-    const explicitRole = turn.getAttribute("data-turn");
-    if (explicitRole === "assistant" || explicitRole === "user") {
+    const explicitRole = getOwnTurnRole(turn);
+    if (explicitRole) {
       return explicitRole;
     }
-    const message = turn.matches("[data-message-author-role]")
-      ? turn
-      : turn.querySelector("[data-message-author-role]");
-    return message ? message.getAttribute("data-message-author-role") || "" : "";
+    const roles = getDescendantTurnRoles(turn);
+    return roles.size === 1 ? [...roles][0] : "";
+  }
+
+  function getDescendantTurnRoles(turn) {
+    return new Set([...turn.querySelectorAll(TURN_SELECTOR)]
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR)).map(getOwnTurnRole).filter(Boolean));
   }
 
   function getMessageNodeByRole(turn, role) {
@@ -114,28 +173,33 @@
   }
 
   function getMessageNodesByRole(turn, role) {
-    if (!turn || !role) {
+    if (!turn || !role || getTurnRole(turn) !== role) {
       return [];
     }
-    if (turn.matches(`[data-message-author-role='${role}']`)) {
+    // Modern body/selection markers may cover just the introduction. The
+    // canonical message unit owns the whole reply, including sibling cards.
+    if (role === "assistant" && turn.matches(MESSAGE_UNIT_SELECTOR)) {
       return [turn];
     }
-    return Array.from(turn.querySelectorAll(`[data-message-author-role='${role}']`)).filter((message) => {
-      return !message.parentElement || !message.parentElement.closest("[data-message-author-role]");
-    });
+    const roleSelector = `[data-message-author-role='${role}'], ${role === "assistant"
+      ? `${ASSISTANT_BODY_SELECTOR}, ${SELECTION_MESSAGE_SELECTOR}` : USER_BUBBLE_SELECTOR}`;
+    if (turn.matches(roleSelector)) {
+      return [turn];
+    }
+    const messages = [...turn.querySelectorAll(roleSelector)]
+      .filter((message) => !message.closest(PLUGIN_UI_SELECTOR));
+    if (messages.length) {
+      return messages.filter((message) => !messages.some((other) => other !== message && other.contains(message)));
+    }
+    // A semantically identified turn can be the message boundary when the
+    // inner author-role wrapper has disappeared. Body resolution stays scoped.
+    return [turn];
   }
 
   function getAssistantContentRoots(turn) {
-    const roots = getMessageNodesByRole(turn, "assistant").flatMap(getAssistantContentRootCandidates)
-      .filter(isUsableAssistantContentRoot);
-    const uniqueRoots = sortElementsByDocumentOrder(uniqueElements(roots));
-    return uniqueRoots.filter((root) => {
-      return !uniqueRoots.some((other) => other !== root && root.contains(other));
-    });
-  }
-
-  function getMarkdownNodes(turn) {
-    return getAssistantContentRoots(turn);
+    const roots = getMessageNodesByRole(turn, "assistant").flatMap(getAssistantContentRootCandidates);
+    const uniqueRoots = sortElementsByDocumentOrder(uniqueElements(roots)).filter(isUsableAssistantContentRoot);
+    return uniqueRoots.filter((root) => !uniqueRoots.some((other) => other !== root && other.contains(root)));
   }
 
   function getAssistantContentRootCandidates(message) {
@@ -147,23 +211,158 @@
       candidates.push(message);
     }
     candidates.push(...message.querySelectorAll(ASSISTANT_CONTENT_ROOT_SELECTOR));
-    return candidates;
+    const segments = uniqueElements(candidates).filter((root) => !getThoughtBoundaryNodes(root).length);
+    const coveredRoots = segments.filter((root) => !segments.some((other) => other !== root && other.contains(root)))
+      .filter(isUsableAssistantContentRoot);
+    // Resolve all readable regions, including structured content alongside a
+    // recognized Markdown body. A nested renderer must not hide its siblings.
+    return uniqueElements([...coveredRoots, ...getFallbackAssistantContentRoots(message, coveredRoots)])
+      .filter((root) => isUsableAssistantContentRoot(root) && !getThoughtBoundaryNodes(root).length);
+  }
+
+  function getFallbackAssistantContentRoots(message, coveredRoots) {
+    const cleanContainers = new WeakMap();
+    // Raw text is a valid body seed only inside this already identified
+    // assistant message. New card renderers often use plain div/span nodes.
+    const seeds = queryElements(message, BODY_SEED_SELECTOR);
+    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeValue.trim() && !isInsideNonContent(node.parentElement)) {
+        seeds.push(node.parentElement);
+      }
+    }
+    const uncoveredBlocks = uniqueElements(seeds)
+      .filter((block) => !coveredRoots.some((root) => root.contains(block)) && isUsableAssistantContentRoot(block));
+    return uncoveredBlocks.map((block) => {
+      let root = block;
+      while (root !== message && root.parentElement && message.contains(root.parentElement)) {
+        const parent = root.parentElement;
+        if (!cleanContainers.has(parent)) {
+          cleanContainers.set(parent, isCleanAssistantBody(parent));
+        }
+        if (!cleanContainers.get(parent)) {
+          break;
+        }
+        const children = [...parent.children].filter((node) => !isPluginQuoteControl(node));
+        if (root !== block && children.length === 1 && children[0] === root) {
+          break;
+        }
+        root = parent;
+      }
+      return root;
+    });
+  }
+
+  function isPluginQuoteControl(node) {
+    return Boolean(node.closest(`${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`));
+  }
+
+  function isGeneratedImageControl(node) {
+    return node.matches("button, [role='button']")
+      && /^(?:已生成(?:的)?(?:图像|图片)|generated image)(?:\s*\d+)?$/i.test((node.getAttribute("aria-label") || "").trim())
+      && Boolean(node.querySelector("img"));
+  }
+
+  function isGeneratedImageResponse(unit) {
+    const userBoundary = `${USER_BUBBLE_SELECTOR}, [data-message-author-role='user'], [data-turn='user'], .user-turn`;
+    if (unit.closest(userBoundary) || unit.querySelector(userBoundary)) {
+      return false;
+    }
+    return queryElements(unit, GENERATED_IMAGE_CONTROL_SELECTOR).some((node) =>
+      node.closest(MESSAGE_UNIT_SELECTOR) === unit && !node.closest(PLUGIN_UI_SELECTOR) && isGeneratedImageControl(node));
+  }
+
+  function isContentCardControl(node) {
+    if (!node.matches("button, [role='button']") || isThoughtControl(node)) {
+      return false;
+    }
+    if (isWebCitation(node)) {
+      return true;
+    }
+    const label = `${node.getAttribute("aria-label") || ""} ${node.textContent || ""}`.trim();
+    if (/^(copy|share|like|dislike|retry|regenerate|read aloud|复制|分享|赞|踩|重试|重新生成|朗读)(\s|$|answer|response|link|code|回答|回复)/i.test(label)) {
+      return false;
+    }
+    return node.matches(STRUCTURED_BODY_SELECTOR)
+      || Boolean(node.querySelector(`${BODY_BLOCK_SELECTOR}, ${STRUCTURED_BODY_SELECTOR}, figure, details, img, canvas`))
+      || [...node.querySelectorAll("div, span")].filter((part) => !part.childElementCount && part.textContent.trim()).length > 1;
+  }
+
+  function isThoughtSection(node) {
+    return node.matches(THOUGHT_SECTION_SELECTOR)
+      || node.matches("details") && Boolean(node.querySelector(":scope > summary") && isThoughtControl(node.querySelector(":scope > summary")))
+      || node.matches("button, [role='button']") && isThoughtControl(node);
+  }
+
+  function isNonContentElement(node) {
+    return node.matches(NON_CONTENT_SELECTOR) || isPluginQuoteControl(node) || isThoughtSection(node)
+      || node.matches("button, [role='button']") && !isContentCardControl(node);
+  }
+
+  function isInsideNonContent(node) {
+    for (let current = node; current; current = current.parentElement) {
+      if (isNonContentElement(current)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isCleanAssistantBody(root) {
+    if (isNonContentElement(root)
+      || [...root.querySelectorAll(`${NON_CONTENT_SELECTOR}, button, [role='button'], details`)].some((node) => !isPluginQuoteControl(node) && isNonContentElement(node))
+      || [...root.querySelectorAll(BODY_SEED_SELECTOR)].some((node) => isTransientAssistantContent(node))) {
+      return false;
+    }
+    return true;
+  }
+
+  function isTransientAssistantLabel(text) {
+    const compact = text.replace(/\s+/g, "").toLowerCase();
+    return /^(thinking|reasoning|正在思考|思考中)[.。…]*$/.test(compact)
+      || /^chatgpt(说|says)?[:：]?$/.test(compact)
+      || /^thoughtfor(acoupleof)?\d*(seconds?|s)?$/.test(compact)
+      || /^已思考\d*(秒|s)?$/.test(compact);
+  }
+
+  function isTransientAssistantContent(root, text = getReadableText(root)) {
+    return !root.matches("pre, code, table") && !resolveCodeBlock(root)
+      && !root.querySelector(`code, table, ${CODE_BLOCK_SHELL_SELECTOR}`)
+      && isTransientAssistantLabel(text);
   }
 
   function isUsableAssistantContentRoot(root) {
-    return Boolean(
-      root
-      && !root.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast")
-      && getReadableText(root).trim()
-    );
+    if (!root || isInsideNonContent(root)) {
+      return false;
+    }
+    const text = getReadableText(root).trim();
+    return Boolean(text && !isTransientAssistantContent(root, text));
   }
 
   function getMessageNodeForContentRoot(contentRoot) {
-    return contentRoot ? contentRoot.closest("[data-message-author-role='assistant']") : null;
+    const turn = contentRoot && getAssistantTurn(contentRoot);
+    return turn ? getMessageNodesByRole(turn, "assistant").find((message) => message === contentRoot || message.contains(contentRoot)) || null : null;
   }
 
   function getMessageIdFromNode(message) {
-    return message ? message.getAttribute("data-message-id") || "" : "";
+    if (!message) {
+      return "";
+    }
+    const readId = (node) => node.getAttribute("data-chatgpt-selection-message-id") || node.getAttribute("data-message-id") || "";
+    const ownId = readId(message);
+    if (ownId) {
+      return ownId;
+    }
+    const ids = new Set([...message.querySelectorAll(`${SELECTION_MESSAGE_SELECTOR}, [data-message-id]`)]
+      .filter((node) => !isInsideNonContent(node)).map(readId).filter(Boolean));
+    if (ids.size) {
+      return ids.size === 1 ? [...ids][0] : "";
+    }
+    // Completed replies carry a selection ID; during streaming only the
+    // enclosing message unit may have identity. Never guess among several IDs.
+    const unit = message.closest(MESSAGE_UNIT_SELECTOR);
+    const searchIds = new Set((unit?.getAttribute("data-chatgpt-search-message-ids") || "").trim().split(/\s+/).filter(Boolean));
+    return searchIds.size === 1 ? [...searchIds][0] : "";
   }
 
   function getContentRootContainingNode(turn, node) {
@@ -180,7 +379,7 @@
   }
 
   function getTurnId(turn) {
-    return turn ? turn.getAttribute("data-turn-id") || turn.getAttribute("data-testid") || "" : "";
+    return turn ? turn.getAttribute("data-turn-id") || turn.getAttribute("data-turn-key") || turn.getAttribute("data-testid") || "" : "";
   }
 
   function isInContentRoot(contentRoot, node) {
@@ -195,7 +394,7 @@
 
   function isInsideComplexContent(node) {
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return Boolean(element && element.closest(COMPLEX_SELECTOR));
+    return Boolean(element && (element.closest(COMPLEX_SELECTOR) || resolveCodeBlock(element)));
   }
 
   function getSharedBlockReferenceTarget(markdown, range) {
@@ -217,21 +416,7 @@
       return getMarkdownDirectChild(markdown, table) || table;
     }
 
-    const codeLike = element.closest("pre, .cm-editor, .cm-content");
-    if (!codeLike) {
-      return null;
-    }
-
-    const preAncestors = [];
-    let current = codeLike;
-    while (current && current !== markdown) {
-      if (current.matches && current.matches("pre")) {
-        preAncestors.push(current);
-      }
-      current = current.parentElement;
-    }
-    const codeBlock = preAncestors[preAncestors.length - 1] || codeLike;
-    return getMarkdownDirectChild(markdown, codeBlock) || codeBlock;
+    return resolveCodeBlock(element, markdown)?.shell || null;
   }
 
   function getMarkdownDirectChild(markdown, node) {
@@ -249,12 +434,195 @@
   function getInlineCodeAncestor(node) {
     const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     const code = element && element.closest("code");
-    return code && !code.closest("pre") ? code : null;
+    return code && !resolveCodeBlock(code) ? code : null;
+  }
+
+  function getCodeBlockPayload(shell) {
+    if (shell.matches("code, .cm-content")) {
+      return shell;
+    }
+    const bodies = [...shell.querySelectorAll(CODE_BLOCK_PAYLOAD_SELECTOR)]
+      .filter((node) => !isInsideNonContent(node));
+    const outerBodies = bodies.filter((node) => !bodies.some((other) => other !== node && other.contains(node)));
+    return outerBodies.length > 1 ? null : outerBodies[0] || shell;
+  }
+
+  function isCodeBlockHeader(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE || !node.matches("div, span, header")
+      || node.querySelector(`${CODE_BLOCK_PAYLOAD_SELECTOR}, ${BODY_BLOCK_SELECTOR}, a, details, figure, img, canvas, math`)) {
+      return false;
+    }
+    const controls = [...node.querySelectorAll("button, [role='button']")];
+    const hasCopyControl = controls.some((control) => /\bcopy\b|复制|拷贝/i.test([
+      control.getAttribute("aria-label"), control.getAttribute("title"),
+      control.getAttribute("data-testid"), control.textContent
+    ].filter(Boolean).join(" ")));
+    // A language label and decorative icons next to native code controls are
+    // chrome. Paragraphs, links and nondecorative media remain answer content.
+    return hasCopyControl && [...node.querySelectorAll("svg")].every((icon) =>
+      icon.closest("button, [role='button']") || icon.getAttribute("aria-hidden") === "true"
+        || icon.getAttribute("role") === "presentation");
+  }
+
+  function getCodeBlockHeaderShell(payload, scope) {
+    let branch = payload;
+    for (let parent = branch.parentElement; parent && (!scope || scope.contains(parent));
+      parent = branch.parentElement) {
+      if (parent === scope || !parent.matches("div, span, section")
+        || parent.matches(`${ASSISTANT_CONTENT_ROOT_SELECTOR}, ${TURN_SELECTOR}`)
+        || getCodeBlockPayload(parent) !== payload) {
+        break;
+      }
+      const siblings = [...parent.childNodes].filter((node) => node !== branch
+        && (node.nodeType !== Node.TEXT_NODE || node.nodeValue.trim()));
+      if (siblings.length) {
+        return siblings.length === 1 && isCodeBlockHeader(siblings[0])
+          && Boolean(siblings[0].compareDocumentPosition(branch) & Node.DOCUMENT_POSITION_FOLLOWING)
+          ? parent : null;
+      }
+      branch = parent;
+    }
+    return null;
+  }
+
+  function isStandaloneCodeBlock(node) {
+    if (!node.matches("code, [data-d-component='code']")) {
+      return false;
+    }
+    const style = node.isConnected ? getComputedStyle(node) : node.style;
+    if (/^(block|flow-root|flex|grid|table)$/.test(style.display)) {
+      return true;
+    }
+    // A language class or a newline in an ordinary inline code span alone
+    // must not turn prose into a block. Standalone preformatted code may still
+    // use an inline element in the host renderer.
+    const parent = node.parentElement;
+    if (!parent || parent.matches("p, li, a, span, h1, h2, h3, h4, h5, h6, summary")) {
+      return false;
+    }
+    const hasSurroundingContent = [...parent.childNodes].some((sibling) => sibling !== node
+      && (sibling.nodeType === Node.TEXT_NODE ? sibling.nodeValue.trim()
+        : sibling.nodeType === Node.ELEMENT_NODE && !isNonContentElement(sibling)
+          && (sibling.textContent.trim() || sibling.matches(MEDIA_SELECTOR))));
+    if (hasSurroundingContent) {
+      return false;
+    }
+    return Boolean(node.querySelector("br, .cm-line, div, p")) || /^(pre|pre-wrap|break-spaces)$/.test(style.whiteSpace)
+      || node.matches("code") && /\r|\n/.test(node.textContent || "");
+  }
+
+  function resolveCodeBlock(node, scope) {
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    if (!element || !element.closest) {
+      return null;
+    }
+    const inScope = (target) => target && (!scope || target === scope || scope.contains(target));
+    let shell = element.closest(CODE_BLOCK_SHELL_SELECTOR);
+    let payload = inScope(shell) ? getCodeBlockPayload(shell) : null;
+    if (!payload) {
+      for (shell = element.closest("code, [data-d-component='code']"); inScope(shell);
+        shell = shell.parentElement?.closest("code, [data-d-component='code']")) {
+        const candidate = getCodeBlockPayload(shell);
+        const headerShell = candidate && getCodeBlockHeaderShell(candidate, scope);
+        if (candidate && (headerShell || isStandaloneCodeBlock(shell))) {
+          payload = candidate;
+          shell = headerShell || shell;
+          break;
+        }
+      }
+      if (!payload) {
+        return null;
+      }
+    }
+    // Include a known header/editor shell only when it owns this same code
+    // payload. Never promote to a layout containing several separate blocks.
+    for (let parent = shell.parentElement?.closest(CODE_BLOCK_SHELL_SELECTOR);
+      inScope(parent) && getCodeBlockPayload(parent) === payload;
+      parent = shell.parentElement?.closest(CODE_BLOCK_SHELL_SELECTOR)) {
+      shell = parent;
+    }
+    const headerShell = getCodeBlockHeaderShell(payload, scope);
+    if (headerShell?.contains(shell)) {
+      shell = headerShell;
+    }
+    return { shell, payload };
+  }
+
+  function getCodeBlockContexts(root) {
+    const contexts = queryElements(root, CODE_BLOCK_CANDIDATE_SELECTOR)
+      .map((node) => resolveCodeBlock(node, root))
+      .filter((context) => context && !isInsideNonContent(context.shell) && !isInsideNonContent(context.payload));
+    const unique = [...new Map(contexts.map((context) => [context.shell, context])).values()];
+    return unique.filter((context) => !unique.some((other) => other !== context && other.shell.contains(context.shell)));
+  }
+
+  function isCodeLineNode(node, sources) {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(".cm-line, div, p, [data-code-line]")) {
+      return true;
+    }
+    const source = sources.get(node);
+    return node.matches("span") && source?.isConnected && getComputedStyle(source).display === "block";
+  }
+
+  function readCodeBlockText(node, sources) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.nodeValue || "").replace(/\r\n?/g, "\n");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || isNonContentElement(node)
+      || node.matches(".cm-gutters, .cm-gutter, .cm-cursorLayer, .cm-selectionLayer")) {
+      return "";
+    }
+    if (node.matches("br")) {
+      return "\n";
+    }
+    const isLine = (child) => isCodeLineNode(child, sources);
+    const children = [...node.childNodes];
+    const significant = children.filter((child) => child.nodeType !== Node.TEXT_NODE || child.nodeValue.trim());
+    if (significant.length && significant.every(isLine)) {
+      return significant.map((line) => {
+        // Editors use a single BR to keep an empty line measurable.
+        return line.childNodes.length === 1 && line.firstChild.nodeName === "BR" ? "" : readCodeBlockText(line, sources);
+      }).join("\n");
+    }
+    let text = "";
+    let previousLine = false;
+    for (const child of children) {
+      const part = readCodeBlockText(child, sources);
+      if ((previousLine || isLine(child)) && text && !text.endsWith("\n") && !part.startsWith("\n")) {
+        text += "\n";
+      }
+      text += part;
+      previousLine = isLine(child);
+    }
+    return text;
+  }
+
+  function normalizeCodeBlocks(snapshot, contexts, clones, sources) {
+    contexts.forEach(({ shell, payload }) => {
+      const clone = clones.get(shell);
+      const body = clones.get(payload);
+      if (!clone || !body || !snapshot.contains(clone)) {
+        return;
+      }
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      const languageClass = [...payload.classList, ...shell.classList].find((name) => /^language-[\w-]+$/.test(name));
+      const language = payload.getAttribute("data-language") || shell.getAttribute("data-language") || "";
+      if (languageClass || /^[\w-]+$/.test(language)) {
+        code.className = languageClass || `language-${language}`;
+      }
+      code.textContent = normalizeText(readCodeBlockText(body, sources));
+      pre.append(code);
+      clone.replaceWith(pre);
+    });
   }
 
   function isBadSelectionNode(node) {
     const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return Boolean(element && element.closest(BAD_SELECTION_SELECTOR));
+    return Boolean(element && isInsideNonContent(element));
   }
 
   function normalizeText(text) {
@@ -273,63 +641,314 @@
   }
 
   function getReadableText(root) {
-    const clone = root.cloneNode(true);
-    prepareReadableClone(clone);
-    return normalizeText(clone.innerText || clone.textContent || "");
-  }
-
-  function getFastReadableText(root) {
-    const clone = root.cloneNode(true);
-    removeNonContentNodes(clone);
-    return normalizeText(clone.textContent || "");
-  }
-
-  function prepareReadableClone(root) {
-    removeNonContentNodes(root);
-    normalizeKatexNodes(root, { keepFallbackText: true });
+    return normalizeText(createContentSnapshot(root, "text").textContent || "");
   }
 
   function getSanitizedHtml(root) {
+    return CGQASanitize.sanitizeMessageHtml(getContentSnapshotHtml(root));
+  }
+
+  function getContentSnapshotHtml(root) {
     if (!root) {
       return "";
     }
-
-    const clone = root.cloneNode(true);
-    prepareSnapshotClone(clone);
-    return CGQASanitize.sanitizeMessageHtml(clone.innerHTML);
+    const snapshot = createContentSnapshot(root, "html");
+    const clone = snapshot.firstElementChild;
+    return clone && snapshot.childNodes.length === 1 ? getContentRootHtml(clone) : snapshot.innerHTML;
   }
 
-  function prepareSnapshotClone(root) {
-    removeNonContentNodes(root);
-    root.querySelectorAll(MARK_SELECTOR).forEach((node) => unwrapElement(node));
-    normalizeKatexNodes(root, { keepFallbackText: false });
+  function getContentRootHtml(root) {
+    return root.matches(`${BODY_SEED_SELECTOR}, summary, figcaption, [class*='cgqa-rich-']`) ? root.outerHTML : root.innerHTML;
+  }
+
+  function createContentSnapshot(root, format) {
+    const codeBlocks = getCodeBlockContexts(root);
+    const citations = queryElements(root, `${WEB_CITATION_SELECTOR}, ${CITATION_TRIGGER_SELECTOR}`).filter(isWebCitation);
+    const snapshot = document.createElement("div");
+    const clone = root.cloneNode(true);
+    snapshot.append(clone);
+    const sources = new Map();
+    const clones = new Map();
+    if (format === "html" || codeBlocks.length || citations.length) {
+      const originals = queryElements(root, "*");
+      queryElements(clone, "*").forEach((node, index) => {
+        sources.set(node, originals[index]);
+        clones.set(originals[index], node);
+      });
+    }
+    // The entry root can also be a user bubble read for prompt matching;
+    // cleanup excludes its descendants without discarding that trusted root.
+    removeNonContentNodes(clone);
+    normalizeCodeBlocks(snapshot, codeBlocks, clones, sources);
+    snapshot.querySelectorAll(MARK_SELECTOR).forEach(unwrapElement);
+    normalizeWebCitations(snapshot, citations, clones, sources, format);
+    normalizeFormulaNodes(snapshot, format);
+    normalizeMediaNodes(snapshot, sources, format);
+    if (format === "html") {
+      normalizeSnapshotLayout(snapshot, sources);
+    }
+    return snapshot;
   }
 
   function removeNonContentNodes(root) {
-    root.querySelectorAll([
-      CHIP_SELECTOR,
-      `.${BLOCK_REFERENCE_BAR_CLASS}`,
-      "button",
-      "svg",
-      "script",
-      "style",
-      "textarea",
-      "input",
-      "select",
-      "[role='button']",
-      "[aria-label='回复操作']",
-      "[aria-label='你的消息操作']",
-      "[data-testid*='copy']",
-      "[data-testid*='feedback']",
-      "[data-testid*='share']"
-    ].join(",")).forEach((node) => node.remove());
+    root.querySelectorAll(`${NON_CONTENT_SELECTOR}, ${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}, button, [role='button'], details`)
+      .forEach((node) => {
+        if (isNonContentElement(node)) {
+          node.remove();
+        }
+      });
+    root.querySelectorAll(BODY_BLOCK_SELECTOR).forEach((node) => {
+      if (isTransientAssistantContent(node, normalizeText(node.textContent || ""))) {
+        node.remove();
+      }
+    });
   }
 
-  function normalizeKatexNodes(root, options = {}) {
-    root.querySelectorAll(".katex").forEach((node) => {
+  function isWebCitation(node) {
+    return node.matches(WEB_CITATION_SELECTOR) || node.matches(CITATION_TRIGGER_SELECTOR)
+      && Boolean(node.querySelector(`${CITATION_BADGE_SELECTOR} [data-d-component='favicon']`));
+  }
+
+  function getCitationPopovers(citation) {
+    const triggers = [citation, ...citation.querySelectorAll("[aria-controls], [aria-describedby], [popovertarget]")];
+    const ids = triggers.flatMap((trigger) => ["aria-controls", "aria-describedby", "popovertarget"]
+      .flatMap((name) => (trigger.getAttribute(name) || "").trim().split(/\s+/).filter(Boolean)));
+    return uniqueElements(ids.map((id) => citation.ownerDocument.getElementById(id)))
+      .filter((panel) => panel.matches(CITATION_POPOVER_SELECTOR) && !panel.contains(citation)
+        && !panel.closest(PLUGIN_UI_SELECTOR));
+  }
+
+  function getCitationHref(citation, popovers) {
+    for (const region of [citation, ...popovers]) {
+      for (const anchor of queryElements(region, "a[href]")) {
+        const raw = anchor.getAttribute("href").trim();
+        const href = raw.startsWith("#") ? "" : resolveSnapshotUrl(raw, anchor.baseURI);
+        if (/^https?:\/\//i.test(href) && !isPluginQuoteControl(anchor)) {
+          return href;
+        }
+      }
+    }
+    return "";
+  }
+
+  function normalizeWebCitations(snapshot, citations, clones, sources, format) {
+    for (const citation of citations) {
+      const clone = clones.get(citation);
+      // In DOM order an outer pill replaces its nested native citation link.
+      if (!clone || !snapshot.contains(clone)) {
+        continue;
+      }
+      const popovers = getCitationPopovers(citation);
+      popovers.forEach((panel) => clones.get(panel)?.remove());
+      const badge = clone.querySelector(CITATION_BADGE_SELECTOR) || clone;
+      const icon = badge.querySelector("img");
+      const label = (badge.textContent.trim() || icon?.getAttribute("alt") || "来源")
+        .replace(/\s+/g, " ").replace(/\s*(\+\d+)$/, " $1").trim();
+      if (format === "text") {
+        clone.replaceWith(document.createTextNode(`[${label}]`));
+        continue;
+      }
+      const href = getCitationHref(citation, popovers);
+      const pill = document.createElement(href ? "a" : "span");
+      pill.className = "cgqa-rich-citation";
+      if (href) {
+        pill.href = href;
+        const title = citation.getAttribute("title") || new URL(href).hostname;
+        pill.title = title;
+      }
+      if (icon) {
+        const portableIcon = document.createElement("img");
+        portableIcon.src = getPortableImageSource(sources.get(icon), icon);
+        portableIcon.alt = "";
+        pill.append(portableIcon);
+      }
+      pill.append(label);
+      clone.replaceWith(pill);
+    }
+  }
+
+  function normalizeFormulaNodes(root, format) {
+    root.querySelectorAll(".katex, math").forEach((node) => {
+      if (!root.contains(node) || node.matches("math") && node.closest(".katex")) {
+        return;
+      }
+      const math = node.matches("math") ? node : node.querySelector("math");
       const annotation = node.querySelector("annotation[encoding='application/x-tex']");
-      if (annotation) {
-        node.textContent = annotation.textContent || (options.keepFallbackText ? node.textContent || "" : "");
+      const tex = (annotation?.textContent || "").trim();
+      const presentation = math?.cloneNode(true);
+      presentation?.querySelectorAll("annotation, annotation-xml").forEach((item) => item.remove());
+      const fallback = tex || presentation?.textContent?.trim() || node.querySelector(".katex-html")?.textContent?.trim() || node.textContent || "公式";
+      if (format === "text") {
+        node.replaceWith(document.createTextNode(fallback));
+      } else if (presentation?.querySelector("mi, mn, mo, mtext, mfrac, msqrt, mroot, msub, msup, msubsup, mtable")) {
+        if (node.closest(".katex-display")) {
+          presentation.setAttribute("display", "block");
+        }
+        node.replaceWith(presentation);
+      } else {
+        const readable = document.createElement("span");
+        readable.className = "cgqa-rich-math";
+        readable.textContent = fallback;
+        node.replaceWith(readable);
+      }
+    });
+  }
+
+  function getMediaDescription(node) {
+    const label = (node.getAttribute("alt") || node.getAttribute("aria-label") || node.querySelector("title, desc")?.textContent || "").trim();
+    if (label) {
+      return label;
+    }
+    return node.matches("svg") ? (node.textContent || "").trim() || "图形" : node.matches("canvas") ? "图表" : "图片";
+  }
+
+  function getPortableImageSource(source, clone) {
+    const url = resolveSnapshotUrl(source?.currentSrc || source?.getAttribute("src") || clone.getAttribute("src") || "", source?.baseURI);
+    if (!source?.complete || !source.naturalWidth || !source.naturalHeight || !url) {
+      return url;
+    }
+    const parsed = new URL(url);
+    // Generated images can use temporary object URLs or authenticated local
+    // URLs. DIL can also expose SVG as an image data URL. Persist only their
+    // already loaded raster pixels, never embedded SVG markup.
+    // Cross-origin images retain their public URL without extra requests.
+    const embeddedSvg = /^data:image\/svg\+xml(?:[;,])/i.test(url);
+    if (!embeddedSvg && parsed.protocol !== "blob:" && (parsed.protocol !== "http:" && parsed.protocol !== "https:"
+      || parsed.origin !== new URL(source.baseURI).origin)) {
+      return url;
+    }
+    const cached = imageSnapshots.get(source);
+    if (cached?.url === url && cached.width === source.naturalWidth && cached.height === source.naturalHeight) {
+      return cached.snapshot;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = source.naturalWidth;
+      canvas.height = source.naturalHeight;
+      canvas.getContext("2d").drawImage(source, 0, 0);
+      const snapshot = canvas.toDataURL("image/png");
+      if (snapshot.startsWith("data:image/png;base64,")) {
+        imageSnapshots.set(source, {url, width:canvas.width, height:canvas.height, snapshot});
+        return snapshot;
+      }
+    } catch (_error) {
+      // A tainted image cannot be copied. The shared sanitizer keeps safe HTTP
+      // sources or emits a readable placeholder for an unusable object URL.
+    }
+    return url;
+  }
+
+  function normalizeMediaNodes(root, sources, format) {
+    root.querySelectorAll(MEDIA_SELECTOR).forEach((node) => {
+      if (!root.contains(node) || node.parentElement.matches(".cgqa-rich-citation")
+        || node.matches("svg") && node.parentElement.closest("svg")) {
+        return;
+      }
+      const description = getMediaDescription(node);
+      if (format === "text") {
+        node.replaceWith(document.createTextNode(`[${description}]`));
+        return;
+      }
+      const source = sources.get(node);
+      if (node.matches("canvas")) {
+        let dataUrl = "";
+        try {
+          dataUrl = source?.toDataURL("image/png") || "";
+        } catch (_error) {
+          // A cross-origin canvas cannot be copied. Keep an explicit fallback.
+        }
+        const replacement = document.createElement(dataUrl.startsWith("data:image/png;base64,") ? "img" : "span");
+        if (replacement.tagName === "IMG") {
+          replacement.src = dataUrl;
+          replacement.alt = description;
+          replacement.className = "cgqa-rich-media";
+        } else {
+          replacement.className = "cgqa-rich-placeholder";
+          replacement.textContent = `[${description}：无法复制图像]`;
+        }
+        node.replaceWith(replacement);
+      } else if (node.matches("img")) {
+        node.setAttribute("alt", description);
+        node.setAttribute("src", getPortableImageSource(source, node));
+      }
+    });
+  }
+
+  function resolveSnapshotUrl(value, baseURI = document.baseURI) {
+    if (!value) {
+      return "";
+    }
+    try {
+      return new URL(value, baseURI).href;
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  function getSnapshotRichClass(source) {
+    const component = RICH_COMPONENT_CLASSES[source?.getAttribute("data-d-component")];
+    if (component) {
+      return `cgqa-rich-${component}`;
+    }
+    if (source && isContentCardControl(source)) {
+      return "cgqa-rich-card";
+    }
+    // Translate explicit live layout into our own vocabulary. Never retain
+    // host utility classes or its style rules in the persisted response.
+    if (source?.isConnected && source.matches("div, section") && source.children.length > 1
+      && !source.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)) {
+      const style = getComputedStyle(source);
+      if (style.display === "grid") {
+        return "cgqa-rich-grid";
+      }
+      if (style.display === "flex" && style.flexDirection === "row") {
+        return "cgqa-rich-row";
+      }
+    }
+    return "";
+  }
+
+  function normalizeSnapshotLayout(root, sources) {
+    root.querySelectorAll("*").forEach((node) => {
+      const source = sources.get(node);
+      const richClass = getSnapshotRichClass(source);
+      const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation)$/.test(name)
+        || node.matches("code") && /^language-[\w-]+$/.test(name));
+      if (richClass) {
+        classes.push(richClass);
+      }
+      if (node.namespaceURI === "http://www.w3.org/2000/svg") {
+        // SVG presentation frequently lives in inline styles. Translate only
+        // presentation properties; the shared sanitizer validates their values.
+        const computed = source?.isConnected ? getComputedStyle(source) : null;
+        for (const attribute of ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "fill-rule", "opacity", "fill-opacity", "stroke-opacity", "font-size", "text-anchor", "dominant-baseline"]) {
+          const explicit = node.style.getPropertyValue(attribute) || node.getAttribute(attribute);
+          const resolved = computed?.getPropertyValue(attribute);
+          // Keep inherited foreground paint tied to the destination theme.
+          // Explicit presentation colors still describe the chart's design.
+          const value = !explicit && computed && (attribute === "fill" || attribute === "stroke") && resolved === computed.color
+            ? "currentColor" : explicit || resolved;
+          if (value) {
+            node.setAttribute(attribute, value);
+          }
+        }
+      }
+      node.removeAttribute("class");
+      node.removeAttribute("style");
+      if (classes.length) {
+        node.setAttribute("class", [...new Set(classes)].join(" "));
+      }
+      if (node.matches("a[href]")) {
+        node.setAttribute("href", resolveSnapshotUrl(node.getAttribute("href"), source?.baseURI));
+      }
+      if (node.matches("button")) {
+        const card = document.createElement("div");
+        card.className = richClass || "cgqa-rich-card";
+        card.append(...node.childNodes);
+        node.replaceWith(card);
+      } else if (node.getAttribute("role") === "button") {
+        node.removeAttribute("role");
+        node.removeAttribute("tabindex");
       }
     });
   }
@@ -352,7 +971,7 @@
           return NodeFilter.FILTER_REJECT;
         }
         const parent = node.parentElement;
-        if (parent && parent.closest(`${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`)) {
+        if (parent && isInsideNonContent(parent)) {
           return NodeFilter.FILTER_REJECT;
         }
         if (!parent && node.parentNode !== root) {
@@ -455,17 +1074,24 @@
     }
 
     const range = selection.getRangeAt(0);
-    const startTurn = getAssistantTurn(range.startContainer);
-    const endTurn = getAssistantTurn(range.endContainer);
-
-    if (!startTurn || !endTurn || startTurn !== endTurn) {
-      return { ok: false, reason: "暂不支持跨回复提问，请重新选择同一条回复中的内容。" };
+    const startTurn = getTurn(range.startContainer);
+    const endTurn = getTurn(range.endContainer);
+    if (!startTurn || !endTurn) {
+      return { ok: false, reason: "未能识别选区所属的 ChatGPT 回复，当前页面结构需要重新适配。", code: "unrecognized-turn" };
+    }
+    if (getTurnRole(startTurn) !== "assistant" || getTurnRole(endTurn) !== "assistant") {
+      return { ok: false, reason: "请选择 ChatGPT 的回复正文，不要选择用户消息或页面控件。", code: "not-assistant" };
+    }
+    if (startTurn !== endTurn) {
+      return { ok: false, reason: "暂不支持跨回复提问，请重新选择同一条回复中的内容。", code: "cross-turn" };
     }
 
     const startContentRoot = getContentRootContainingNode(startTurn, range.startContainer);
     const endContentRoot = getContentRootContainingNode(startTurn, range.endContainer);
     if (!startContentRoot || !endContentRoot) {
-      return { ok: false, reason: "请只选择 ChatGPT 回复正文，不要选择思考提示或操作按钮。" };
+      return { ok: false, reason: isBadSelectionNode(range.startContainer) || isBadSelectionNode(range.endContainer)
+        ? "请只选择 ChatGPT 回复正文，不要选择思考提示或操作按钮。"
+        : "当前选区所在的正文结构暂未识别，请尝试选择回复中的普通段落。" };
     }
     if (startContentRoot !== endContentRoot) {
       return { ok: false, reason: "暂不支持跨思考分段选择，请只选择同一段回复正文。" };
@@ -507,13 +1133,10 @@
   function attachSelectionAction(button, context = {}) {
     let timer = 0;
     let attachedGroup = null;
+    let disposed = false;
     const startedAt = Date.now();
 
-    const cleanup = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = 0;
-      }
+    const releaseGroup = () => {
       if (attachedGroup) {
         attachedGroup.classList.remove(ATTACHED_SELECTION_GROUP_CLASS);
         attachedGroup.style.removeProperty("--cgqa-selection-toolbar-height");
@@ -521,12 +1144,22 @@
       }
     };
 
+    const cleanup = () => {
+      disposed = true;
+      clearTimeout(timer);
+      timer = 0;
+      releaseGroup();
+    };
+
     const tryAttach = () => {
+      timer = 0;
+      if (disposed) {
+        return;
+      }
       const target = findOfficialSelectionButtonGroup();
       if (target) {
         if (attachedGroup && attachedGroup !== target.group) {
-          attachedGroup.classList.remove(ATTACHED_SELECTION_GROUP_CLASS);
-          attachedGroup.style.removeProperty("--cgqa-selection-toolbar-height");
+          releaseGroup();
         }
         attachedGroup = target.group;
         prepareOfficialSelectionGroup(target.group, target.officialButton);
@@ -536,7 +1169,8 @@
       }
 
       if (Date.now() - startedAt >= OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS) {
-        if (!button.isConnected && hasActiveTextSelection()) {
+        if (!isSelectionActionVisible(button) && hasActiveTextSelection()) {
+          releaseGroup();
           if (typeof context.onFallback === "function") {
             context.onFallback();
           } else if (typeof context.showToast === "function") {
@@ -566,7 +1200,7 @@
       return /询问\s*ChatGPT|Ask\s*ChatGPT/i.test(text)
         || (isInsideOfficialSelectionToolbar(button) && /引用|Quote/i.test(text));
     });
-    const officialButton = buttons.find(isVisibleElement);
+    const officialButton = buttons.find(isSelectionActionVisible);
     if (!officialButton || !officialButton.parentElement) {
       return null;
     }
@@ -591,9 +1225,37 @@
     );
   }
 
-  function isVisibleElement(element) {
+  function isSelectionActionVisible(element) {
+    if (!element.isConnected || !isVisibleElement(element) || getComputedStyle(element).pointerEvents === "none") {
+      return false;
+    }
     const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    let left = Math.max(0, rect.left);
+    let right = Math.min(window.innerWidth, rect.right);
+    let top = Math.max(0, rect.top);
+    let bottom = Math.min(window.innerHeight, rect.bottom);
+    for (let node = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) < 0.05) {
+        return false;
+      }
+      if (node !== element) {
+        const bounds = node.getBoundingClientRect();
+        if (/hidden|clip|auto|scroll/.test(style.overflowX)) {
+          left = Math.max(left, bounds.left);
+          right = Math.min(right, bounds.right);
+        }
+        if (/hidden|clip|auto|scroll/.test(style.overflowY)) {
+          top = Math.max(top, bounds.top);
+          bottom = Math.min(bottom, bounds.bottom);
+        }
+      }
+    }
+    if (right <= left || bottom <= top) {
+      return false;
+    }
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    return Boolean(hit && (hit === element || element.contains(hit)));
   }
 
   function hasActiveTextSelection() {
@@ -601,14 +1263,16 @@
     return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
   }
 
-  function findTextPosition(root, offset) {
+  function findTextPosition(root, offset, boundary = "end") {
     const walker = createTextWalker(root);
     let currentOffset = 0;
     let node = walker.nextNode();
 
     while (node) {
       const nextOffset = currentOffset + node.nodeValue.length;
-      if (offset <= nextOffset) {
+      // At a shared text offset, start in the next node and end in the
+      // preceding one so restoration keeps the selected code/body boundary.
+      if (offset < nextOffset || offset === nextOffset && boundary === "end") {
         return { node, offset: Math.max(0, offset - currentOffset) };
       }
       currentOffset = nextOffset;
@@ -619,7 +1283,7 @@
   }
 
   function createRangeFromOffsets(root, startOffset, endOffset) {
-    const start = findTextPosition(root, startOffset);
+    const start = findTextPosition(root, startOffset, "start");
     const end = findTextPosition(root, endOffset);
     if (!start || !end) {
       return null;
@@ -1068,25 +1732,15 @@
 
   function findTurnForThread(thread) {
     const anchor = thread.anchor || {};
-    const messageId = CSS.escape(anchor.sourceMessageId || thread.sourceMessageId || "");
-    if (messageId) {
-      const message = document.querySelector(`[data-message-author-role='assistant'][data-message-id='${messageId}']`);
-      if (message) {
-        return getAssistantTurn(message);
-      }
-    }
+    return findAssistantTurnById("message", anchor.sourceMessageId || thread.sourceMessageId)
+      || findAssistantTurnById("turn", anchor.sourceTurnId || thread.sourceTurnId);
+  }
 
-    const turnId = anchor.sourceTurnId || thread.sourceTurnId || "";
-    if (turnId) {
-      const turn = Array.from(document.querySelectorAll("section[data-turn='assistant'], [data-message-author-role='assistant']")).find((item) => {
-        return item.getAttribute("data-turn-id") === turnId || item.getAttribute("data-testid") === turnId;
-      });
-      if (turn) {
-        return turn;
-      }
+  function findAssistantTurnById(kind, id) {
+    if (!id) {
+      return null;
     }
-
-    return null;
+    return getAssistantTurns().find((turn) => (kind === "message" ? getMessageId(turn) : getTurnId(turn)) === id) || null;
   }
 
   function findRangeByContext(markdown, anchor) {
@@ -1125,14 +1779,10 @@
   }
 
   function getAllTurns(root = document) {
-    const sectionTurns = queryElements(root, "section[data-testid^='conversation-turn-'][data-turn], section[data-turn]")
+    const turns = queryElements(root, TURN_SELECTOR).filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node))
       .map(getTurnContainerForMessageNode);
-    if (sectionTurns.length) {
-      return sortElementsByDocumentOrder(uniqueElements(sectionTurns));
-    }
-    const messageTurns = queryElements(root, "[data-message-author-role='user'], [data-message-author-role='assistant']")
-      .map(getTurnContainerForMessageNode);
-    return sortElementsByDocumentOrder(uniqueElements(messageTurns));
+    const uniqueTurns = uniqueElements(turns).filter((turn) => getTurnRole(turn));
+    return sortElementsByDocumentOrder(uniqueTurns.filter((turn) => !uniqueTurns.some((other) => other !== turn && turn.contains(other))));
   }
 
   function createTurnScanContext() {
@@ -1172,11 +1822,9 @@
 
   function getAssistantWatchTarget(signature, context) {
     const turn = getAssistantTurnBySignature(signature, context);
-    if (!turn || !turn.isConnected) {
-      return null;
-    }
-    const markdowns = getResponseMarkdownNodes(turn, { mode: "stream" });
-    return markdowns[markdowns.length - 1] || turn;
+    // New cards and response fragments can be siblings of the initial body.
+    // Watch the bounded current reply for the lifetime of pending capture.
+    return turn && turn.isConnected ? turn : null;
   }
 
   function getTurnsFromScanContext(context) {
@@ -1203,78 +1851,47 @@
     const role = getTurnRole(turn);
     const message = getMessageNodeByRole(turn, role) || turn;
     if (role === "assistant") {
-      return getMarkdownText(getResponseMarkdownNodes(turn), { mode: "final" });
+      return getAssistantContentText(getResponseContentRoots(turn));
     }
     return getReadableText(message).trim();
   }
 
+  function getThoughtBoundaryNodes(root) {
+    return [...root.querySelectorAll(`button, [role='button'], details, ${THOUGHT_SECTION_SELECTOR}`)]
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isThoughtSection(node));
+  }
+
+  function getResponseContentRoots(turn) {
+    const roots = getAssistantContentRoots(turn);
+    const lastRoot = roots[roots.length - 1];
+    if (!lastRoot) {
+      return [];
+    }
+    // Separate actual thought sections, not arbitrary rendering containers.
+    const boundary = getThoughtBoundaryNodes(turn).filter((node) => !node.contains(lastRoot)
+      && Boolean(node.compareDocumentPosition(lastRoot) & Node.DOCUMENT_POSITION_FOLLOWING)).pop();
+    return boundary ? roots.filter((root) => Boolean(boundary.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING)) : roots;
+  }
+
   function getAssistantContentText(contentRoots) {
-    return contentRoots.map((contentRoot) => getReadableText(contentRoot).trim()).filter(Boolean).join("\n\n");
+    return contentRoots.map((root) => getReadableText(root)).filter((text) => text.trim()).join("\n\n");
   }
 
-  function getAssistantContentHtml(contentRoots) {
-    return contentRoots.map((contentRoot) => getSanitizedHtml(contentRoot)).filter(Boolean).join("");
-  }
-
-  function getResponseMarkdownNodes(turn, options = {}) {
-    return selectResponseMarkdownNodes(getMarkdownNodes(turn), options);
-  }
-
-  function selectResponseMarkdownNodes(markdowns, options = {}) {
-    if (markdowns.length <= 1) {
-      return markdowns;
-    }
-
-    const lastMarkdown = markdowns[markdowns.length - 1];
-    if (options.mode === "stream") {
-      return [lastMarkdown];
-    }
-
-    const terminalGroup = getTerminalMarkdownGroup(markdowns);
-    return terminalGroup.length ? terminalGroup : [lastMarkdown];
-  }
-
-  function getTerminalMarkdownGroup(markdowns) {
-    const lastMarkdown = markdowns[markdowns.length - 1];
-    const parent = lastMarkdown && lastMarkdown.parentElement;
-    if (!parent) {
-      return lastMarkdown ? [lastMarkdown] : [];
-    }
-
-    const group = [];
-    for (let index = markdowns.length - 1; index >= 0; index -= 1) {
-      const markdown = markdowns[index];
-      if (markdown.parentElement !== parent) {
-        break;
-      }
-      group.unshift(markdown);
-    }
-
-    return group.length > 1 && group.length < markdowns.length ? group : [lastMarkdown];
-  }
-
-  function getMarkdownText(markdowns, options = {}) {
-    const readText = options.mode === "stream" ? getFastReadableText : getReadableText;
-    return markdowns.map((markdown) => readText(markdown).trim()).filter(Boolean).join("\n\n");
-  }
-
-  function getMarkdownHtml(markdowns, options = {}) {
-    if (options.mode === "stream") {
-      return markdowns.map((markdown) => markdown.innerHTML || "").filter(Boolean).join("");
-    }
-    return markdowns.map((markdown) => getSanitizedHtml(markdown)).filter(Boolean).join("");
+  function getAssistantContentHtml(contentRoots, options = {}) {
+    return contentRoots.map(options.mode === "stream" ? getContentSnapshotHtml : getSanitizedHtml).filter(Boolean).join("");
   }
 
   function buildAssistantMessageRecord(turn, index, options = {}) {
     const message = getMessageNode(turn);
-    const markdowns = getResponseMarkdownNodes(turn, options);
-    const text = getMarkdownText(markdowns, options);
-    const html = getMarkdownHtml(markdowns, options);
+    const contentRoots = getResponseContentRoots(turn);
+    const text = getAssistantContentText(contentRoots, options);
+    const html = getAssistantContentHtml(contentRoots, options);
     return {
       index,
       turn,
       turnId: getTurnId(turn),
       messageId: getMessageIdFromNode(message),
+      responseKind: turn.matches(MESSAGE_UNIT_SELECTOR) && isGeneratedImageResponse(turn) ? "generated-image" : "answer",
       text,
       html,
       htmlSanitized: options.mode !== "stream",
@@ -1304,14 +1921,7 @@
   }
 
   function getAssistantTurns() {
-    const sectionTurns = Array.from(document.querySelectorAll("section[data-turn='assistant']"))
-      .map(getTurnContainerForMessageNode);
-    if (sectionTurns.length) {
-      return sortElementsByDocumentOrder(uniqueElements(sectionTurns));
-    }
-    const messageTurns = Array.from(document.querySelectorAll("[data-message-author-role='assistant']"))
-      .map(getTurnContainerForMessageNode);
-    return sortElementsByDocumentOrder(uniqueElements(messageTurns));
+    return getAllTurns().filter((turn) => getTurnRole(turn) === "assistant");
   }
 
   function getUserTurnCount() {
@@ -1319,9 +1929,33 @@
   }
 
   function getTurnContainerForMessageNode(node) {
-    return getVisualTurnShell(node)
-      || node.closest("section[data-turn], section[data-testid^='conversation-turn-'], [data-testid^='conversation-turn-']")
-      || node;
+    const role = getOwnTurnRole(node) || getTurnRole(node);
+    if (!role) {
+      return null;
+    }
+    const conversationTurn = node.closest(CONVERSATION_TURN_SELECTOR);
+    const roleTurn = node.closest(TURN_ROLE_SELECTOR);
+    const messageUnit = node.closest(MESSAGE_UNIT_SELECTOR);
+    const visualTurn = getVisualTurnShell(node);
+    const candidates = uniqueElements([messageUnit, conversationTurn, roleTurn, visualTurn, node]).filter((candidate) => {
+      if (getTurnRole(candidate) !== role || [...getDescendantTurnRoles(candidate)].some((childRole) => childRole !== role)) {
+        return false;
+      }
+      // A layout group can contain several real turns, even of the same role.
+      // Never promote a message out of its nearest conversation/role boundary.
+      if (conversationTurn && candidate !== conversationTurn && candidate.contains(conversationTurn)) {
+        return false;
+      }
+      if (roleTurn && candidate !== conversationTurn && candidate !== roleTurn && candidate.contains(roleTurn)) {
+        return false;
+      }
+      if (messageUnit && candidate !== messageUnit && candidate.contains(messageUnit)) {
+        return false;
+      }
+      return candidate === conversationTurn || candidate === roleTurn || candidate === messageUnit
+        || !candidate.querySelector(`${CONVERSATION_TURN_SELECTOR}, ${TURN_ROLE_SELECTOR}, ${MESSAGE_UNIT_SELECTOR}`);
+    });
+    return candidates.find((candidate) => candidates.every((other) => candidate.contains(other))) || candidates[0] || null;
   }
 
   function getVisualTurnShell(node) {
@@ -1348,8 +1982,7 @@
     }
 
     if (parsed.type === "message") {
-      const message = document.querySelector(`[data-message-author-role='assistant'][data-message-id='${CSS.escape(parsed.value)}']`);
-      const turn = message ? getTurnContainerForMessageNode(message) : null;
+      const turn = findAssistantTurnById("message", parsed.value);
       return isAssistantTurnInScanScope(turn, context) ? turn : null;
     }
 
@@ -1566,16 +2199,20 @@
   }
 
   function isThoughtControl(button) {
-    const text = getNodeControlText(button).replace(/\s+/g, " ").trim();
-    return /^thought for\b/i.test(text)
+    const labels = [button.getAttribute("aria-label"), button.getAttribute("title"), button.textContent];
+    return labels.filter(Boolean).some((label) => {
+      const text = label.replace(/\s+/g, " ").trim();
+      return /^thought for\b/i.test(text)
       || /^thoughts?$/i.test(text)
-      || /^已思考\b/.test(text)
-      || /^思考(过程|详情)?$/.test(text);
+      || /^(thinking|reasoning)(\.{1,3}|…)?$/i.test(text)
+      || /^已思考(?:\s*\d+\s*(?:秒|s))?$/.test(text)
+      || /^(思考(过程|详情|中)?|正在思考|推理(过程|详情)?)$/.test(text);
+    });
   }
 
   function getPromptEditor() {
-    return document.querySelector("#prompt-textarea[contenteditable='true'][role='textbox']")
-      || document.querySelector("textarea[name='prompt-textarea']");
+    return [...document.querySelectorAll(PROMPT_EDITOR_SELECTOR)]
+      .find((node) => !node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node)) || null;
   }
 
   function getComposerContainer() {
@@ -1583,9 +2220,9 @@
     if (editor) {
       return findComposerScope(editor);
     }
-    return document.querySelector("form[data-type='unified-composer']")
-      || document.querySelector("[data-composer-surface]")?.parentElement
-      || null;
+    const fallback = [...document.querySelectorAll("form[data-chatgpt-composer], form[data-type='unified-composer'], [data-composer-surface]")]
+      .find(isInActivePageBranch);
+    return fallback?.closest("form") || fallback?.parentElement || null;
   }
 
   function getScrollContainer() {
@@ -1593,7 +2230,25 @@
   }
 
   function getChatScrollRoot() {
-    return Array.from(document.querySelectorAll("[class*='group/scroll-root']")).find(isScrollableElement) || null;
+    const roots = [...document.querySelectorAll(".thread-scroll-container, [class*='group/scroll-root']")].filter(isInActivePageBranch);
+    return roots.find(isScrollableElement) || roots[0] || null;
+  }
+
+  function isInActivePageBranch(element) {
+    if (!element || !element.isConnected) {
+      return false;
+    }
+    for (let node = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      // Plugin-hidden main-chat replies still belong to the current branch
+      // and must remain capturable. A hidden host workspace never does.
+      const pluginHidden = node.classList.contains(HIDDEN_TURN_CLASS) || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS);
+      if (node.hidden || node.matches(HIDDEN_UI_SELECTOR)
+        || style.display === "none" && !pluginHidden || style.visibility === "hidden" || style.visibility === "collapse") {
+        return false;
+      }
+    }
+    return true;
   }
 
   function isScrollableElement(element) {
@@ -1649,9 +2304,29 @@
     inputBlocker.setBlocked(Boolean(state && state.active));
   }
 
-  function isResponseGenerating() {
+  function isResponseGenerating(context) {
     const button = findNativeGenerationButton();
-    return Boolean(button && isVisibleIgnoringPluginHiddenClass(button));
+    return Boolean(button && isVisibleIgnoringPluginHiddenClass(button)) || hasPendingImageGeneration(context);
+  }
+
+  function hasPendingImageGeneration(context) {
+    const turn = getTurnScope(context).at(-1);
+    if (!turn || getTurnRole(turn) !== "assistant") {
+      return false;
+    }
+    if (turn.matches(MESSAGE_UNIT_SELECTOR) && isGeneratedImageResponse(turn)
+      && queryElements(turn, "img").some((image) => isInActivePageBranch(image)
+        && Boolean(image.currentSrc || image.getAttribute("src")) && !image.complete)) {
+      return true;
+    }
+    const thoughts = getThoughtBoundaryNodes(turn);
+    return queryElements(turn, "[role='status'], [aria-busy='true']").some((node) =>
+      isInActivePageBranch(node) && !node.closest(PLUGIN_UI_SELECTOR)
+        && !thoughts.some((thought) => thought.contains(node))
+        && [node.getAttribute("aria-label"), node.textContent].some((value) => {
+          const text = String(value || "").replace(/\s+/g, " ").trim();
+          return text.length <= 120 && /^(?:(?:creating|generating|rendering)\s+(?:(?:an?|the|your)\s+)?images?\b|(?:正在)?(?:生成|创建|绘制|制作)(?:一张)?(?:图片|图像))/i.test(text);
+        }));
   }
 
   async function stopGeneration() {
@@ -1735,6 +2410,7 @@
       node
       && node.nodeType === Node.ELEMENT_NODE
       && !node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast")
+      && isInActivePageBranch(node)
       && !node.disabled
       && node.getAttribute("aria-disabled") !== "true"
       && isGenerationControlText(getNodeControlText(node))
@@ -1752,8 +2428,8 @@
   }
 
   function isGenerationControlText(text) {
-    return (/停止|stop|中止/.test(text) || /cancel\s+(generation|response|stream)/.test(text))
-      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/.test(text);
+    return (/停止|stop|中止/.test(text) || /cancel\s+(generation|response|stream|image)/.test(text))
+      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice/.test(text);
   }
 
   function hideNativeGenerationControl(node) {
@@ -1873,7 +2549,7 @@
   }
 
   function findComposerScope(editor) {
-    return editor.closest("form[data-type='unified-composer']")
+    return editor.closest("form[data-chatgpt-composer], form[data-type='unified-composer']")
       || editor.closest("form")
       || editor.closest("[data-composer-surface]")?.parentElement
       || editor.closest("[class*='composer']")
