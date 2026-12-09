@@ -1,4 +1,6 @@
 :root {
+  --cgqa-panel-bg: #ffffff;
+  --cgqa-panel-text: #1f2933;
   --cgqa-accent-rgb: 16, 185, 129;
   --cgqa-accent: #10b981;
   --cgqa-accent-strong: #059669;
@@ -16,6 +18,13 @@
   --cgqa-chip-hover-bg: #c8f2d9;
   --cgqa-user-bubble-start: #f8fcf9;
   --cgqa-user-bubble-end: #f0f8f4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cgqa-panel-bg: #111827;
+    --cgqa-panel-text: #e5e7eb;
+  }
 }
 
 :root[data-cgqa-theme="pink"] {
@@ -72,4 +81,43 @@
   --cgqa-chip-hover-bg: #e2e8f0;
   --cgqa-user-bubble-start: #fbfcfe;
   --cgqa-user-bubble-end: #f8fafc;
+}
+
+/* Keep portable citations consistent in the sidebar and saved conversations. */
+:is(.cgqa-message-html, .message-html) .cgqa-rich-citation {
+  display: inline-flex;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: 0.3em;
+  margin-inline: 0.15em;
+  padding-inline: 0.5em;
+  border-radius: 999px;
+  color: inherit;
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 0.82em;
+  font-weight: 500;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  vertical-align: 0.08em;
+}
+
+:is(.cgqa-message-html, .message-html) a.cgqa-rich-citation:hover {
+  color: inherit;
+  background-color: var(--cgqa-accent-glow);
+}
+
+:is(.cgqa-message-html, .message-html) a.cgqa-rich-citation:focus-visible {
+  outline: 2px solid var(--cgqa-accent);
+  outline-offset: 2px;
+}
+
+:is(.cgqa-message-html, .message-html) :is(a, span).cgqa-rich-citation > img {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  margin: 0;
+  border-radius: 50%;
+  object-fit: contain;
 }

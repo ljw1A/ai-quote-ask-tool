@@ -1,181 +1,42 @@
 (function () {
   "use strict";
 
+  const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+  const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+  const MATH_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
   const ALLOWED_TAGS = new Set([
-    "a",
-    "b",
-    "blockquote",
-    "br",
-    "code",
-    "div",
-    "em",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "i",
-    "li",
-    "ol",
-    "p",
-    "pre",
-    "s",
-    "span",
-    "strong",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "tr",
-    "ul"
+    "a", "b", "blockquote", "br", "caption", "code", "dd", "details", "div", "dl", "dt", "em",
+    "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol",
+    "p", "pre", "s", "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"
   ]);
+  const SVG_TAGS = new Set(["svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "title", "desc"]);
+  const MATH_TAGS = new Set([
+    "math", "semantics", "mrow", "mi", "mn", "mo", "mtext", "ms", "mspace", "mfrac", "msqrt", "mroot",
+    "msup", "msub", "msubsup", "mover", "munder", "munderover", "mmultiscripts", "mprescripts", "none",
+    "mtable", "mtr", "mtd", "mlabeledtr", "mstyle", "mphantom", "mpadded", "menclose"
+  ]);
+  const DROP_TAGS = new Set([
+    "script", "style", "template", "iframe", "object", "embed", "link", "meta", "base", "foreignobject",
+    "annotation", "annotation-xml", "animate", "animatemotion", "animatetransform", "set"
+  ]);
+  // Provider drivers normalize host layout into this portable rendering contract.
+  const RICH_CLASSES = new Set([
+    "cgqa-rich-card", "cgqa-rich-row", "cgqa-rich-grid", "cgqa-rich-list", "cgqa-rich-title",
+    "cgqa-rich-text", "cgqa-rich-media", "cgqa-rich-placeholder", "cgqa-rich-math"
+  ]);
+  const NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?";
+  const NUMBER_RE = new RegExp(`^${NUMBER}$`, "i");
+  const LENGTH_RE = new RegExp(`^(${NUMBER})(px|em|ex|rem|%|pt)?$`, "i");
 
   function sanitizeMessageHtml(html) {
     if (!html) {
       return "";
     }
-
     const template = document.createElement("template");
     template.innerHTML = String(html);
     const container = document.createElement("div");
     Array.from(template.content.childNodes).forEach((node) => appendSanitizedNode(container, node));
     return container.innerHTML.trim();
-  }
-
-  function renderStreamingMarkdown(text) {
-    const html = renderMarkdownBlocks(String(text || ""));
-    return sanitizeMessageHtml(html);
-  }
-
-  function renderMarkdownBlocks(text) {
-    const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    const blocks = [];
-    let paragraph = [];
-    let list = null;
-    let codeFence = null;
-    let codeLines = [];
-
-    function flushParagraph() {
-      if (!paragraph.length) {
-        return;
-      }
-      blocks.push(`<p>${renderInlineMarkdown(paragraph.join("\n"))}</p>`);
-      paragraph = [];
-    }
-
-    function flushList() {
-      if (!list) {
-        return;
-      }
-      blocks.push(`<${list.type}>${list.items.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</${list.type}>`);
-      list = null;
-    }
-
-    function flushCode() {
-      if (!codeFence) {
-        return;
-      }
-      const className = codeFence.language ? ` class="language-${escapeAttribute(codeFence.language)}"` : "";
-      blocks.push(`<pre><code${className}>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-      codeFence = null;
-      codeLines = [];
-    }
-
-    lines.forEach((line) => {
-      const fenceMatch = line.match(/^\s*```([\w-]*)\s*$/);
-      if (fenceMatch) {
-        if (codeFence) {
-          flushCode();
-          return;
-        }
-        flushParagraph();
-        flushList();
-        codeFence = { language: fenceMatch[1] || "" };
-        codeLines = [];
-        return;
-      }
-
-      if (codeFence) {
-        codeLines.push(line);
-        return;
-      }
-
-      if (!line.trim()) {
-        flushParagraph();
-        flushList();
-        return;
-      }
-
-      const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-      if (headingMatch) {
-        flushParagraph();
-        flushList();
-        const level = headingMatch[1].length;
-        blocks.push(`<h${level}>${renderInlineMarkdown(headingMatch[2])}</h${level}>`);
-        return;
-      }
-
-      const quoteMatch = line.match(/^>\s?(.*)$/);
-      if (quoteMatch) {
-        flushParagraph();
-        flushList();
-        blocks.push(`<blockquote>${renderInlineMarkdown(quoteMatch[1])}</blockquote>`);
-        return;
-      }
-
-      const unorderedMatch = line.match(/^\s*[-*+]\s+(.+)$/);
-      const orderedMatch = line.match(/^\s*\d+[.)]\s+(.+)$/);
-      if (unorderedMatch || orderedMatch) {
-        flushParagraph();
-        const type = unorderedMatch ? "ul" : "ol";
-        if (!list || list.type !== type) {
-          flushList();
-          list = { type, items: [] };
-        }
-        list.items.push(unorderedMatch ? unorderedMatch[1] : orderedMatch[1]);
-        return;
-      }
-
-      flushList();
-      paragraph.push(line);
-    });
-
-    flushParagraph();
-    flushList();
-    flushCode();
-    return blocks.join("");
-  }
-
-  function renderInlineMarkdown(text) {
-    const codeParts = String(text || "").split(/(`[^`]*`)/g);
-    return codeParts.map((part) => {
-      if (/^`[^`]*`$/.test(part)) {
-        return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
-      }
-      return escapeHtml(part)
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-        .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-        .replace(/_([^_\n]+)_/g, "<em>$1</em>")
-        .replace(/\n/g, "<br>");
-    }).join("");
-  }
-
-  function escapeHtml(value) {
-    return String(value || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function escapeAttribute(value) {
-    return String(value || "").replace(/[^\w-]/g, "");
   }
 
   function appendSanitizedNode(parent, sourceNode) {
@@ -192,69 +53,408 @@
     if (sourceNode.nodeType !== Node.ELEMENT_NODE) {
       return null;
     }
-
-    const tagName = sourceNode.tagName.toLowerCase();
-    if (!ALLOWED_TAGS.has(tagName)) {
+    const tagName = sourceNode.localName.toLowerCase();
+    if (DROP_TAGS.has(tagName)) {
+      return null;
+    }
+    const namespace = sourceNode.namespaceURI;
+    const allowed = namespace === SVG_NAMESPACE ? SVG_TAGS : namespace === MATH_NAMESPACE ? MATH_TAGS : ALLOWED_TAGS;
+    if (!allowed.has(tagName)) {
+      // Unknown SVG/MathML elements must never become HTML integration points.
+      if (namespace !== HTML_NAMESPACE) {
+        return null;
+      }
       const fragment = document.createDocumentFragment();
       Array.from(sourceNode.childNodes).forEach((child) => appendSanitizedNode(fragment, child));
       return fragment;
     }
-
-    const element = document.createElement(tagName);
-    copySafeAttributes(sourceNode, element, tagName);
-    Array.from(sourceNode.childNodes).forEach((child) => appendSanitizedNode(element, child));
+    if (tagName === "img" && !isSafeImageSource(sourceNode.getAttribute("src") || "")) {
+      if (isCitation(sourceNode.parentElement)) {
+        return null;
+      }
+      return createMediaPlaceholder(sourceNode.getAttribute("alt") || sourceNode.getAttribute("title") || "图片暂不可用");
+    }
+    const safeTag = tagName === "a" && isCitation(sourceNode) && !isHttpUrl(sourceNode.getAttribute("href")?.trim() || "")
+      ? "span"
+      : tagName;
+    const element = namespace === HTML_NAMESPACE ? document.createElement(safeTag) : document.createElementNS(namespace, tagName);
+    copySafeClasses(sourceNode, element, safeTag);
+    if (namespace === SVG_NAMESPACE) {
+      copySvgAttributes(sourceNode, element, tagName);
+    } else if (namespace === MATH_NAMESPACE) {
+      copyMathAttributes(sourceNode, element, tagName);
+    } else {
+      copyHtmlAttributes(sourceNode, element, safeTag);
+    }
+    Array.from(sourceNode.childNodes).forEach((child) => {
+      if (namespace === HTML_NAMESPACE || child.nodeType === Node.TEXT_NODE || child.namespaceURI === namespace) {
+        appendSanitizedNode(element, child);
+      }
+    });
     return element;
   }
 
-  function copySafeAttributes(sourceNode, targetNode, tagName) {
+  function createMediaPlaceholder(text) {
+    const placeholder = document.createElement("span");
+    placeholder.className = "cgqa-rich-placeholder";
+    placeholder.textContent = text;
+    return placeholder;
+  }
+
+  function isCitation(node) {
+    return node?.namespaceURI === HTML_NAMESPACE && node.matches("a.cgqa-rich-citation, span.cgqa-rich-citation");
+  }
+
+  function copySafeClasses(source, target, tagName) {
+    const classes = (source.getAttribute("class") || "").split(/\s+/)
+      .filter((name) => RICH_CLASSES.has(name)
+        || name === "cgqa-rich-citation" && isCitation(source)
+        || tagName === "code" && /^language-[\w-]+$/.test(name));
+    if (classes.length) {
+      target.setAttribute("class", [...new Set(classes)].join(" "));
+    }
+  }
+
+  function copyHtmlAttributes(source, target, tagName) {
     if (tagName === "a") {
-      const href = sourceNode.getAttribute("href") || "";
+      const href = (source.getAttribute("href") || "").trim();
       if (isSafeLinkHref(href)) {
-        targetNode.setAttribute("href", href);
-        targetNode.setAttribute("target", "_blank");
-        targetNode.setAttribute("rel", "noopener noreferrer");
+        target.setAttribute("href", href);
+        target.setAttribute("target", "_blank");
+        target.setAttribute("rel", "noopener noreferrer");
       }
-      const title = sourceNode.getAttribute("title");
-      if (title) {
-        targetNode.setAttribute("title", title);
-      }
+      copyTextAttribute(source, target, "title");
     }
-
-    if (tagName === "code") {
-      const className = getSafeCodeClass(sourceNode.getAttribute("class") || "");
-      if (className) {
-        targetNode.setAttribute("class", className);
-      }
+    if (tagName === "img") {
+      target.setAttribute("src", source.getAttribute("src").trim());
+      target.setAttribute("alt", source.getAttribute("alt") || "");
+      copyTextAttribute(source, target, "title");
+      copyIntegerAttribute(source, target, "width", 1, 10000);
+      copyIntegerAttribute(source, target, "height", 1, 10000);
+      target.setAttribute("loading", "lazy");
+      target.setAttribute("decoding", "async");
+      target.setAttribute("referrerpolicy", "no-referrer");
     }
-
     if (tagName === "td" || tagName === "th") {
-      copyPositiveIntegerAttribute(sourceNode, targetNode, "colspan");
-      copyPositiveIntegerAttribute(sourceNode, targetNode, "rowspan");
+      copyIntegerAttribute(source, target, "colspan", 1, 999);
+      copyIntegerAttribute(source, target, "rowspan", 1, 999);
+      copyEnumAttribute(source, target, "align", ["left", "center", "right"]);
     }
-
+    if (tagName === "th") {
+      copyEnumAttribute(source, target, "scope", ["row", "col", "rowgroup", "colgroup"]);
+    }
     if (tagName === "ol") {
-      copyPositiveIntegerAttribute(sourceNode, targetNode, "start");
+      copyIntegerAttribute(source, target, "start", -99999, 99999);
+      copyEnumAttribute(source, target, "type", ["1", "a", "A", "i", "I"]);
+    }
+    if (tagName === "li") {
+      copyIntegerAttribute(source, target, "value", -99999, 99999);
+    }
+    if (tagName === "details" && source.hasAttribute("open")) {
+      target.setAttribute("open", "");
     }
   }
 
   function isSafeLinkHref(href) {
-    return /^(https?:|mailto:)/i.test(href);
+    if (/^mailto:[^\s<>]+$/i.test(href)) {
+      return true;
+    }
+    return isHttpUrl(href);
   }
 
-  function getSafeCodeClass(className) {
-    const safeClasses = className.split(/\s+/).filter((name) => /^language-[\w-]+$/.test(name));
-    return safeClasses.join(" ");
-  }
-
-  function copyPositiveIntegerAttribute(sourceNode, targetNode, attributeName) {
-    const value = sourceNode.getAttribute(attributeName);
-    if (/^[1-9]\d{0,2}$/.test(value || "")) {
-      targetNode.setAttribute(attributeName, value);
+  function isHttpUrl(value) {
+    if (!/^https?:\/\//i.test(value) || /[\u0000-\u0020\u007f]/.test(value)) {
+      return false;
+    }
+    try {
+      const url = new URL(value);
+      return Boolean(url.hostname && !url.username && !url.password);
+    } catch (_) {
+      return false;
     }
   }
 
-  globalThis.CGQASanitize = {
-    sanitizeMessageHtml,
-    renderStreamingMarkdown
-  };
+  function isSafeImageSource(value) {
+    const source = value.trim();
+    return isHttpUrl(source) || /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z\d+/]+={0,2}$/i.test(source);
+  }
+
+  function copyTextAttribute(source, target, name) {
+    const value = source.getAttribute(name);
+    if (value) {
+      target.setAttribute(name, value.slice(0, 4096));
+    }
+  }
+
+  function copyEnumAttribute(source, target, name, values) {
+    const value = source.getAttribute(name);
+    if (values.includes(value)) {
+      target.setAttribute(name, value);
+    }
+  }
+
+  function copyIntegerAttribute(source, target, name, minimum, maximum) {
+    const value = source.getAttribute(name);
+    if (/^-?\d{1,6}$/.test(value || "") && Number(value) >= minimum && Number(value) <= maximum) {
+      target.setAttribute(name, String(Number(value)));
+    }
+  }
+
+  function isSafeNumber(value, maximum = 1000000) {
+    return NUMBER_RE.test(value) && Number.isFinite(Number(value)) && Math.abs(Number(value)) <= maximum;
+  }
+
+  function isSafeLength(value, maximum = 10000) {
+    const match = value.match(LENGTH_RE);
+    return Boolean(match && isSafeNumber(match[1], maximum));
+  }
+
+  function copyValidatedAttribute(source, target, name, validate) {
+    const value = source.getAttribute(name);
+    if (value !== null && validate(value.trim())) {
+      target.setAttribute(name, value.trim());
+    }
+  }
+
+  function isSafeColor(value) {
+    return /^(?:none|currentColor|transparent|black|white|red|green|blue|gray|grey|yellow|orange|purple|pink|cyan|magenta|teal|navy|maroon|lime|silver|olive)$/i.test(value)
+      || /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)
+      || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%+/-]+\)$/i.test(value);
+  }
+
+  function isSafeTransform(value) {
+    if (value.length > 2048) {
+      return false;
+    }
+    let count = 0;
+    const rest = value.replace(/(matrix|translate|scale|rotate|skewX|skewY)\(([^()]*)\)/g, (all, name, args) => {
+      const numbers = args.trim().split(/[\s,]+/);
+      const validCounts = { matrix: [6], translate: [1, 2], scale: [1, 2], rotate: [1, 3], skewX: [1], skewY: [1] };
+      if (!validCounts[name].includes(numbers.length) || !numbers.every((number) => isSafeNumber(number))) {
+        return all;
+      }
+      count++;
+      return "";
+    });
+    return count > 0 && /^[\s,]*$/.test(rest);
+  }
+
+  function copySvgAttributes(source, target, tagName) {
+    for (const name of ["x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "dx", "dy", "stroke-width", "font-size"]) {
+      copyValidatedAttribute(source, target, name, (value) => isSafeLength(value));
+    }
+    for (const name of ["opacity", "fill-opacity", "stroke-opacity"]) {
+      copyValidatedAttribute(source, target, name, (value) => isSafeNumber(value, 1) && Number(value) >= 0);
+    }
+    for (const name of ["fill", "stroke"]) {
+      copyValidatedAttribute(source, target, name, isSafeColor);
+    }
+    copyValidatedAttribute(source, target, "transform", isSafeTransform);
+    copyEnumAttribute(source, target, "fill-rule", ["nonzero", "evenodd"]);
+    copyEnumAttribute(source, target, "clip-rule", ["nonzero", "evenodd"]);
+    copyEnumAttribute(source, target, "stroke-linecap", ["butt", "round", "square"]);
+    copyEnumAttribute(source, target, "stroke-linejoin", ["miter", "round", "bevel"]);
+    copyEnumAttribute(source, target, "text-anchor", ["start", "middle", "end"]);
+    copyEnumAttribute(source, target, "dominant-baseline", ["auto", "middle", "central", "hanging", "text-after-edge", "text-before-edge"]);
+    copyValidatedAttribute(source, target, "stroke-dasharray", (value) => value === "none" || value.split(/[\s,]+/).every((part) => isSafeLength(part)));
+    if (tagName === "svg") {
+      copyValidatedAttribute(source, target, "viewBox", (value) => {
+        const parts = value.split(/[\s,]+/);
+        return parts.length === 4 && parts.every((part) => isSafeNumber(part)) && Number(parts[2]) > 0 && Number(parts[3]) > 0;
+      });
+      copyValidatedAttribute(source, target, "preserveAspectRatio", (value) => /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?: (?:meet|slice))?)$/.test(value));
+      target.setAttribute("role", "img");
+      copyTextAttribute(source, target, "aria-label");
+    }
+    if (tagName === "path") {
+      copyValidatedAttribute(source, target, "d", (value) => value.length <= 100000 && /^[MmLlHhVvCcSsQqTtAaZz\d\s.,eE+-]+$/.test(value));
+    }
+    if (tagName === "polygon" || tagName === "polyline") {
+      copyValidatedAttribute(source, target, "points", (value) => value.length <= 100000 && value.split(/[\s,]+/).every((part) => isSafeNumber(part)));
+    }
+  }
+
+  function copyMathAttributes(source, target, tagName) {
+    copyEnumAttribute(source, target, "display", ["inline", "block"]);
+    copyEnumAttribute(source, target, "mathvariant", ["normal", "bold", "italic", "bold-italic", "double-struck", "bold-fraktur", "script", "bold-script", "fraktur", "sans-serif", "bold-sans-serif", "sans-serif-italic", "sans-serif-bold-italic", "monospace"]);
+    for (const name of ["stretchy", "symmetric", "largeop", "movablelimits", "accent", "accentunder", "displaystyle", "bevelled", "fence", "separator"]) {
+      copyEnumAttribute(source, target, name, ["true", "false"]);
+    }
+    for (const name of ["width", "height", "depth", "lspace", "rspace", "voffset", "linethickness", "mathsize", "minsize", "maxsize"]) {
+      copyValidatedAttribute(source, target, name, (value) => isSafeLength(value, 100));
+    }
+    copyValidatedAttribute(source, target, "columnalign", (value) => /^(?:left|center|right)(?: (?:left|center|right))*$/.test(value));
+    copyValidatedAttribute(source, target, "rowalign", (value) => /^(?:top|center|bottom|baseline|axis)(?: (?:top|center|bottom|baseline|axis))*$/.test(value));
+    for (const name of ["columnspacing", "rowspacing"]) {
+      copyValidatedAttribute(source, target, name, (value) => value.split(/\s+/).every((part) => isSafeLength(part, 100)));
+    }
+    copyEnumAttribute(source, target, "form", ["prefix", "infix", "postfix"]);
+    copyIntegerAttribute(source, target, "scriptlevel", -2, 4);
+    if (tagName === "math") {
+      copyTextAttribute(source, target, "aria-label");
+    }
+  }
+
+  function renderStreamingMarkdown(text) {
+    return sanitizeMessageHtml(renderMarkdownBlocks(String(text || "")));
+  }
+
+  function renderMarkdownBlocks(text) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let index = 0;
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index++;
+        continue;
+      }
+      const fence = line.match(/^\s*(`{3,}|~{3,})([\w-]*)\s*$/);
+      if (fence) {
+        const content = [];
+        index++;
+        const closing = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
+        while (index < lines.length && !closing.test(lines[index])) {
+          content.push(lines[index++]);
+        }
+        if (index < lines.length) index++;
+        const language = fence[2] ? ` class="language-${escapeHtml(fence[2])}"` : "";
+        blocks.push(`<pre><code${language}>${escapeHtml(content.join("\n"))}</code></pre>`);
+        continue;
+      }
+      const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+)$/);
+      if (heading) {
+        blocks.push(`<h${heading[1].length}>${renderInlineMarkdown(heading[2])}</h${heading[1].length}>`);
+        index++;
+        continue;
+      }
+      if (/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        blocks.push("<hr>");
+        index++;
+        continue;
+      }
+      if (/^\s{0,3}>/.test(line)) {
+        const quote = [];
+        while (index < lines.length && /^\s{0,3}>/.test(lines[index])) {
+          quote.push(lines[index++].replace(/^\s{0,3}> ?/, ""));
+        }
+        blocks.push(`<blockquote>${renderMarkdownBlocks(quote.join("\n"))}</blockquote>`);
+        continue;
+      }
+      const table = readMarkdownTable(lines, index);
+      if (table) {
+        blocks.push(table.html);
+        index = table.nextIndex;
+        continue;
+      }
+      if (getListMarker(line)) {
+        const list = readMarkdownList(lines, index);
+        blocks.push(list.html);
+        index = list.nextIndex;
+        continue;
+      }
+      const paragraph = [line];
+      index++;
+      while (index < lines.length && lines[index].trim()
+        && !/^\s{0,3}(?:#{1,6}\s|>|`{3,}|~{3,}|-{3,}\s*$|\*{3,}\s*$|_{3,}\s*$)/.test(lines[index])
+        && !getListMarker(lines[index]) && !readMarkdownTable(lines, index)) {
+        paragraph.push(lines[index++]);
+      }
+      blocks.push(`<p>${renderInlineMarkdown(paragraph.join("\n"))}</p>`);
+    }
+    return blocks.join("");
+  }
+
+  function getListMarker(line) {
+    const match = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+    return match ? { indent: match[1].replace(/\t/g, "    ").length, type: /^\d/.test(match[2]) ? "ol" : "ul", start: /^\d/.test(match[2]) ? parseInt(match[2], 10) : 1, content: match[3] } : null;
+  }
+
+  function readMarkdownList(lines, startIndex) {
+    const first = getListMarker(lines[startIndex]);
+    const items = [];
+    let index = startIndex;
+    while (index < lines.length) {
+      const marker = getListMarker(lines[index]);
+      if (!marker || marker.indent !== first.indent || marker.type !== first.type) break;
+      const item = [renderInlineMarkdown(marker.content)];
+      index++;
+      while (index < lines.length) {
+        const child = getListMarker(lines[index]);
+        if (child && child.indent > first.indent) {
+          const nested = readMarkdownList(lines, index);
+          item.push(nested.html);
+          index = nested.nextIndex;
+        } else if (!child && lines[index].trim() && (lines[index].match(/^\s*/)[0].length > first.indent)) {
+          item.push(`<br>${renderInlineMarkdown(lines[index++].trim())}`);
+        } else {
+          break;
+        }
+      }
+      items.push(`<li>${item.join("")}</li>`);
+    }
+    const start = first.type === "ol" && first.start !== 1 ? ` start="${first.start}"` : "";
+    return { html: `<${first.type}${start}>${items.join("")}</${first.type}>`, nextIndex: index };
+  }
+
+  function splitTableCells(line) {
+    let value = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+    const cells = [];
+    let cell = "";
+    let code = false;
+    for (let index = 0; index < value.length; index++) {
+      if (value[index] === "\\" && value[index + 1] === "|") {
+        cell += "|";
+        index++;
+      } else if (value[index] === "`") {
+        code = !code;
+        cell += value[index];
+      } else if (value[index] === "|" && !code) {
+        cells.push(cell.trim());
+        cell = "";
+      } else {
+        cell += value[index];
+      }
+    }
+    cells.push(cell.trim());
+    return cells;
+  }
+
+  function readMarkdownTable(lines, index) {
+    if (index + 1 >= lines.length || !lines[index].includes("|")) return null;
+    const headers = splitTableCells(lines[index]);
+    const dividers = splitTableCells(lines[index + 1]);
+    if (headers.length !== dividers.length || !dividers.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
+    const alignment = dividers.map((cell) => cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : "left");
+    const rowHtml = (cells, tag) => `<tr>${headers.map((_, cell) => `<${tag} align="${alignment[cell]}">${renderInlineMarkdown(cells[cell] || "")}</${tag}>`).join("")}</tr>`;
+    const rows = [];
+    index += 2;
+    while (index < lines.length && lines[index].trim() && lines[index].includes("|")) {
+      rows.push(rowHtml(splitTableCells(lines[index++]), "td"));
+    }
+    return { html: `<table><thead>${rowHtml(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`, nextIndex: index };
+  }
+
+  function renderInlineMarkdown(text) {
+    const parts = String(text || "").split(/(`[^`]*`|\[[^\]\n]+\]\([^\s)]+\))/g);
+    return parts.map((part) => {
+      if (/^`[^`]*`$/.test(part)) return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+      const link = part.match(/^\[([^\]\n]+)\]\(([^\s)]+)\)$/);
+      if (link) {
+        return isSafeLinkHref(link[2]) ? `<a href="${escapeHtml(link[2])}">${renderInlineMarkdown(link[1])}</a>` : escapeHtml(link[1]);
+      }
+      return escapeHtml(part)
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+        .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+        .replace(/_([^_\n]+)_/g, "<em>$1</em>")
+        .replace(/\n/g, "<br>");
+    }).join("");
+  }
+
+  function escapeHtml(value) {
+    return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  globalThis.CGQASanitize = { sanitizeMessageHtml, renderStreamingMarkdown };
 })();
