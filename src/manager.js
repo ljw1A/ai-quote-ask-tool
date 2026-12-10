@@ -504,6 +504,43 @@
     wrapper.append(header, pre);
   }
 
+  const WIDGET_TYPE_LABELS = {
+    BUBBLE_SORT: "冒泡排序",
+    QUICKSORT: "快速排序",
+    QUICK_SORT: "快速排序",
+    MERGE_SORT: "归并排序",
+    INSERTION_SORT: "插入排序",
+    SELECTION_SORT: "选择排序",
+    HEAP_SORT: "堆排序",
+    SHELL_SORT: "希尔排序",
+    COUNTING_SORT: "计数排序",
+    RADIX_SORT: "基数排序",
+    BUCKET_SORT: "桶排序",
+    TIMSORT: "Timsort 排序",
+    BINARY_SEARCH: "二分查找",
+    BFS: "广度优先搜索",
+    DFS: "深度优先搜索",
+    DIJKSTRA: "Dijkstra 算法",
+    TOPOLOGICAL_SORT: "拓扑排序",
+    A_STAR: "A* 搜索"
+  };
+
+  function formatWidgetTypeLabel(widgetType) {
+    const raw = String(widgetType || "").trim();
+    if (!raw) {
+      return "交互演示";
+    }
+    const upper = raw.toUpperCase();
+    if (WIDGET_TYPE_LABELS[upper]) {
+      return `交互演示 · ${WIDGET_TYPE_LABELS[upper]}`;
+    }
+    const pretty = raw
+      .replace(/[_-]+/g, " ")
+      .replace(/\b([a-z])/gi, (match) => match.toUpperCase())
+      .trim();
+    return pretty ? `交互演示 · ${pretty}` : "交互演示";
+  }
+
   function enhanceRenderedRichHtml(container) {
     container.querySelectorAll(".cgqa-rich-citation").forEach((pill) => {
       const last = pill.lastChild;
@@ -516,6 +553,14 @@
       }
       last.nodeValue = `${match[1]}${match[2]}`;
       pill.append(createElement("span", "cgqa-citation-count", match[3]));
+    });
+    container.querySelectorAll(".cgqa-rich-widget").forEach((card) => {
+      if (card.querySelector(":scope > .cgqa-rich-widget-header")) {
+        return;
+      }
+      const header = createElement("div", "cgqa-rich-widget-header");
+      header.append(createElement("span", "cgqa-rich-widget-badge", formatWidgetTypeLabel(card.getAttribute("data-cgqa-widget-type"))));
+      card.prepend(header);
     });
     Array.from(container.querySelectorAll("pre")).forEach(enhanceCodeBlock);
   }

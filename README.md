@@ -68,7 +68,7 @@ Compatibility options can keep provider-native messages visible during sending, 
   - reply style control,
   - bottom follow-up input,
   - delete action.
-- The native page composer is visually hidden while a panel is open, so the user naturally works through the panel.
+- The native page composer remains visible while a panel or browser side panel is open, so the user can continue using the main chat normally when idle.
 - Hidden quick-ask panels use the same send, capture, and temporary main-chat hiding flow without creating quote marks.
 - During a panel-sent response, a shared input blocker prevents accidental typing into the provider composer.
 - A compatibility option can keep the provider-native generated message visible during generation and hide it automatically after capture completes.
@@ -116,7 +116,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 
 - Assistant body resolution supports semantic turn roles when inner author-role wrappers are absent. If the known Markdown classes are absent, it conservatively resolves clean semantic paragraph/list/code/table containers and excludes status, thought, and control areas.
 - Current message units also support `data-chatgpt-search-message-ids`, selection message IDs, assistant text styles and user bubbles without legacy role attributes. `MarkdownRoot-*` / `DilResponseRoot-*` prefixes resolve content without inferring authorship from styling.
-- Message scans, quote restoration, composer lookup and generation controls exclude retained hidden workspaces. Plugin-hidden replies in the active workspace remain capturable, and the native composer remains usable while the panel hides it.
+- Message scans, quote restoration, composer lookup and generation controls exclude retained hidden workspaces. Plugin-hidden replies in the active workspace remain capturable, and the active native composer stays visible and usable (briefly locked by the shared input blocker only during active panel generation).
 - Quote selection, reply capture, and anchor restoration use the same resolved body roots. Connected but invisible or non-interactive native selection toolbars fall back to the floating `提问` action after bounded attachment retries.
 - Supports `/c/*` and `/g/*` conversation routes.
 - Handles thinking-model replies where a single visible assistant turn can contain multiple assistant message nodes separated by one or more thought buttons.

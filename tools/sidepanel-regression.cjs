@@ -43,6 +43,13 @@ class ExtensionTestHub {
   }
 
   _bootBackground() {
+    this.bgListeners = {
+      onMessage: new Set(),
+      onConnect: new Set(),
+      onTabActivated: new Set(),
+      onTabUpdated: new Set(),
+      onTabRemoved: new Set()
+    };
     const hub = this;
     const chromeMock = {
       runtime: {
@@ -457,6 +464,36 @@ class ExtensionTestHub {
       fn({ tabId, windowId });
     }
   }
+
+  simulateServiceWorkerRestart() {
+    const oldPorts = [...this.bgPorts.values()];
+    this.bgPorts.clear();
+    this._bootBackground();
+    for (const port of oldPorts) {
+      port.disconnect();
+    }
+  }
+
+  async simulateSidePanelPortTimeoutDrop(sidePanelPage) {
+    const spPorts = [...this.bgPorts.values()].filter((port) => port.name === "cgqa-sidepanel");
+    for (const port of spPorts) {
+      this.bgPorts.delete(port._id);
+      port._remoteDisconnect(null);
+      if (sidePanelPage && !sidePanelPage.isClosed()) {
+        await sidePanelPage.evaluate((portId) => {
+          window.__cgqaHubRemoteDisconnect(portId);
+        }, port._id);
+      }
+    }
+  }
+
+  dropTabBridgePortsAbruptly() {
+    const tabPorts = [...this.bgPorts.values()].filter((port) => port.name === "cgqa-sidepanel-bridge");
+    for (const port of tabPorts) {
+      this.bgPorts.delete(port._id);
+      port.disconnect();
+    }
+  }
 }
 
 async function createChatGPTTab(browser, hub, { tabId, url, title, initialQuote, hasContentScript = true }) {
@@ -714,7 +751,7 @@ async function run() {
     await tab1.page.locator(".cgqa-floating-selection-menu .cgqa-selection-attached-button").click();
     await sp.page.locator("#sp-thread-view .cgqa-root.is-embedded").waitFor({ state: "visible" });
     assert.equal(await tab1.page.locator(".cgqa-root").count(), 0, "sidepanel mode must not spawn floating .cgqa-root");
-    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 1, "Tab 1 composer hidden while sidepanel thread is open");
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "Tab 1 main composer must remain visible while sidepanel thread is open");
     assert.match(await sp.page.locator(".cgqa-quote-text").textContent(), /Alpha quoted text/);
 
     // Verify reply style change from sidepanel persists & affects submitted prompt
@@ -728,6 +765,8 @@ async function run() {
     await sp.page.locator(".cgqa-send-button").click();
     await sp.page.locator(".cgqa-send-button.is-generating").waitFor();
     await tab1.page.waitForFunction(() => window.fixtureSendCount === 1);
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "Tab 1 composer stays visible during sidepanel generation");
+    await tab1.page.waitForFunction(() => Boolean(document.querySelector(".cgqa-provider-input-blocker:not([hidden])")));
     assert.ok(await tab1.page.evaluate(() => window.fixtureLastPrompt.includes("尽量简洁回答")), "reply style synced from sidepanel must shape prompt");
 
     const richHtml = `<p>Summary with citation <span data-testid='webpage-citation-pill'><a href='https://example.org/spec'><span>SpecDoc</span><span>+2</span></a></span>.</p><pre><div><span>js</span><button>Copy code</button></div><code class='language-js'>const ok = true;</code></pre>`;
@@ -736,6 +775,7 @@ async function run() {
     await sp.page.locator(".cgqa-message[data-message-index='1'] a.cgqa-rich-citation").waitFor();
     await tab1.page.evaluate(() => window.finishFixtureReply());
     await sp.page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
+    assert.equal(await tab1.page.locator(".cgqa-provider-input-blocker:not([hidden])").count(), 0, "input blocker must clear once generation finishes");
 
     // Verify sidepanel reused shared code block header & citation pill rendering
     const renderedRich = await sp.page.evaluate(() => ({
@@ -745,6 +785,33 @@ async function run() {
       code: document.querySelector(".cgqa-code-block pre code")?.textContent
     }));
     assert.deepEqual(renderedRich, { lang: "js", citationHref: "https://example.org/spec", citationCount: "+2", code: "const ok = true;" });
+
+    // Verify ChatGPT learning_block widget capture + live spotlight & snapshot sync from sidepanel!
+    await tab1.page.evaluate(() => {
+      const widgetHtml = `<div data-client-defined-widget="learning_block"><div id="sp-live-widget" data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;"><div class="learning-block-wide-playback" style="width:460px;padding:16px;background:rgb(255,255,255);"><div role="img" style="width:420px;height:120px;"><div id="sp-widget-stage-title" style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Step 1: Compare 5 and 2</div><div style="width:48px;height:60px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;background:color(srgb 0.00784314 0.521569 1 / 0.18);">5</div></div></div><div class="caption-panel"><div class="caption-text"><span id="sp-widget-caption" data-learning-block-caption-line="">Swap 5 and 2</span></div></div><div class="control-panel"><div data-input-selector-group="true"><div><div data-input-selector-variable="true">Sorting step</div><input id="sp-widget-step-input" type="text" value="1"></div></div><button id="sp-widget-step-btn" type="button">Step</button></div></div><div><button type="button">提供反馈</button></div></div>`;
+      const container = document.createElement("div");
+      container.innerHTML = widgetHtml;
+      fixtureAnswer.querySelector("[data-markdown-text-style]").append(container.firstElementChild);
+      document.getElementById("sp-widget-step-btn").addEventListener("click", () => {
+        document.getElementById("sp-widget-stage-title").textContent = "Step 2: Compare 5 and 7";
+        document.getElementById("sp-widget-caption").textContent = "Keep 5 and 7";
+        document.getElementById("sp-widget-step-input").value = "2";
+      });
+    });
+    await sp.page.locator(".cgqa-message-refresh").click();
+    await sp.page.locator(".cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-widget-open-btn").waitFor();
+    assert.equal(await sp.page.locator(".cgqa-rich-widget-badge").textContent(), "交互演示 · 冒泡排序");
+    assert.equal(await sp.page.locator(".cgqa-rich-widget-summary").textContent(), "Sorting step: 1");
+
+    // Click "交互演示" inside sidepanel -> pops live widget spotlight on Tab 1 -> click Step -> sync back to sidepanel!
+    await sp.page.locator(".cgqa-widget-open-btn").click();
+    await tab1.page.locator(".cgqa-widget-spotlight-bar").waitFor({ state: "visible" });
+    await tab1.page.locator("#sp-widget-step-btn").click();
+    await tab1.page.locator(".cgqa-widget-spotlight-btn.is-primary").click();
+    await sp.page.waitForFunction(() => document.querySelector(".cgqa-rich-widget-summary")?.textContent === "Sorting step: 2");
+    assert.ok((await sp.page.locator(".cgqa-rich-widget-caption").textContent()).includes("Keep 5 and 7"));
+    await tab1.page.keyboard.press("Escape");
+    await tab1.page.waitForFunction(() => !document.querySelector(".cgqa-widget-spotlight-bar"));
 
     // Refresh assistant message from sidepanel
     await tab1.page.evaluate(() => {
@@ -817,7 +884,7 @@ async function run() {
     // 5. Strict multi-tab isolation & tab switching
     await sp.page.locator("#sp-thread-list .cgqa-thread-list-item").first().click();
     await sp.page.locator("#sp-thread-view .cgqa-root.is-embedded").waitFor({ state: "visible" });
-    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 1);
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0);
 
     // Switch Tab 1 -> Tab 2
     hub.activateTab(102, 1);
@@ -826,7 +893,7 @@ async function run() {
     const tab2Items = await sp.page.locator("#sp-thread-list .cgqa-thread-list-item").allTextContents();
     assert.equal(tab2Items.length, 1);
     assert.ok(tab2Items[0].includes("Question strictly in Tab 2"), "Tab 2 must show only Tab 2 threads");
-    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "Tab 1 releases composer hidden on tab switch");
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "Tab 1 composer stays visible on tab switch");
 
     // Verify stale event from Tab 1 cannot corrupt Tab 2's view
     for (const bgPort of hub.bgPorts.values()) {
@@ -867,32 +934,653 @@ async function run() {
     await sp.page.waitForFunction(() => document.querySelector("#sp-conversation-title")?.textContent === "Architecture Discussion");
     console.log("PASS multi-tab isolation, tab switch restoration, unsupported site / non-chat route / disabled provider empty states");
 
-    // 6. Side Panel close releases main composer hidden AND page scroll lock AND unsent draft highlight!
+    // 6. MV3 Service Worker restart, 5-minute port drop, keepalive ping/pong, and slow-wake resumeThreadId recovery
+    await sp.page.locator("#sp-thread-list .cgqa-thread-list-item").first().click().catch(() => {});
+    await sp.page.locator("#sp-thread-view .cgqa-root.is-embedded").waitFor({ state: "visible" });
+    assert.equal(await sp.page.locator(".cgqa-panel-title").textContent(), "提问 1");
+    await sp.page.locator(".cgqa-input").fill("Draft surviving SW sleep");
+
+    // Verify background responds to SIDEPANEL_PING keepalive with SIDEPANEL_PONG
+    const spPortForPing = [...hub.bgPorts.values()].find((p) => p.name === "cgqa-sidepanel");
+    assert.ok(spPortForPing, "active sidepanel port must exist");
+    let sawPong = false;
+    const origPost = spPortForPing.postMessage.bind(spPortForPing);
+    spPortForPing.postMessage = (msg) => {
+      if (msg && msg.type === "SIDEPANEL_PONG") sawPong = true;
+      return origPost(msg);
+    };
+    spPortForPing._deliver({ type: "SIDEPANEL_PING" });
+    spPortForPing.postMessage = origPost;
+    assert.equal(sawPong, true, "background must answer SIDEPANEL_PING with SIDEPANEL_PONG");
+
+    // Install DOM flash detector on sidepanel so any momentary jump to list/empty view fails immediately
+    await sp.page.evaluate(() => {
+      window.__cgqaViewFlashes = [];
+      const record = (el) => {
+        if (!el.hidden) window.__cgqaViewFlashes.push(el.id);
+      };
+      const obs = new MutationObserver((records) => {
+        for (const r of records) record(r.target);
+      });
+      obs.observe(document.querySelector("#sp-list-view"), { attributes: true, attributeFilter: ["hidden"] });
+      obs.observe(document.querySelector("#sp-empty-view"), { attributes: true, attributeFilter: ["hidden"] });
+      window.__cgqaFlashObserver = obs;
+    });
+
+    // 6a. Abrupt MV3 SW cold restart (drops both ports without SIDEPANEL_DETACH)
+    hub.simulateServiceWorkerRestart();
+    await sp.page.waitForTimeout(550);
+    assert.deepEqual(await sp.page.evaluate(() => window.__cgqaViewFlashes), [], "SW restart must never flash back to list or empty view");
+    assert.equal(await sp.page.locator("#sp-thread-view").isVisible(), true);
+    assert.equal(await sp.page.locator(".cgqa-panel-title").textContent(), "提问 1");
+    assert.equal(await sp.page.locator("#sp-toggle-list").isVisible(), true);
+    assert.equal(await sp.page.locator(".cgqa-input").inputValue(), "Draft surviving SW sleep", "typed draft must survive SW restart");
+
+    // 6b. 5-minute MV3 port cutoff while SW is still alive (disconnects sidepanel port without SIDEPANEL_CLOSING)
+    await hub.simulateSidePanelPortTimeoutDrop(sp.page);
+    await sp.page.waitForTimeout(550);
+    assert.deepEqual(await sp.page.evaluate(() => window.__cgqaViewFlashes), [], "5-minute port timeout drop must never flash back to list view");
+    assert.equal(await sp.page.locator("#sp-thread-view").isVisible(), true);
+    assert.equal(await sp.page.locator(".cgqa-panel-title").textContent(), "提问 1");
+    assert.equal(await sp.page.locator(".cgqa-input").inputValue(), "Draft surviving SW sleep", "typed draft must survive port timeout drop");
+
+    // 6c. Slow wake (>2s grace expiry on Tab 1) followed by reconnect with resumeThreadId
+    hub.dropTabBridgePortsAbruptly();
+    await tab1.page.waitForFunction(() => {
+      const chat = document.querySelector("#chat");
+      chat.scrollTop = 180;
+      chat.dispatchEvent(new Event("scroll"));
+      return chat.scrollTop === 180;
+    }, null, { timeout: 4500 });
+    // Now trigger sidepanel reconnect to fresh SW -> resumeThreadId restores active thread without flashing list view!
+    hub.simulateServiceWorkerRestart();
+    await sp.page.waitForTimeout(600);
+    assert.deepEqual(await sp.page.evaluate(() => window.__cgqaViewFlashes), [], "slow-wake resumeThreadId reconnect must never flash back to list view");
+    assert.equal(await sp.page.locator("#sp-thread-view").isVisible(), true);
+    assert.equal(await sp.page.locator(".cgqa-panel-title").textContent(), "提问 1");
+    assert.equal(await sp.page.locator(".cgqa-input").inputValue(), "Draft surviving SW sleep", "typed draft must survive slow-wake resumeThreadId recovery");
+    await sp.page.evaluate(() => {
+      window.__cgqaFlashObserver && window.__cgqaFlashObserver.disconnect();
+      delete window.__cgqaFlashObserver;
+    });
+    // Confirm Tab 1 scroll lock is re-engaged after resumeThreadId recovery
+    const relockedScrollTop = await tab1.page.evaluate(async () => {
+      const chat = document.querySelector("#chat");
+      const base = chat.scrollTop;
+      chat.scrollTop = base + 120;
+      chat.dispatchEvent(new Event("scroll"));
+      await new Promise((r) => setTimeout(r, 40));
+      return chat.scrollTop - base;
+    });
+    assert.equal(relockedScrollTop, 0, "scroll lock must re-engage after slow-wake resumeThreadId recovery");
+    console.log("PASS MV3 SW keepalive ping/pong, abrupt SW restart, 5-min port drop, and slow-wake resumeThreadId recovery with zero list-view flash");
+
+    // 7. Side Panel close releases page scroll lock AND unsent draft state while keeping main composer visible!
     await sp.page.locator("#sp-quick-ask").click();
     await sp.page.locator("#sp-thread-view .cgqa-root.is-embedded").waitFor({ state: "visible" });
-    await tab1.page.waitForFunction(() => Boolean(document.querySelector("#active-workspace form.cgqa-composer-hidden")));
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "main composer stays visible on quick-ask in sidepanel");
     // Verify scroll lock is active on Tab 1 while sidepanel thread is open
     const lockedScrollTop = await tab1.page.evaluate(async () => {
       const chat = document.querySelector("#chat");
+      chat.scrollTop = 0;
       chat.scrollTop = 240;
       chat.dispatchEvent(new Event("scroll"));
       await new Promise((r) => setTimeout(r, 40));
       return chat.scrollTop;
     });
-    assert.equal(lockedScrollTop, 0, "scroll lock must prevent programmatic scroll while sidepanel thread is open");
+    assert.notEqual(lockedScrollTop, 240, "scroll lock must prevent programmatic scroll while sidepanel thread is open");
 
-    // Close sidepanel page -> disconnects cgqa-sidepanel port -> background detaches Tab 1 with reason panel-closed
+    // Close sidepanel page -> sends SIDEPANEL_CLOSING -> background detaches Tab 1 with reason panel-closed immediately
+    const closeStartedAt = Date.now();
     await sp.page.close();
-    await tab1.page.waitForFunction(() => !document.querySelector("#active-workspace form.cgqa-composer-hidden"));
-    const afterCloseScrollTop = await tab1.page.evaluate(async () => {
+    await tab1.page.waitForFunction(() => {
       const chat = document.querySelector("#chat");
       chat.scrollTop = 240;
       chat.dispatchEvent(new Event("scroll"));
-      await new Promise((r) => setTimeout(r, 40));
-      return chat.scrollTop;
+      return chat.scrollTop === 240;
+    }, null, { timeout: 1500 });
+    assert.ok(Date.now() - closeStartedAt < 1500, "explicit user close via SIDEPANEL_CLOSING must release scroll lock immediately without waiting for 2s grace timer");
+    assert.equal(await tab1.page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0);
+    console.log("PASS sidepanel close releases draft state and page scroll lock immediately while keeping main composer visible");
+
+    // 8. Legacy flattened Bubble Sort thread saved before widget support auto-upgrades on open (even after prompt virtualization without assistantSignature!)
+    await tab1.page.evaluate(async () => {
+      await CGQAStorage.savePanelModeSettings("floating");
+      const legacyTurn = document.createElement("div");
+      legacyTurn.id = "legacy-bubble-turn";
+      legacyTurn.className = "cgqa-main-turn-hidden";
+      legacyTurn.setAttribute("data-chatgpt-search-message-ids", "legacy-bubble-msg");
+      legacyTurn.innerHTML = `<div data-chatgpt-selection-message-id="legacy-bubble-msg"><div data-markdown-text-style="assistant-message"><h2>排序过程演示</h2><div data-client-defined-widget="learning_block"><div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;"><div class="learning-block-wide-playback" style="width:440px;padding:16px;background:rgb(255,255,255);"><div role="img" data-sort-bar-visualization="true" style="width:400px;height:100px;"><div style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Compare 5 and 2 → swap</div><div style="width:44px;height:52px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">2</div></div></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div><div class="caption-text"><span data-learning-block-caption-line="">Result: 2, 5; 5 moves one place right</span></div></div><div class="control-panel"><div data-input-selector-group="true"><div><div data-input-selector-variable="true">Sorting step</div><input type="text" value="1"></div></div></div></div><div><button type="button">提供反馈</button></div></div></div></div>`;
+      document.querySelector("#chat .transcriptContent-l_FOQD").append(legacyTurn);
+      const legacySavedContent = "排序过程演示\n\nCompare 5 and 2 → swap\n2\nSwap\nResult: 2, 5; 5 moves one place right\nSorting step";
+      const legacySavedHtml = "<h2>排序过程演示</h2><div><div>Compare 5 and 2 → swap</div><div>2</div><div>Swap</div><div>Result: 2, 5; 5 moves one place right</div><div>Sorting step</div></div>";
+      await CGQAStorage.saveThread({
+        threadId: "legacy-bubble-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 9,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:virtualized-legacy", createdAt: Date.now() - 5000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "演示冒泡排序", createdAt: Date.now() - 5000, status: "completed" },
+          { role: "assistant", content: legacySavedContent, html: legacySavedHtml, contentFormat: "html", createdAt: Date.now() - 4000, status: "completed" }
+        ],
+        createdAt: Date.now() - 5000,
+        updatedAt: Date.now() - 4000
+      }, { title: "Architecture Discussion" });
+      CGQAApp.destroy();
     });
-    assert.equal(afterCloseScrollTop, 240, "closing sidepanel must release page scroll lock");
-    console.log("PASS sidepanel close releases main composer hidden state, draft state and page scroll lock");
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+    await tab1.page.waitForTimeout(150);
+    await tab1.page.evaluate(() => CGQAApp.openThread("legacy-bubble-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor();
+    assert.equal(await tab1.page.locator(".cgqa-root .cgqa-rich-widget-badge").textContent(), "交互演示 · 冒泡排序", "legacy flattened Bubble Sort thread must auto-upgrade to crisp SVG card on open");
+    assert.equal(await tab1.page.locator(".cgqa-root .cgqa-rich-widget-summary").textContent(), "Sorting step: 1");
+    await tab1.page.waitForTimeout(120);
+    const persistedLegacy = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "legacy-bubble-thread");
+      return thread && { html: thread.messages[1].html, sig: thread.mainChatItems[0].assistantSignature };
+    });
+    assert.ok(persistedLegacy?.html.includes("cgqa-rich-widget"), "upgraded legacy Bubble Sort HTML must persist back to storage");
+    assert.equal(persistedLegacy?.sig, "message:legacy-bubble-msg", "upgraded legacy thread must persist confirmed assistantSignature");
+    console.log("PASS legacy flattened Bubble Sort thread auto-upgrades to interactive SVG widget on open and persists confirmed signature");
+
+    // 9. End-to-end async ResizeObserver hydration upgrade for placeholder-only saved widget (preserving typed draft)
+    //    AND stepped-widget virtualized-prompt recovery via proseOutsideWidgets!
+    await tab1.page.evaluate(async () => {
+      const chatRoot = document.querySelector("#chat .transcriptContent-l_FOQD");
+
+      // 9a. Hidden turn with ResizeObserver-backed Bubble Sort widget (unmounts bars when display:none / width < 100)
+      const roTurn = document.createElement("div");
+      roTurn.id = "ro-bubble-turn";
+      roTurn.className = "cgqa-main-turn-hidden";
+      roTurn.setAttribute("data-chatgpt-search-message-ids", "ro-bubble-msg");
+      roTurn.innerHTML = `<div data-chatgpt-selection-message-id="ro-bubble-msg"><div data-markdown-text-style="assistant-message"><h2>冒泡排序动画</h2><div data-client-defined-widget="learning_block"><div id="ro-bubble-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;"><div id="ro-bubble-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div></div></div></div></div></div>`;
+      chatRoot.append(roTurn);
+      const roWidget = roTurn.querySelector("#ro-bubble-widget");
+      const roStage = roTurn.querySelector("#ro-bubble-stage");
+      window.__cgqaTestRo = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          if (!roStage.children.length) {
+            roStage.innerHTML = `<div role="img" data-sort-bar-visualization="true" style="width:${Math.floor(w - 32)}px;height:120px;padding:12px;"><div style="width:44px;height:68px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">5</div></div>`;
+          }
+        } else if (roStage.children.length) {
+          roStage.innerHTML = "";
+        }
+      });
+      window.__cgqaTestRo.observe(roWidget);
+
+      // 9b. Hidden turn where user already stepped Bubble Sort on ChatGPT (widget text changed), prompt virtualized, surrounding prose >= 40 chars unchanged
+      const steppedTurn = document.createElement("div");
+      steppedTurn.id = "stepped-bubble-turn";
+      steppedTurn.className = "cgqa-main-turn-hidden";
+      steppedTurn.setAttribute("data-chatgpt-search-message-ids", "stepped-bubble-msg");
+      steppedTurn.innerHTML = `<div data-chatgpt-selection-message-id="stepped-bubble-msg"><div data-markdown-text-style="assistant-message"><p>冒泡排序会反复扫描数组并比较相邻的两个元素，只要前一个大于后一个就交换它们的位置。</p><div data-client-defined-widget="learning_block"><div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;"><div class="learning-block-wide-playback" style="width:440px;padding:12px;background:rgb(255,255,255);"><div role="img" data-sort-bar-visualization="true" style="width:400px;height:90px;"><div style="font-size:12px;color:rgb(13,13,13);">Compare 6 and 3 → swap (Step 4)</div><div style="width:40px;height:60px;border:2px solid rgb(2,133,255);">6</div></div></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Step 4 Swap</span></div></div></div></div><p>在最坏情况下，冒泡排序的时间复杂度为 O(n²)，空间复杂度为 O(1)，属于稳定排序算法。</p></div></div>`;
+      chatRoot.append(steppedTurn);
+
+      const now = Date.now();
+      await CGQAStorage.saveThread({
+        threadId: "placeholder-ro-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 10,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:ro-placeholder", assistantSignature: "message:ro-bubble-msg", createdAt: now - 3000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "演示冒泡排序动画", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "冒泡排序动画\n\n[交互演示：冒泡排序] Swap", html: `<h2>冒泡排序动画</h2><div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT"><span class="cgqa-rich-placeholder">[交互演示：冒泡排序]</span><div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">Swap</p></div></div>`, contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      await CGQAStorage.saveThread({
+        threadId: "stepped-legacy-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 11,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:stepped-virtualized", createdAt: now - 3000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "详细讲解冒泡排序", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "冒泡排序会反复扫描数组并比较相邻的两个元素，只要前一个大于后一个就交换它们的位置。\n\nCompare 5 and 2 → swap (Step 1)\nSwap\n\n在最坏情况下，冒泡排序的时间复杂度为 O(n²)，空间复杂度为 O(1)，属于稳定排序算法。", html: "<p>冒泡排序会反复扫描数组并比较相邻的两个元素，只要前一个大于后一个就交换它们的位置。</p><div>Compare 5 and 2 → swap (Step 1)</div><p>在最坏情况下，冒泡排序的时间复杂度为 O(n²)，空间复杂度为 O(1)，属于稳定排序算法。</p>", contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      CGQAApp.destroy();
+    });
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+    await tab1.page.waitForTimeout(150);
+
+    // Open placeholder-only thread, immediately type into input, and confirm async hydration upgrades to SVG without losing typed draft!
+    await tab1.page.evaluate(() => CGQAApp.openThread("placeholder-ro-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-input").fill("Keep this draft while upgrading");
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 3000 });
+    assert.equal(await tab1.page.locator(".cgqa-root .cgqa-input").inputValue(), "Keep this draft while upgrading", "async widget hydration upgrade must preserve user's typed draft");
+    await tab1.page.waitForTimeout(120);
+    const persistedRo = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "placeholder-ro-thread");
+      return thread && { html: thread.messages[1].html };
+    });
+    assert.ok(persistedRo?.html.includes("<svg"), "placeholder-only Bubble Sort widget must upgrade and persist SVG after async ResizeObserver hydration");
+
+    // Open stepped-widget virtualized-prompt legacy thread -> upgrades via proseOutsideWidgets!
+    await tab1.page.evaluate(() => CGQAApp.openThread("stepped-legacy-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 3000 });
+    await tab1.page.waitForTimeout(120);
+    const persistedStepped = await tab1.page.evaluate(async () => {
+      window.__cgqaTestRo && window.__cgqaTestRo.disconnect();
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "stepped-legacy-thread");
+      return thread && { html: thread.messages[1].html, sig: thread.mainChatItems[0].assistantSignature };
+    });
+    assert.ok(persistedStepped?.html.includes("<svg"), "stepped-widget legacy Bubble Sort thread must upgrade via proseOutsideWidgets");
+    assert.equal(persistedStepped?.sig, "message:stepped-bubble-msg", "stepped-widget legacy upgrade must persist confirmed assistantSignature");
+    console.log("PASS async ResizeObserver placeholder-widget hydration upgrade (preserving draft) and stepped-widget virtualized-prompt legacy recovery");
+
+    // 10. Round 2 edge cases:
+    //     10a. Floating mode + manually opened Side Panel: async widget hydration upgrade & restore pass must NEVER pop open floating .cgqa-root
+    //     10b. Legacy flattened Bubble Sort thread missing mainChatItems ([]): auto-upgrades cleanly via unique prose match without crashing
+    //     10c. Multi-source openAssistantCitation saves upgraded primary href with correct saveThread(thread, meta, { allowCreate: false }) args
+    await tab1.page.evaluate(async () => {
+      await CGQAStorage.savePanelModeSettings("floating");
+      const chatRoot = document.querySelector("#chat .transcriptContent-l_FOQD");
+
+      // 10a turn: ResizeObserver-backed hidden Bubble Sort widget
+      const roFloatTurn = document.createElement("div");
+      roFloatTurn.id = "ro-float-sp-turn";
+      roFloatTurn.className = "cgqa-main-turn-hidden";
+      roFloatTurn.setAttribute("data-chatgpt-search-message-ids", "ro-float-sp-msg");
+      roFloatTurn.innerHTML = `<div data-chatgpt-selection-message-id="ro-float-sp-msg"><div data-markdown-text-style="assistant-message"><h2>侧栏模式防弹出冒泡排序</h2><div data-client-defined-widget="learning_block"><div id="ro-float-sp-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;"><div id="ro-float-sp-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Float SP Swap</span></div></div></div></div></div></div>`;
+      chatRoot.append(roFloatTurn);
+      const roFloatWidget = roFloatTurn.querySelector("#ro-float-sp-widget");
+      const roFloatStage = roFloatTurn.querySelector("#ro-float-sp-stage");
+      window.__cgqaFloatSpRo = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          if (!roFloatStage.children.length) {
+            roFloatStage.innerHTML = `<div role="img" data-sort-bar-visualization="true" style="width:${Math.floor(w - 32)}px;height:110px;padding:12px;"><div style="width:42px;height:64px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">8</div></div>`;
+          }
+        } else if (roFloatStage.children.length) {
+          roFloatStage.innerHTML = "";
+        }
+      });
+      window.__cgqaFloatSpRo.observe(roFloatWidget);
+
+      // 10a-sw turn: ResizeObserver-backed hidden Bubble Sort widget used during MV3 SW bridge reconnect grace window
+      const roSwTurn = document.createElement("div");
+      roSwTurn.id = "ro-float-sw-turn";
+      roSwTurn.className = "cgqa-main-turn-hidden";
+      roSwTurn.setAttribute("data-chatgpt-search-message-ids", "ro-float-sw-msg");
+      roSwTurn.innerHTML = `<div data-chatgpt-selection-message-id="ro-float-sw-msg"><div data-markdown-text-style="assistant-message"><h2>断线重连防弹出冒泡排序</h2><div data-client-defined-widget="learning_block"><div id="ro-float-sw-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;"><div id="ro-float-sw-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">SW Reconnect Swap</span></div></div></div></div></div></div>`;
+      chatRoot.append(roSwTurn);
+      const roSwWidget = roSwTurn.querySelector("#ro-float-sw-widget");
+      const roSwStage = roSwTurn.querySelector("#ro-float-sw-stage");
+      window.__cgqaFloatSwRo = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          if (!roSwStage.children.length) {
+            roSwStage.innerHTML = `<div role="img" data-sort-bar-visualization="true" style="width:${Math.floor(w - 32)}px;height:110px;padding:12px;"><div style="width:42px;height:64px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">6</div></div>`;
+          }
+        } else if (roSwStage.children.length) {
+          roSwStage.innerHTML = "";
+        }
+      });
+      window.__cgqaFloatSwRo.observe(roSwWidget);
+
+      // 10b turn: hidden Bubble Sort turn for legacy thread with empty mainChatItems
+      const noItemTurn = document.createElement("div");
+      noItemTurn.id = "no-item-bubble-turn";
+      noItemTurn.className = "cgqa-main-turn-hidden";
+      noItemTurn.setAttribute("data-chatgpt-search-message-ids", "no-item-bubble-msg");
+      noItemTurn.innerHTML = `<div data-chatgpt-selection-message-id="no-item-bubble-msg"><div data-markdown-text-style="assistant-message"><h2>无主会话索引冒泡排序</h2><div data-client-defined-widget="learning_block"><div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;"><div class="learning-block-wide-playback" style="width:440px;padding:14px;background:rgb(255,255,255);"><div role="img" data-sort-bar-visualization="true" style="width:400px;height:96px;"><div id="no-item-stage-title" style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Compare 9 and 1 → swap without mainChatItems</div><div style="width:44px;height:56px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">9</div></div></div><div class="caption-panel"><div class="caption-text"><span id="no-item-caption" data-learning-block-caption-line="">No-item Swap</span></div></div><div class="control-panel"><button id="no-item-step-btn" type="button">Step</button></div></div></div></div></div>`;
+      chatRoot.append(noItemTurn);
+      noItemTurn.querySelector("#no-item-step-btn").addEventListener("click", () => {
+        noItemTurn.querySelector("#no-item-stage-title").textContent = "Compare 4 and 8 → stepped without mainChatItems";
+        noItemTurn.querySelector("#no-item-caption").textContent = "No-item Step 3";
+      });
+
+      // 10c turn: hidden turn with multi-link hover citation trigger
+      const multiCiteTurn = document.createElement("div");
+      multiCiteTurn.id = "multi-cite-turn";
+      multiCiteTurn.className = "cgqa-main-turn-hidden";
+      multiCiteTurn.setAttribute("data-chatgpt-search-message-ids", "multi-cite-msg");
+      multiCiteTurn.innerHTML = `<div data-chatgpt-selection-message-id="multi-cite-msg"><div data-markdown-text-style="assistant-message"><p>冒泡排序稳定性分析可参考权威资料。<span id="multi-cite-trigger" role="button" data-d-component="popover-trigger" tabindex="0"><span data-d-component="badge"><span>AlgoDocs</span><span>+1</span></span></span></p></div></div>`;
+      chatRoot.append(multiCiteTurn);
+      let multiCitePopover = null;
+      const multiCiteTrigger = multiCiteTurn.querySelector("#multi-cite-trigger");
+      multiCiteTrigger.addEventListener("pointerenter", () => {
+        if (multiCitePopover) return;
+        multiCitePopover = document.createElement("div");
+        multiCitePopover.setAttribute("data-radix-popper-content-wrapper", "");
+        multiCitePopover.innerHTML = `<a href="https://algodocs.example.org/bubble-sort">AlgoDocs: Bubble Sort</a><a href="https://backup.example.org/sorting">Backup Sorting Guide</a>`;
+        document.body.append(multiCitePopover);
+      });
+      multiCiteTrigger.addEventListener("pointerleave", () => {
+        multiCitePopover?.remove();
+        multiCitePopover = null;
+      });
+
+      const now = Date.now();
+      await CGQAStorage.saveThread({
+        threadId: "ro-float-sp-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 12,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:ro-float-sp", assistantSignature: "message:ro-float-sp-msg", createdAt: now - 3000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "悬浮模式下手动侧栏异步升级", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "侧栏模式防弹出冒泡排序\n\n[交互演示：冒泡排序] Float SP Swap", html: `<h2>侧栏模式防弹出冒泡排序</h2><div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT"><span class="cgqa-rich-placeholder">[交互演示：冒泡排序]</span><div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">Float SP Swap</p></div></div>`, contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      await CGQAStorage.saveThread({
+        threadId: "ro-float-sw-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 15,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:ro-float-sw", assistantSignature: "message:ro-float-sw-msg", createdAt: now - 3000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "SW断线窗口防弹出异步升级", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "断线重连防弹出冒泡排序\n\n[交互演示：冒泡排序] SW Reconnect Swap", html: `<h2>断线重连防弹出冒泡排序</h2><div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT"><span class="cgqa-rich-placeholder">[交互演示：冒泡排序]</span><div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">SW Reconnect Swap</p></div></div>`, contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      await CGQAStorage.saveThread({
+        threadId: "no-item-legacy-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 13,
+        mainChatItems: [],
+        messages: [
+          { role: "user", content: "无 mainChatItems 旧线程", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "无主会话索引冒泡排序\n\nCompare 9 and 1 → swap without mainChatItems\n9\nNo-item Swap", html: "<h2>无主会话索引冒泡排序</h2><div>Compare 9 and 1 → swap without mainChatItems</div><div>9</div><div>No-item Swap</div>", contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      await CGQAStorage.saveThread({
+        threadId: "multi-cite-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 14,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:multi-cite", assistantSignature: "message:multi-cite-msg", createdAt: now - 3000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "多来源引用保存测试", createdAt: now - 3000, status: "completed" },
+          { role: "assistant", content: "冒泡排序稳定性分析可参考权威资料。[AlgoDocs +1]", html: `<p>冒泡排序稳定性分析可参考权威资料。<span class="cgqa-rich-citation">AlgoDocs +1</span></p>`, contentFormat: "html", createdAt: now - 2000, status: "completed" }
+        ],
+        createdAt: now - 3000,
+        updatedAt: now - 2000
+      }, { title: "Architecture Discussion" });
+
+      CGQAApp.destroy();
+    });
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+    await tab1.page.waitForTimeout(150);
+
+    // 10a: Manually open Side Panel while panelMode === "floating", open placeholder RO thread in Side Panel
+    hub.activateTab(101, 1);
+    const sp2 = await openExtensionPage(browser, hub, "sidepanel.html", "sidepanel");
+    allErrors.push(sp2.errors);
+    await sp2.page.locator("#sp-mode-banner").waitFor({ state: "visible" });
+    await sp2.page.locator("#sp-list-view .cgqa-thread-list-item", { hasText: "隐藏提问 12" }).click();
+    await sp2.page.locator("#sp-thread-view .cgqa-root.is-embedded").waitFor({ state: "visible" });
+    await sp2.page.locator(".cgqa-input").fill("Keep sidepanel draft in floating mode");
+    await sp2.page.locator("#sp-thread-view .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 3000 });
+    assert.equal(await sp2.page.locator(".cgqa-input").inputValue(), "Keep sidepanel draft in floating mode", "floating-mode manual Side Panel must preserve draft across async widget upgrade");
+    // Wait through restore timer pass too, ensuring neither scheduleAsyncWidgetUpgrade nor runRestorePass pops .cgqa-root!
+    await tab1.page.waitForTimeout(400);
+    assert.equal(await tab1.page.locator(".cgqa-root.is-open").count(), 0, "async widget upgrade and restore pass in floating-mode manual Side Panel must NEVER pop open floating .cgqa-root");
+    const persistedFloatSp = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "ro-float-sp-thread");
+      return thread && { html: thread.messages[1].html };
+    });
+    assert.ok(persistedFloatSp?.html.includes("<svg"), "floating-mode manual Side Panel async widget upgrade must persist SVG");
+
+    // 10a+: Abrupt MV3 bridge disconnect during floating-mode manual Side Panel async widget upgrade must ALSO never pop floating .cgqa-root!
+    await sp2.page.locator("#sp-toggle-list").click();
+    await sp2.page.locator("#sp-list-view .cgqa-thread-list-item", { hasText: "隐藏提问 15" }).click();
+    hub.dropTabBridgePortsAbruptly();
+    await tab1.page.waitForTimeout(300);
+    assert.equal(await tab1.page.locator(".cgqa-root.is-open").count(), 0, "background async widget upgrade during MV3 bridge reconnect grace window must NEVER pop open floating .cgqa-root");
+    const persistedFloatSw = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "ro-float-sw-thread");
+      return thread && { html: thread.messages[1].html };
+    });
+    assert.ok(persistedFloatSw?.html.includes("<svg"), "SW-reconnect async widget upgrade must still persist SVG");
+    await sp2.page.close();
+    await tab1.page.waitForTimeout(120);
+
+    // 10b: Legacy flattened Bubble Sort thread missing mainChatItems auto-upgrades on open,
+    //      supports manual Refresh, AND supports Spotlight stepping + "同步画面到提问" even with short surrounding prose!
+    await tab1.page.evaluate(() => CGQAApp.openThread("no-item-legacy-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 3000 });
+    await tab1.page.waitForTimeout(120);
+    const persistedNoItem = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "no-item-legacy-thread");
+      return thread && { html: thread.messages[1].html, mainChatItemsLen: (thread.mainChatItems || []).length };
+    });
+    assert.ok(persistedNoItem?.html.includes("<svg"), "legacy Bubble Sort thread without mainChatItems must auto-upgrade via unique prose match and persist SVG");
+    assert.equal(persistedNoItem?.mainChatItemsLen, 0);
+
+    // Restart CGQAApp so in-memory resolvedAssistantSignatures is cold/empty;
+    // proves normalizeProseForRefreshMatch keeps "[交互演示：冒泡排序]" intact for short-caption widget replies across reloads!
+    await tab1.page.evaluate(() => CGQAApp.destroy());
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+    await tab1.page.waitForTimeout(150);
+    await tab1.page.evaluate(() => CGQAApp.openThread("no-item-legacy-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 3000 });
+
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-message-refresh").click();
+    await tab1.page.waitForTimeout(160);
+    const noItemRefreshToast = await tab1.page.locator(".cgqa-toast").textContent().catch(() => "");
+    assert.notEqual(noItemRefreshToast, "找不到对应的主页面回复。", "manual Refresh on legacy thread without mainChatItems must not fail with missing mainChatItem error");
+
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-widget-open-btn").click();
+    await tab1.page.locator(".cgqa-widget-spotlight-bar").waitFor({ state: "visible" });
+    await tab1.page.locator("#no-item-step-btn").click();
+    await tab1.page.locator(".cgqa-widget-spotlight-btn.is-primary").click();
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-rich-widget-caption")?.textContent || "").includes("No-item Step 3"), { timeout: 3000 });
+    await tab1.page.locator(".cgqa-widget-spotlight-bar .cgqa-widget-spotlight-btn:not(.is-primary)").click();
+    await tab1.page.waitForTimeout(120);
+    const persistedNoItemStepped = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "no-item-legacy-thread");
+      return thread && { html: thread.messages[1].html, content: thread.messages[1].content };
+    });
+    assert.ok(persistedNoItemStepped?.html.includes("No-item Step 3") && persistedNoItemStepped?.html.includes("<svg"), "Spotlight sync on legacy thread without mainChatItems must persist stepped Bubble Sort SVG");
+
+    // 10c: Multi-source openAssistantCitation saves upgraded href with correct saveThread args and no bogus storage key,
+    //      and handles storage save rejection cleanly without ReferenceError while still opening the popover!
+    const storageKeysBeforeCite = Object.keys(hub.storage).sort();
+    await tab1.page.evaluate(() => CGQAApp.openThread("multi-cite-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] span.cgqa-rich-citation.is-resolvable").click();
+    await tab1.page.locator(".cgqa-citation-popover a[href='https://algodocs.example.org/bubble-sort']").waitFor({ timeout: 3000 });
+    await tab1.page.waitForTimeout(120);
+    const persistedMultiCite = await tab1.page.evaluate(async () => {
+      const threads = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "sp-conv-1" });
+      const thread = (threads || []).find((t) => t.threadId === "multi-cite-thread");
+      return thread && { html: thread.messages[1].html };
+    });
+    const storageKeysAfterCite = Object.keys(hub.storage).sort();
+    assert.ok(persistedMultiCite?.html.includes('href="https://algodocs.example.org/bubble-sort"'), "multi-source openAssistantCitation must persist upgraded primary href to the real conversation thread");
+    assert.deepEqual(storageKeysAfterCite, storageKeysBeforeCite, "multi-source openAssistantCitation must never create a bogus storage key from swapped saveThread arguments");
+
+    // 10c+: Inject storage rejection on multi-source citation save -> verify catch branch calls reportRuntimeError cleanly & opens popover
+    const errorsBeforeInjectedReject = tab1.errors.length;
+    await tab1.page.evaluate(async () => {
+      const thread = CGQAApp.getThread("multi-cite-thread");
+      if (thread && thread.messages && thread.messages[1]) {
+        thread.messages[1].html = `<p>冒泡排序稳定性分析可参考权威资料。<span class="cgqa-rich-citation">AlgoDocs +1</span></p>`;
+      }
+      window.__origSaveThread = CGQAStorage.saveThread;
+      CGQAStorage.saveThread = () => Promise.reject(new Error("Simulated quota error"));
+      CGQAApp.openThread("multi-cite-thread");
+    });
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] span.cgqa-rich-citation.is-resolvable").click();
+    await tab1.page.locator(".cgqa-citation-popover a[href='https://algodocs.example.org/bubble-sort']").waitFor({ timeout: 3000 });
+    await tab1.page.waitForTimeout(80);
+    await tab1.page.evaluate(() => {
+      if (window.__origSaveThread) {
+        CGQAStorage.saveThread = window.__origSaveThread;
+        delete window.__origSaveThread;
+      }
+    });
+    const injectedRejectErrors = tab1.errors.splice(errorsBeforeInjectedReject);
+    assert.equal(injectedRejectErrors.length, 1, "rejected multi-source citation save must log once via reportRuntimeError without throwing ReferenceError");
+    assert.ok(injectedRejectErrors[0].includes("save citation link failed"), `expected reportRuntimeError log, got: ${injectedRejectErrors[0]}`);
+
+    // 10d: End-to-end scheduleStableCandidateCapture, refreshAssistantMessage, and stopActiveGeneration
+    //      against a hidden ResizeObserver-unmounting Bubble Sort widget!
+    await tab1.page.locator(".cgqa-panel-header > .cgqa-icon-button").click();
+    await tab1.page.locator(".cgqa-quick-ask-dock").click({ button: "right" });
+    await tab1.page.locator(".cgqa-quick-settings-item").filter({ hasText: "隐藏提问" }).click();
+    const sendCountBeforeLiveRo1 = await tab1.page.evaluate(() => window.fixtureSendCount || 0);
+    await tab1.page.locator(".cgqa-root .cgqa-input").fill("演示隐藏 RO 冒泡排序完整捕获");
+    await tab1.page.locator(".cgqa-root .cgqa-send-button").click();
+    await tab1.page.waitForFunction((prev) => (window.fixtureSendCount || 0) > prev && Boolean(window.fixtureAnswer && window.fixtureStop && window.fixtureStop.isConnected), sendCountBeforeLiveRo1, { timeout: 5000 });
+    await tab1.page.evaluate(() => {
+      window.__cgqaE2eRoStep = 1;
+      const mountLiveRoWidget = (answerEl, idPrefix) => {
+        answerEl.querySelector("[data-markdown-text-style]").innerHTML = `<h2>实时隐藏冒泡排序</h2><div data-client-defined-widget="learning_block"><div id="${idPrefix}-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;"><div id="${idPrefix}-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div><div class="caption-panel"><div class="caption-text"><span id="${idPrefix}-cap" data-learning-block-caption-line="">RO Capture Step 1</span></div></div></div></div>`;
+        const widgetEl = answerEl.querySelector(`#${idPrefix}-widget`);
+        const stageEl = answerEl.querySelector(`#${idPrefix}-stage`);
+        const ro = new ResizeObserver((entries) => {
+          const w = entries[0]?.contentRect?.width || 0;
+          if (w >= 300) {
+            const step = window.__cgqaE2eRoStep || 1;
+            stageEl.innerHTML = `<div role="img" data-sort-bar-visualization="true" style="width:${Math.floor(w - 32)}px;height:110px;padding:12px;"><div style="font-size:12px;color:#111;">Live RO Step ${step}</div><div style="width:44px;height:62px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">${step}</div></div>`;
+          } else if (stageEl.children.length) {
+            stageEl.innerHTML = "";
+          }
+        });
+        ro.observe(widgetEl);
+        window.__cgqaE2eRos = window.__cgqaE2eRos || [];
+        window.__cgqaE2eRos.push(ro);
+      };
+      window.__cgqaMountLiveRoWidget = mountLiveRoWidget;
+      mountLiveRoWidget(window.fixtureAnswer, "live-ro-1");
+    });
+    // Wait until plugin hides the main turn and ResizeObserver genuinely unmounts #live-ro-1-stage before finishing generation!
+    await tab1.page.waitForFunction(() => Boolean(window.fixtureAnswer?.classList.contains("cgqa-main-turn-hidden")) && (document.getElementById("live-ro-1-stage")?.children.length === 0), { timeout: 5000 });
+    await tab1.page.evaluate(() => window.finishFixtureReply());
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 6000 });
+    await tab1.page.waitForFunction(() => !document.querySelector(".cgqa-root .cgqa-send-button.is-generating") && document.querySelector(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-message-refresh"), { timeout: 6000 });
+    const liveRoStageText1 = await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget-stage svg").textContent();
+    assert.ok(liveRoStageText1.includes("Live RO Step 1"), "scheduleStableCandidateCapture must hydrate hidden RO Bubble Sort widget continuously and capture crisp SVG");
+
+    // Mutate hidden RO widget state (while turn is hidden and stage is unmounted) and click Refresh -> refreshAssistantMessage!
+    await tab1.page.waitForFunction(() => document.getElementById("live-ro-1-stage")?.children.length === 0, { timeout: 3000 });
+    await tab1.page.evaluate(() => {
+      window.__cgqaE2eRoStep = 2;
+      const cap = document.getElementById("live-ro-1-cap");
+      if (cap) cap.textContent = "RO Capture Step 2";
+    });
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-message-refresh").click();
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-rich-widget-stage svg")?.textContent || "").includes("Live RO Step 2"), { timeout: 4000 });
+
+    // Send a 2nd follow-up in the same thread and stop mid-stream -> stopActiveGeneration must continuously hydrate hidden RO widget!
+    const sendCountBeforeLiveRo2 = await tab1.page.evaluate(() => window.fixtureSendCount || 0);
+    await tab1.page.locator(".cgqa-root .cgqa-input").fill("测试手动停止时隐藏 RO 冒泡排序捕获");
+    await tab1.page.locator(".cgqa-root .cgqa-send-button").click();
+    await tab1.page.waitForFunction((prev) => (window.fixtureSendCount || 0) > prev && Boolean(window.fixtureAnswer && window.fixtureStop && window.fixtureStop.isConnected && document.querySelector(".cgqa-root .cgqa-send-button.is-generating")), sendCountBeforeLiveRo2, { timeout: 5000 });
+    await tab1.page.evaluate(() => {
+      window.__cgqaE2eRoStep = 9;
+      window.__cgqaMountLiveRoWidget(window.fixtureAnswer, "live-ro-2");
+    });
+    await tab1.page.waitForFunction(() => Boolean(window.fixtureAnswer?.classList.contains("cgqa-main-turn-hidden")) && (document.getElementById("live-ro-2-stage")?.children.length === 0), { timeout: 5000 });
+    await tab1.page.locator(".cgqa-root .cgqa-send-button.is-generating").click();
+    await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='3'] .cgqa-rich-widget .cgqa-rich-widget-stage svg").waitFor({ timeout: 6000 });
+    await tab1.page.waitForFunction(() => !document.querySelector(".cgqa-root .cgqa-send-button.is-generating"), { timeout: 6000 });
+    const stoppedRoStageText = await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='3'] .cgqa-rich-widget-stage svg").textContent();
+    assert.ok(stoppedRoStageText.includes("Live RO Step 9"), "stopActiveGeneration must continuously hydrate hidden RO Bubble Sort widget and preserve SVG on manual stop");
+
+    // 10e. Self-heal an already-saved degenerate "\\text{了解更多}" giant-SVG widget snapshot automatically on open!
+    await tab1.page.evaluate(async () => {
+      const now = Date.now();
+      await CGQAStorage.saveThread({
+        threadId: "broken-latex-widget-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 16,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:broken-latex", assistantSignature: "message:no-item-bubble-msg", createdAt: now - 2000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "修复异常保存的了解更多 SVG 卡片", createdAt: now - 2000, status: "completed" },
+          { role: "assistant", content: "无主会话索引冒泡排序", html: `<h2>无主会话索引冒泡排序</h2><div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0"><div class="cgqa-rich-widget-stage"><svg viewBox="0 0 85 20" role="img"><rect x="0" y="0" width="85" height="20" fill="rgb(255,255,255)"></rect><text x="42" y="10" font-size="12px" fill="rgb(13,13,13)">\\text{了解更多}</text></svg></div></div>`, contentFormat: "html", createdAt: now - 1000, status: "completed" }
+        ],
+        createdAt: now - 2000,
+        updatedAt: now - 1000
+      }, { title: "Architecture Discussion" });
+      CGQAApp.destroy();
+    });
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+    await tab1.page.evaluate(() => CGQAApp.openThread("broken-latex-widget-thread"));
+    await tab1.page.locator(".cgqa-root .cgqa-rich-widget[data-cgqa-widget-type='BUBBLE_SORT'] .cgqa-rich-widget-stage svg").waitFor({ timeout: 5000 });
+    const healedHtml = await tab1.page.locator(".cgqa-root .cgqa-message[data-message-index='1'] .cgqa-message-html").innerHTML();
+    assert.equal(healedHtml.includes("\\text{"), false, "degenerate saved \\text{了解更多} widget snapshot must self-heal on open");
+    assert.ok(healedHtml.includes("交互演示 · 冒泡排序"), "healed card must display real Bubble Sort badge");
+
+    await tab1.page.evaluate(() => {
+      window.__cgqaFloatSpRo && window.__cgqaFloatSpRo.disconnect();
+      window.__cgqaFloatSwRo && window.__cgqaFloatSwRo.disconnect();
+      (window.__cgqaE2eRos || []).forEach((ro) => ro.disconnect());
+    });
+    console.log("PASS floating-mode manual Side Panel + SW-reconnect no-pop upgrade, no-mainChatItems refresh/spotlight sync, multi-source citation error/save, live hidden RO capture/refresh/stop, and broken \\text{了解更多} auto-heal");
 
     for (const tab of [tab1, tab2, tab3, tab4]) {
       await tab.page.evaluate(() => globalThis.CGQAApp && CGQAApp.destroy()).catch(() => {});

@@ -10,7 +10,7 @@
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
   const ATTACHED_SELECTION_GROUP_CLASS = "cgqa-selection-button-group";
   const OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS = 900;
-  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-toast";
+  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-toast, .cgqa-widget-spotlight-bar";
   const CONVERSATION_TURN_SELECTOR = "[data-testid^='conversation-turn-']";
   const TURN_ROLE_SELECTOR = "[data-turn='assistant'], [data-turn='user']";
   const MESSAGE_ROLE_SELECTOR = "[data-message-author-role='assistant'], [data-message-author-role='user']";
@@ -37,6 +37,51 @@
   const CITATION_POPOVER_WRAPPER_SELECTOR = `${CITATION_POPOVER_SELECTOR}, [data-radix-popper-content-wrapper], [data-side], [data-state='open']`;
   const CITATION_PROBE_HOST_CLASS = "cgqa-citation-probe-host";
   const CITATION_PROBING_CLASS = "cgqa-citation-probing";
+  const OFFSCREEN_MEASURE_HOST_CLASS = "cgqa-offscreen-measure-host";
+  const OFFSCREEN_MEASURE_WIDGET_CLASS = "cgqa-offscreen-measure-widget";
+  const LEARNING_BLOCK_HOST_SELECTOR = "[data-client-defined-widget='learning_block']";
+  const LEARNING_BLOCK_EXPLICIT_SELECTOR = [
+    LEARNING_BLOCK_HOST_SELECTOR,
+    "[data-learning-block]:not([data-learning-block='false'])",
+    "[data-conversation-component='learning']",
+    "[data-conversation-learning-type]"
+  ].join(", ");
+  const LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR = [
+    ".learning-block-wide-playback",
+    "[data-learning-block-wide-width]",
+    "[data-sort-bar-visualization]"
+  ].join(", ");
+  const LEARNING_BLOCK_WIDGET_SELECTOR = LEARNING_BLOCK_EXPLICIT_SELECTOR;
+  const WIDGET_SPOTLIGHT_TARGET_CLASS = "cgqa-widget-spotlight-target";
+  const WIDGET_SPOTLIGHT_TURN_CLASS = "cgqa-widget-spotlight-turn";
+  const WIDGET_SPOTLIGHT_ELEVATED_CLASS = "cgqa-widget-spotlight-elevated";
+  const WIDGET_SPOTLIGHT_REL_CLASS = "cgqa-widget-spotlight-rel";
+  const WIDGET_SPOTLIGHT_UNCONTAIN_CLASS = "cgqa-widget-spotlight-uncontain";
+  const WIDGET_SPOTLIGHT_UNTRANSFORM_CLASS = "cgqa-widget-spotlight-untransform";
+  const WIDGET_SPOTLIGHT_OPEN_CLASS = "cgqa-widget-spotlight-open";
+  const WIDGET_SPOTLIGHT_BAR_CLASS = "cgqa-widget-spotlight-bar";
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const MAX_WIDGET_SVG_SHAPES = 800;
+  const LEARNING_BLOCK_LABELS = {
+    BUBBLE_SORT: "冒泡排序",
+    QUICKSORT: "快速排序",
+    QUICK_SORT: "快速排序",
+    MERGE_SORT: "归并排序",
+    INSERTION_SORT: "插入排序",
+    SELECTION_SORT: "选择排序",
+    HEAP_SORT: "堆排序",
+    SHELL_SORT: "希尔排序",
+    COUNTING_SORT: "计数排序",
+    RADIX_SORT: "基数排序",
+    BUCKET_SORT: "桶排序",
+    TIMSORT: "Timsort 排序",
+    BINARY_SEARCH: "二分查找",
+    BFS: "广度优先搜索",
+    DFS: "深度优先搜索",
+    DIJKSTRA: "Dijkstra 算法",
+    TOPOLOGICAL_SORT: "拓扑排序",
+    A_STAR: "A* 搜索"
+  };
   const PROSE_INLINE_HOST_SELECTOR = "p, li, dd, dt, td, th, blockquote, h1, h2, h3, h4, h5, h6, [data-d-component='text']";
   const CITATION_FORBIDDEN_DESCENDANT_SELECTOR = "p, h1, h2, h3, h4, h5, h6, ul, ol, pre, table, blockquote, details, figure, canvas, math, .katex, .cm-editor, [data-d-component='code-block'], [data-d-component='codeblock']";
   const EXPLICIT_CITATION_SELECTOR = `${WEB_CITATION_SELECTOR}, [data-testid*='citation' i], [data-d-component*='citation' i]`;
@@ -58,12 +103,18 @@
   ].join(", ");
   const INLINE_PHRASING_SELECTOR = "span, a, em, strong, b, i, small, sub, sup, code, label, mark";
   const imageSnapshots = new WeakMap();
+  const learningBlockSnapshots = new WeakMap();
+  const hydratedLearningBlocks = new WeakSet();
+  const offscreenMeasureHostLeases = new WeakMap();
+  const normalizedColorCache = new Map();
+  let colorProbeContext = null;
+  let activeWidgetSpotlight = null;
   const activeCitationChecks = new Set();
   const THOUGHT_SECTION_SELECTOR = "[data-testid*='thinking' i], [data-testid*='reasoning' i], [data-testid*='thought' i]";
   const STRUCTURED_BODY_SELECTOR = ["text", "title", "box", "row", "grid", "list", "table", "blockquote"]
     .map((component) => `[data-d-component='${component}']`).join(",");
   const RICH_COMPONENT_CLASSES = { box: "card", row: "row", grid: "grid", list: "list", title: "title", text: "text" };
-  const BODY_SEED_SELECTOR = `${BODY_BLOCK_SELECTOR}, ${STRUCTURED_BODY_SELECTOR}, ${CODE_BLOCK_SHELL_SELECTOR}, details, figure, dl, math, .katex, ${MEDIA_SELECTOR}`;
+  const BODY_SEED_SELECTOR = `${BODY_BLOCK_SELECTOR}, ${STRUCTURED_BODY_SELECTOR}, ${CODE_BLOCK_SHELL_SELECTOR}, ${LEARNING_BLOCK_WIDGET_SELECTOR}, details, figure, dl, math, .katex, ${MEDIA_SELECTOR}`;
   const USER_TURN_NODE_SELECTOR = "[data-message-author-role='user'], [data-turn='user'], [data-user-message-bubble]";
   const NON_CONTENT_SELECTOR = [
     PLUGIN_UI_SELECTOR, "[role='toolbar']", "[role='menu']",
@@ -156,7 +207,7 @@
     if (node.classList.contains("user-turn")) {
       return "user";
     }
-    if (node.matches(MESSAGE_UNIT_SELECTOR) && isGeneratedImageResponse(node)) {
+    if (node.matches(MESSAGE_UNIT_SELECTOR) && (isGeneratedImageResponse(node) || isLearningBlockResponse(node))) {
       return "assistant";
     }
     if (!node.matches(CONVERSATION_TURN_SELECTOR)) {
@@ -170,7 +221,10 @@
       }
       return /^\s*(you|你|您)\s*((said|says|说|说道)\s*)?[:：]?\s*$/i.test(label) ? "user" : "";
     }).filter(Boolean));
-    return roles.size === 1 ? [...roles][0] : "";
+    if (roles.size === 1) {
+      return [...roles][0];
+    }
+    return roles.size === 0 && isLearningBlockResponse(node) ? "assistant" : "";
   }
 
   function getTurnRole(turn) {
@@ -215,7 +269,24 @@
     const messages = [...turn.querySelectorAll(roleSelector)]
       .filter((message) => !message.closest(PLUGIN_UI_SELECTOR));
     if (messages.length) {
-      return messages.filter((message) => !messages.some((other) => other !== message && other.contains(message)));
+      let resolved = messages.filter((message) => !messages.some((other) => other !== message && other.contains(message)));
+      if (role === "assistant") {
+        const turnWidgets = getTurnLearningBlocks(turn).filter(({ shell }) => !shell.closest(USER_TURN_NODE_SELECTOR));
+        if (turnWidgets.length) {
+          resolved = resolved.map((message) => {
+            const enclosing = turnWidgets.find(({ shell }) => shell !== message && shell.contains(message));
+            return enclosing ? enclosing.shell : message;
+          });
+          for (const { shell } of turnWidgets) {
+            if (!resolved.some((message) => message === shell || message.contains(shell))) {
+              resolved.push(shell);
+            }
+          }
+          resolved = uniqueElements(resolved)
+            .filter((node, _idx, arr) => !arr.some((other) => other !== node && other.contains(node)));
+        }
+      }
+      return resolved;
     }
     // A semantically identified turn can be the message boundary when the
     // inner author-role wrapper has disappeared. Body resolution stays scoped.
@@ -232,32 +303,45 @@
     if (!message || !message.querySelectorAll) {
       return [];
     }
+    const messageWidgets = getTurnLearningBlocks(message);
+    const promoteWidgetRoot = (node) => {
+      const enclosing = messageWidgets.find(({ shell }) => shell !== node && shell.contains(node));
+      return enclosing ? enclosing.shell : node;
+    };
     const candidates = [];
     if (message.matches && message.matches(ASSISTANT_CONTENT_ROOT_SELECTOR)) {
       candidates.push(message);
     }
     candidates.push(...message.querySelectorAll(ASSISTANT_CONTENT_ROOT_SELECTOR));
-    const segments = uniqueElements(candidates).filter((root) => !getThoughtBoundaryNodes(root).length);
+    const segments = uniqueElements(candidates.map(promoteWidgetRoot))
+      .filter((root) => !getThoughtBoundaryNodes(root).length);
     const coveredRoots = segments.filter((root) => !segments.some((other) => other !== root && other.contains(root)))
       .filter(isUsableAssistantContentRoot);
     // Resolve all readable regions, including structured content alongside a
     // recognized Markdown body. A nested renderer must not hide its siblings.
-    return uniqueElements([...coveredRoots, ...getFallbackAssistantContentRoots(message, coveredRoots)])
+    return uniqueElements([...coveredRoots, ...getFallbackAssistantContentRoots(message, coveredRoots, messageWidgets)])
       .filter((root) => isUsableAssistantContentRoot(root) && !getThoughtBoundaryNodes(root).length);
   }
 
-  function getFallbackAssistantContentRoots(message, coveredRoots) {
+  function getFallbackAssistantContentRoots(message, coveredRoots, messageWidgets = getTurnLearningBlocks(message)) {
     const cleanContainers = new WeakMap();
+    const promoteWidgetSeed = (node) => {
+      const enclosing = messageWidgets.find(({ shell }) => shell === node || shell.contains(node));
+      return enclosing ? enclosing.shell : node;
+    };
     // Raw text is a valid body seed only inside this already identified
     // assistant message. New card renderers often use plain div/span nodes.
-    const seeds = queryElements(message, BODY_SEED_SELECTOR);
+    const seeds = [
+      ...messageWidgets.map((entry) => entry.shell),
+      ...queryElements(message, BODY_SEED_SELECTOR)
+    ];
     const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.nodeValue.trim() && !isInsideNonContent(node.parentElement)) {
         seeds.push(node.parentElement);
       }
     }
-    const uncoveredBlocks = uniqueElements(seeds)
+    const uncoveredBlocks = uniqueElements(seeds.map(promoteWidgetSeed))
       .filter((block) => !coveredRoots.some((root) => root.contains(block)) && isUsableAssistantContentRoot(block));
     return uncoveredBlocks.map((block) => {
       let root = block;
@@ -296,6 +380,16 @@
     }
     return queryElements(unit, GENERATED_IMAGE_CONTROL_SELECTOR).some((node) =>
       node.closest(MESSAGE_UNIT_SELECTOR) === unit && !node.closest(PLUGIN_UI_SELECTOR) && isGeneratedImageControl(node));
+  }
+
+  function isLearningBlockResponse(unit) {
+    const userBoundary = `${USER_BUBBLE_SELECTOR}, [data-message-author-role='user'], [data-turn='user'], .user-turn`;
+    if (unit.closest(userBoundary) || unit.querySelector(userBoundary)) {
+      return false;
+    }
+    const ownerSelector = unit.matches(MESSAGE_UNIT_SELECTOR) ? MESSAGE_UNIT_SELECTOR : CONVERSATION_TURN_SELECTOR;
+    return getTurnLearningBlocks(unit).some(({ shell }) =>
+      shell.closest(ownerSelector) === unit && !shell.closest(PLUGIN_UI_SELECTOR));
   }
 
   function isContentCardControl(node) {
@@ -592,8 +686,10 @@
     return { shell, payload };
   }
 
-  function getCodeBlockContexts(root) {
+  function getCodeBlockContexts(root, learningBlocks = []) {
     const contexts = queryElements(root, CODE_BLOCK_CANDIDATE_SELECTOR)
+      .filter((node) => !node.closest(LEARNING_BLOCK_WIDGET_SELECTOR)
+        && !learningBlocks.some(({ shell }) => shell === node || shell.contains(node)))
       .map((node) => resolveCodeBlock(node, root))
       .filter((context) => context && !isInsideNonContent(context.shell) && !isInsideNonContent(context.payload));
     const unique = [...new Map(contexts.map((context) => [context.shell, context])).values()];
@@ -965,15 +1061,15 @@
     return extractReadableSnapshotText(createContentSnapshot(root, "text", options));
   }
 
-  function getSanitizedHtml(root) {
-    return CGQASanitize.sanitizeMessageHtml(getContentSnapshotHtml(root));
+  function getSanitizedHtml(root, options = {}) {
+    return CGQASanitize.sanitizeMessageHtml(getContentSnapshotHtml(root, options));
   }
 
-  function getContentSnapshotHtml(root) {
+  function getContentSnapshotHtml(root, options = {}) {
     if (!root) {
       return "";
     }
-    const snapshot = createContentSnapshot(root, "html");
+    const snapshot = createContentSnapshot(root, "html", options);
     const clone = snapshot.firstElementChild;
     return clone && snapshot.childNodes.length === 1 ? getContentRootHtml(clone) : snapshot.innerHTML;
   }
@@ -983,14 +1079,15 @@
   }
 
   function createContentSnapshot(root, format, options = {}) {
-    const codeBlocks = getCodeBlockContexts(root);
-    const citations = getWebCitationContexts(root, codeBlocks);
+    const learningBlocks = options.skipLearningBlocks ? [] : getLearningBlockContexts(root);
+    const codeBlocks = getCodeBlockContexts(root, learningBlocks);
+    const citations = getWebCitationContexts(root, codeBlocks, learningBlocks);
     const snapshot = document.createElement("div");
     const clone = root.cloneNode(true);
     snapshot.append(clone);
     const sources = new Map();
     const clones = new Map();
-    if (format === "html" || codeBlocks.length || citations.length) {
+    if (format === "html" || codeBlocks.length || citations.length || learningBlocks.length) {
       const originals = queryElements(root, "*");
       queryElements(clone, "*").forEach((node, index) => {
         sources.set(node, originals[index]);
@@ -1002,6 +1099,9 @@
     // Normalize citations before stripping controls/aria-hidden UI so button
     // pills and decorative aria-hidden favicons are preserved cleanly.
     normalizeWebCitations(snapshot, citations, clones, sources, format);
+    // Normalize interactive learning blocks (e.g. sorting visualizations) into
+    // crisp portable SVG cards before controls and host styles are stripped.
+    normalizeLearningBlocks(snapshot, learningBlocks, clones, format, options);
     // The entry root can also be a user bubble read for prompt matching;
     // cleanup excludes its descendants without discarding that trusted root.
     removeNonContentNodes(clone, options);
@@ -1610,6 +1710,11 @@
   }
 
   function isHiddenWithinScope(node, scope) {
+    const scopeSpotlightHidden = Boolean(
+      scope?.isConnected
+      && scope.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`)
+      && getComputedStyle(scope).visibility === "hidden"
+    );
     for (let current = node; current && current !== scope; current = current.parentElement) {
       if (current.hidden || current.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
         || current.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)) {
@@ -1617,7 +1722,8 @@
       }
       if (current.isConnected) {
         const style = getComputedStyle(current);
-        if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+        if (style.display === "none" || style.visibility === "collapse"
+          || (style.visibility === "hidden" && !scopeSpotlightHidden)) {
           return true;
         }
       } else if (current.style?.display === "none" || current.style?.visibility === "hidden") {
@@ -1845,9 +1951,11 @@
     return target;
   }
 
-  function getWebCitationContexts(root, codeBlocks = []) {
+  function getWebCitationContexts(root, codeBlocks = [], learningBlocks = []) {
     const candidates = queryElements(root, CITATION_CANDIDATE_SELECTOR)
-      .filter((node) => !codeBlocks.some(({ shell }) => shell === node || shell.contains(node)) && isWebCitation(node));
+      .filter((node) => !codeBlocks.some(({ shell }) => shell === node || shell.contains(node))
+        && !learningBlocks.some(({ shell }) => shell === node || shell.contains(node))
+        && isWebCitation(node));
     const expanded = candidates.map((source) => ({
       source,
       target: expandCitationWrapper(source, root)
@@ -2005,8 +2113,9 @@
     }
     const entries = [];
     for (const root of getResponseContentRoots(turn)) {
-      const codeBlocks = getCodeBlockContexts(root);
-      const citations = getWebCitationContexts(root, codeBlocks);
+      const learningBlocks = getLearningBlockContexts(root);
+      const codeBlocks = getCodeBlockContexts(root, learningBlocks);
+      const citations = getWebCitationContexts(root, codeBlocks, learningBlocks);
       for (const entry of citations) {
         const citation = entry.target || entry;
         const badges = [...citation.querySelectorAll(CITATION_BADGE_SELECTOR)]
@@ -2300,6 +2409,1916 @@
     }
   }
 
+  function formatLearningBlockLabel(learningType) {
+    const raw = String(learningType || "").trim();
+    if (!raw) {
+      return "交互演示";
+    }
+    const upper = raw.toUpperCase();
+    if (LEARNING_BLOCK_LABELS[upper]) {
+      return LEARNING_BLOCK_LABELS[upper];
+    }
+    return raw
+      .replace(/[_-]+/g, " ")
+      .replace(/\b([a-z])/gi, (match) => match.toUpperCase())
+      .trim() || "交互演示";
+  }
+
+  function isWithinScope(scope, node) {
+    return Boolean(scope && node && (scope === node || scope.contains(node)));
+  }
+
+  function isButtonOnlyWrapper(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches("button, [role='button']")) {
+      return true;
+    }
+    if (!node.querySelector("button, [role='button']")) {
+      return false;
+    }
+    const clone = node.cloneNode(true);
+    clone.querySelectorAll("button, [role='button'], script, style, svg, .sr-only, [hidden]").forEach((el) => el.remove());
+    return !clone.textContent.trim() && !clone.querySelector("img, canvas, table, pre, p, h1, h2, h3, h4, h5, h6");
+  }
+
+  function hasProseOutsideWidgetPart(container, excludedChild) {
+    const proseNodes = container.querySelectorAll("h1, h2, h3, h4, h5, h6, p, ul, ol, pre, table, blockquote");
+    for (const node of proseNodes) {
+      if (excludedChild && (node === excludedChild || excludedChild.contains(node))) {
+        continue;
+      }
+      if (node.closest(".caption-panel, .control-panel, [data-input-selector-group]")) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function findStructuralLearningBlockShell(marker, scope) {
+    let bestBlock = marker;
+    let current = marker.parentElement;
+    const hasPanelKind = (el, sel) => Boolean(el && el.querySelector(sel));
+    while (current && isWithinScope(scope, current)) {
+      if (current.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, main, article, section, body, ${PLUGIN_UI_SELECTOR}`)) {
+        break;
+      }
+      if (hasProseOutsideWidgetPart(current, bestBlock)) {
+        break;
+      }
+      const captionCount = current.querySelectorAll(".caption-panel").length;
+      const controlCount = current.querySelectorAll(".control-panel").length;
+      if (captionCount > 1 || controlCount > 1) {
+        break;
+      }
+      const bestHasPanel = hasPanelKind(bestBlock, ".caption-panel, .control-panel, [data-input-selector-group]");
+      const otherMarkers = [...current.querySelectorAll(LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR)]
+        .filter((other) => !other.closest(PLUGIN_UI_SELECTOR) && !bestBlock.contains(other) && !other.contains(bestBlock));
+      if (otherMarkers.length > 0) {
+        if (bestHasPanel) {
+          break;
+        }
+        // A sibling widget owns its own caption/control panel under an
+        // intermediate wrapper that excludes bestBlock. Sibling wide/narrow
+        // stages inside ONE widget share the same caption/control panel.
+        const otherOwnsPanel = otherMarkers.some((other) => {
+          for (let anc = other.parentElement; anc && anc !== current; anc = anc.parentElement) {
+            if (anc.contains(bestBlock)) {
+              return false;
+            }
+            if (hasPanelKind(anc, ".caption-panel, .control-panel, [data-input-selector-group]")) {
+              return true;
+            }
+          }
+          return false;
+        });
+        if (otherOwnsPanel) {
+          break;
+        }
+      }
+      const addsCaption = !hasPanelKind(bestBlock, ".caption-panel") && hasPanelKind(current, ".caption-panel");
+      const addsControl = !hasPanelKind(bestBlock, ".control-panel, [data-input-selector-group]")
+        && hasPanelKind(current, ".control-panel, [data-input-selector-group]");
+      if (addsCaption || addsControl) {
+        bestBlock = current;
+      }
+      current = current.parentElement;
+    }
+    let shell = bestBlock;
+    const parent = shell.parentElement;
+    if (parent && isWithinScope(scope, parent)
+      && !parent.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, main, article, section, body, ${PLUGIN_UI_SELECTOR}`)
+      && !hasProseOutsideWidgetPart(parent, shell)) {
+      const extraSiblings = [...parent.children].filter((child) => child !== shell && !isPluginQuoteControl(child));
+      if (parent.hasAttribute("data-client-defined-widget")
+        || (extraSiblings.length > 0 && extraSiblings.every(isButtonOnlyWrapper))) {
+        shell = parent;
+      }
+    }
+    return { shell, block: bestBlock };
+  }
+
+  function inferLearningBlockType(shell, block) {
+    const attrNode = [block, shell, block?.querySelector?.("[data-conversation-learning-type]")]
+      .find((node) => node && node.getAttribute && node.getAttribute("data-conversation-learning-type"));
+    if (attrNode) {
+      return String(attrNode.getAttribute("data-conversation-learning-type") || "").trim();
+    }
+    if (block?.querySelector?.("[data-quicksort-phase]")) {
+      return "QUICKSORT";
+    }
+    const hintParts = [];
+    const hintNodes = [
+      block,
+      block?.querySelector?.("[data-sort-bar-visualization]"),
+      block?.querySelector?.("[role='img'][aria-label]"),
+      block?.querySelector?.("[role='group'][aria-label]")
+    ];
+    for (const node of hintNodes) {
+      if (!node || !node.getAttribute) {
+        continue;
+      }
+      const aria = node.getAttribute("aria-label") || "";
+      if (aria) {
+        hintParts.push(aria);
+      }
+    }
+    const hint = hintParts.join(" ");
+    if (/\bbubble\s*sort\b|冒泡排序/i.test(hint)) {
+      return "BUBBLE_SORT";
+    }
+    if (/\bquick\s*sort\b|快速排序/i.test(hint)) {
+      return "QUICKSORT";
+    }
+    if (/\bmerge\s*sort\b|归并排序/i.test(hint)) {
+      return "MERGE_SORT";
+    }
+    if (/\binsertion\s*sort\b|插入排序/i.test(hint)) {
+      return "INSERTION_SORT";
+    }
+    if (/\bselection\s*sort\b|选择排序/i.test(hint)) {
+      return "SELECTION_SORT";
+    }
+    if (/\bheap\s*sort\b|堆排序/i.test(hint)) {
+      return "HEAP_SORT";
+    }
+    if (/\bshell\s*sort\b|希尔排序/i.test(hint)) {
+      return "SHELL_SORT";
+    }
+    if (/\bbinary\s*search\b|二分查找/i.test(hint)) {
+      return "BINARY_SEARCH";
+    }
+    return "";
+  }
+
+  function getTurnLearningBlocks(scope) {
+    if (!scope || scope.nodeType !== Node.ELEMENT_NODE) {
+      return [];
+    }
+    const entries = [];
+    const seenShells = new Set();
+    const explicitCandidates = queryElements(scope, LEARNING_BLOCK_EXPLICIT_SELECTOR)
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR));
+
+    for (const node of explicitCandidates) {
+      const explicitHost = node.closest(LEARNING_BLOCK_HOST_SELECTOR);
+      let shell = explicitHost && isWithinScope(scope, explicitHost) ? explicitHost : node;
+      if (!shell.matches(LEARNING_BLOCK_HOST_SELECTOR)) {
+        const genericWidgetHost = shell.closest("[data-client-defined-widget]");
+        if (genericWidgetHost && isWithinScope(scope, genericWidgetHost)
+          && !genericWidgetHost.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)
+          && !hasProseOutsideWidgetPart(genericWidgetHost, shell)) {
+          shell = genericWidgetHost;
+        } else {
+          const parent = shell.parentElement;
+          if (parent && isWithinScope(scope, parent)
+            && !parent.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, main, article, section, body, ${PLUGIN_UI_SELECTOR}`)
+            && !hasProseOutsideWidgetPart(parent, shell)) {
+            const extraSiblings = [...parent.children].filter((child) => child !== shell && !isPluginQuoteControl(child));
+            if (extraSiblings.length > 0 && extraSiblings.every(isButtonOnlyWrapper)) {
+              shell = parent;
+            }
+          }
+        }
+      }
+      if (!isWithinScope(scope, shell) || seenShells.has(shell)) {
+        continue;
+      }
+      seenShells.add(shell);
+      const learningBlockAttrSelector = "[data-learning-block]:not([data-learning-block='false'])";
+      const block = shell.querySelector(learningBlockAttrSelector)
+        || (shell.matches(learningBlockAttrSelector) ? shell : null)
+        || shell.querySelector("[data-conversation-learning-type]")
+        || (shell.matches("[data-conversation-learning-type]") ? shell : null)
+        || shell.querySelector("[data-conversation-component='learning']")
+        || shell;
+      entries.push({ shell, block });
+    }
+
+    const structuralMarkers = queryElements(scope, LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR)
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR));
+    for (const marker of structuralMarkers) {
+      if (entries.some((entry) => entry.shell === marker || entry.shell.contains(marker))) {
+        continue;
+      }
+      const resolved = findStructuralLearningBlockShell(marker, scope);
+      if (!resolved || !isWithinScope(scope, resolved.shell) || seenShells.has(resolved.shell)) {
+        continue;
+      }
+      seenShells.add(resolved.shell);
+      entries.push(resolved);
+    }
+
+    const outermost = entries.filter((entry) => !entries.some((other) => other !== entry && other.shell.contains(entry.shell)));
+    return outermost.sort((a, b) => {
+      if (a.shell === b.shell) {
+        return 0;
+      }
+      return a.shell.compareDocumentPosition(b.shell) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1;
+    });
+  }
+
+  function getLearningBlockContexts(root) {
+    const turn = root?.closest?.(TURN_SELECTOR) || root;
+    const turnEntries = turn && turn !== root ? getTurnLearningBlocks(turn) : null;
+    const entries = getTurnLearningBlocks(root);
+    return entries.map((entry, localIndex) => {
+      const turnIndex = turnEntries
+        ? turnEntries.findIndex((item) => item.block === entry.block || item.shell === entry.shell || item.shell.contains(entry.block))
+        : localIndex;
+      return {
+        ...entry,
+        widgetIndex: turnIndex >= 0 ? turnIndex : localIndex,
+        learningType: inferLearningBlockType(entry.shell, entry.block)
+      };
+    });
+  }
+
+  function hasInteractiveWidgets() {
+    const candidates = document.querySelectorAll(`${LEARNING_BLOCK_EXPLICIT_SELECTOR}, ${LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR}`);
+    for (const node of candidates) {
+      if (!node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hashStringFnv1a(value) {
+    let hash = 2166136261;
+    const str = String(value || "");
+    for (let i = 0; i < str.length; i += 1) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function roundSvgCoord(value) {
+    if (!Number.isFinite(value)) {
+      return 0;
+    }
+    return Math.round(value * 100) / 100;
+  }
+
+  function normalizeComputedColor(raw) {
+    const text = String(raw || "").trim();
+    if (!text || text === "transparent" || text === "none") {
+      return "";
+    }
+    if (normalizedColorCache.has(text)) {
+      return normalizedColorCache.get(text);
+    }
+    let result = "";
+    const rgbaMatch = text.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i);
+    if (rgbaMatch) {
+      const r = Math.max(0, Math.min(255, Math.round(Number(rgbaMatch[1]))));
+      const g = Math.max(0, Math.min(255, Math.round(Number(rgbaMatch[2]))));
+      const b = Math.max(0, Math.min(255, Math.round(Number(rgbaMatch[3]))));
+      const a = rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1;
+      if (a > 0.002) {
+        result = a >= 0.998 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
+      }
+    } else {
+      const srgbMatch = text.match(/^color\(\s*srgb\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)(?:\s*\/\s*([+-]?[\d.]+%?))?\s*\)$/i);
+      if (srgbMatch) {
+        const r = Math.max(0, Math.min(255, Math.round(Number(srgbMatch[1]) * 255)));
+        const g = Math.max(0, Math.min(255, Math.round(Number(srgbMatch[2]) * 255)));
+        const b = Math.max(0, Math.min(255, Math.round(Number(srgbMatch[3]) * 255)));
+        let a = 1;
+        if (srgbMatch[4] !== undefined) {
+          a = srgbMatch[4].endsWith("%") ? parseFloat(srgbMatch[4]) / 100 : parseFloat(srgbMatch[4]);
+        }
+        if (Number.isFinite(a) && a > 0.002) {
+          result = a >= 0.998 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
+        }
+      } else {
+        try {
+          if (!colorProbeContext) {
+            const probeCanvas = document.createElement("canvas");
+            probeCanvas.width = 1;
+            probeCanvas.height = 1;
+            colorProbeContext = probeCanvas.getContext("2d", { willReadFrequently: true });
+          }
+          if (colorProbeContext) {
+            colorProbeContext.clearRect(0, 0, 1, 1);
+            colorProbeContext.fillStyle = "rgba(0, 0, 0, 0)";
+            colorProbeContext.fillStyle = text;
+            colorProbeContext.fillRect(0, 0, 1, 1);
+            const data = colorProbeContext.getImageData(0, 0, 1, 1).data;
+            const a = data[3] / 255;
+            if (a > 0.002) {
+              result = a >= 0.998
+                ? `rgb(${data[0]}, ${data[1]}, ${data[2]})`
+                : `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${Math.round(a * 1000) / 1000})`;
+            }
+          }
+        } catch (_error) {
+          result = "";
+        }
+      }
+    }
+    if (normalizedColorCache.size > 256) {
+      normalizedColorCache.clear();
+    }
+    normalizedColorCache.set(text, result);
+    return result;
+  }
+
+  function normalizeSvgFontWeight(raw) {
+    const text = String(raw || "").trim().toLowerCase();
+    if (/^(?:100|200|300|400|500|600|700|800|900|normal|bold)$/.test(text)) {
+      return text;
+    }
+    const num = parseInt(text, 10);
+    if (Number.isFinite(num)) {
+      const clamped = Math.max(100, Math.min(900, Math.round(num / 100) * 100));
+      return String(clamped);
+    }
+    return "normal";
+  }
+
+  function normalizeSvgFontFamily(raw) {
+    const text = String(raw || "").toLowerCase();
+    if (/\bmono|courier|consolas|menlo|fira code|jetbrains/i.test(text)) {
+      return "monospace";
+    }
+    if (/\bserif\b/i.test(text) && !/\bsans-serif\b/i.test(text)) {
+      return "serif";
+    }
+    return "sans-serif";
+  }
+
+  function buildRoundedRectPath(x, y, w, h, rtl, rtr, rbr, rbl) {
+    const maxR = Math.max(0, Math.min(w / 2, h / 2));
+    const tl = Math.max(0, Math.min(rtl, maxR));
+    const tr = Math.max(0, Math.min(rtr, maxR));
+    const br = Math.max(0, Math.min(rbr, maxR));
+    const bl = Math.max(0, Math.min(rbl, maxR));
+    const r = roundSvgCoord;
+    return [
+      `M ${r(x + tl)} ${r(y)}`,
+      `L ${r(x + w - tr)} ${r(y)}`,
+      tr > 0 ? `A ${r(tr)} ${r(tr)} 0 0 1 ${r(x + w)} ${r(y + tr)}` : "",
+      `L ${r(x + w)} ${r(y + h - br)}`,
+      br > 0 ? `A ${r(br)} ${r(br)} 0 0 1 ${r(x + w - br)} ${r(y + h)}` : "",
+      `L ${r(x + bl)} ${r(y + h)}`,
+      bl > 0 ? `A ${r(bl)} ${r(bl)} 0 0 1 ${r(x)} ${r(y + h - bl)}` : "",
+      `L ${r(x)} ${r(y + tl)}`,
+      tl > 0 ? `A ${r(tl)} ${r(tl)} 0 0 1 ${r(x + tl)} ${r(y)}` : "",
+      "Z"
+    ].filter(Boolean).join(" ");
+  }
+
+  function buildOpenTopRoundedPath(x, y, w, h, rtl, rtr) {
+    const maxR = Math.max(0, Math.min(w / 2, h));
+    const tl = Math.max(0, Math.min(rtl, maxR));
+    const tr = Math.max(0, Math.min(rtr, maxR));
+    const r = roundSvgCoord;
+    return [
+      `M ${r(x)} ${r(y + h)}`,
+      `L ${r(x)} ${r(y + tl)}`,
+      tl > 0 ? `A ${r(tl)} ${r(tl)} 0 0 1 ${r(x + tl)} ${r(y)}` : "",
+      `L ${r(x + w - tr)} ${r(y)}`,
+      tr > 0 ? `A ${r(tr)} ${r(tr)} 0 0 1 ${r(x + w)} ${r(y + tr)}` : "",
+      `L ${r(x + w)} ${r(y + h)}`
+    ].filter(Boolean).join(" ");
+  }
+
+  function splitCssTopLevelTokens(input) {
+    const tokens = [];
+    let depth = 0;
+    let start = -1;
+    for (let i = 0; i < input.length; i += 1) {
+      const ch = input[i];
+      if (ch === "(") {
+        if (start < 0) start = i;
+        depth += 1;
+      } else if (ch === ")") {
+        depth = Math.max(0, depth - 1);
+      } else if (/\s/.test(ch) && depth === 0) {
+        if (start >= 0) {
+          tokens.push(input.slice(start, i));
+          start = -1;
+        }
+      } else if (start < 0) {
+        start = i;
+      }
+    }
+    if (start >= 0) {
+      tokens.push(input.slice(start));
+    }
+    return tokens;
+  }
+
+  function parseRingShadows(rawBoxShadow) {
+    const text = String(rawBoxShadow || "").trim();
+    if (!text || text === "none") {
+      return [];
+    }
+    const parts = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (ch === "(") depth += 1;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      else if (ch === "," && depth === 0) {
+        parts.push(text.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    parts.push(text.slice(start).trim());
+    const rings = [];
+    for (const part of parts) {
+      if (!part) {
+        continue;
+      }
+      const tokens = splitCssTopLevelTokens(part);
+      let inset = false;
+      const lengths = [];
+      const colorTokens = [];
+      for (const token of tokens) {
+        if (/^inset$/i.test(token)) {
+          inset = true;
+        } else if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px)?$/i.test(token)) {
+          lengths.push(parseFloat(token) || 0);
+        } else {
+          colorTokens.push(token);
+        }
+      }
+      if (lengths.length < 4) {
+        continue;
+      }
+      const [ox, oy, blur, spread] = lengths;
+      if (Math.abs(ox) > 0.5 || Math.abs(oy) > 0.5 || Math.abs(blur) > 0.5 || spread <= 0) {
+        continue;
+      }
+      const color = normalizeComputedColor(colorTokens.join(" ").trim());
+      if (color) {
+        rings.push({ width: spread, color, inset });
+      }
+    }
+    return rings;
+  }
+
+  function createSvgBoxShape(x, y, w, h, radii, attrs) {
+    const [rtl, rtr, rbr, rbl] = radii;
+    const sameCorners = Math.abs(rtl - rtr) < 0.25 && Math.abs(rtr - rbr) < 0.25 && Math.abs(rbr - rbl) < 0.25;
+    let shape;
+    if (sameCorners) {
+      shape = document.createElementNS(SVG_NS, "rect");
+      shape.setAttribute("x", String(roundSvgCoord(x)));
+      shape.setAttribute("y", String(roundSvgCoord(y)));
+      shape.setAttribute("width", String(roundSvgCoord(Math.max(0, w))));
+      shape.setAttribute("height", String(roundSvgCoord(Math.max(0, h))));
+      const clampedR = Math.max(0, Math.min(rtl, w / 2, h / 2));
+      if (clampedR > 0.2) {
+        shape.setAttribute("rx", String(roundSvgCoord(clampedR)));
+        shape.setAttribute("ry", String(roundSvgCoord(clampedR)));
+      }
+    } else {
+      shape = document.createElementNS(SVG_NS, "path");
+      shape.setAttribute("d", buildRoundedRectPath(x, y, Math.max(0, w), Math.max(0, h), rtl, rtr, rbr, rbl));
+    }
+    Object.entries(attrs).forEach(([key, val]) => {
+      if (val !== "" && val !== undefined && val !== null) {
+        shape.setAttribute(key, String(val));
+      }
+    });
+    return shape;
+  }
+
+  function measureTextLines(textNode, fontSize) {
+    const raw = textNode.nodeValue || "";
+    if (!raw.trim()) {
+      return [];
+    }
+    const range = document.createRange();
+    range.selectNodeContents(textNode);
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0.5);
+    if (!rects.length) {
+      return [];
+    }
+    const lineThreshold = Math.max(4, fontSize * 0.45);
+    const lineBands = [];
+    for (const rect of rects) {
+      const existing = lineBands.find((band) => Math.abs(band.top - rect.top) <= lineThreshold);
+      if (existing) {
+        existing.left = Math.min(existing.left, rect.left);
+        existing.right = Math.max(existing.right, rect.right);
+        existing.top = Math.min(existing.top, rect.top);
+        existing.bottom = Math.max(existing.bottom, rect.bottom);
+      } else {
+        lineBands.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+      }
+    }
+    if (lineBands.length <= 1) {
+      const text = raw.replace(/\s+/g, " ").trim();
+      if (!text) {
+        return [];
+      }
+      const firstNonWs = raw.search(/\S/);
+      let lastNonWs = raw.length;
+      while (lastNonWs > firstNonWs && /\s/.test(raw[lastNonWs - 1])) {
+        lastNonWs -= 1;
+      }
+      if (firstNonWs >= 0 && lastNonWs > firstNonWs) {
+        range.setStart(textNode, firstNonWs);
+        range.setEnd(textNode, lastNonWs);
+        const trimmedRect = range.getBoundingClientRect();
+        if (trimmedRect.width > 0.5 && trimmedRect.height > 0.5) {
+          return [{ text, rect: trimmedRect }];
+        }
+      }
+      return [{ text, rect: lineBands[0] }];
+    }
+    // Split multi-line text node by finding where character rects advance to a new visual line.
+    const charRange = document.createRange();
+    const getCharTop = (index) => {
+      if (index < 0 || index >= raw.length) {
+        return NaN;
+      }
+      charRange.setStart(textNode, index);
+      charRange.setEnd(textNode, Math.min(raw.length, index + 1));
+      const r = charRange.getBoundingClientRect();
+      return r.width > 0 || r.height > 0 ? r.top : NaN;
+    };
+    const probeVisualTopNear = (index, minIdx, maxIdx) => {
+      const direct = getCharTop(index);
+      if (Number.isFinite(direct)) {
+        return { idx: index, top: direct };
+      }
+      for (let step = 1; index - step >= minIdx || index + step < maxIdx; step += 1) {
+        if (index - step >= minIdx) {
+          const leftTop = getCharTop(index - step);
+          if (Number.isFinite(leftTop)) {
+            return { idx: index - step, top: leftTop };
+          }
+        }
+        if (index + step < maxIdx) {
+          const rightTop = getCharTop(index + step);
+          if (Number.isFinite(rightTop)) {
+            return { idx: index + step, top: rightTop };
+          }
+        }
+      }
+      return null;
+    };
+    const segments = [];
+    let cursor = 0;
+    while (cursor < raw.length) {
+      while (cursor < raw.length && /\s/.test(raw[cursor])) {
+        cursor += 1;
+      }
+      if (cursor >= raw.length) {
+        break;
+      }
+      const lineTop = getCharTop(cursor);
+      if (!Number.isFinite(lineTop)) {
+        cursor += 1;
+        continue;
+      }
+      let low = cursor + 1;
+      let high = raw.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        const probed = probeVisualTopNear(mid, low, high);
+        if (!probed) {
+          low = high;
+          break;
+        }
+        if (Math.abs(probed.top - lineTop) > lineThreshold && probed.top > lineTop) {
+          high = probed.idx;
+        } else {
+          low = probed.idx + 1;
+        }
+      }
+      const end = Math.max(cursor + 1, low);
+      let trimEnd = end;
+      while (trimEnd > cursor && /\s/.test(raw[trimEnd - 1])) {
+        trimEnd -= 1;
+      }
+      const chunk = raw.slice(cursor, trimEnd).replace(/\s+/g, " ").trim();
+      if (chunk) {
+        charRange.setStart(textNode, cursor);
+        charRange.setEnd(textNode, trimEnd);
+        const segRect = charRange.getBoundingClientRect();
+        if (segRect.width > 0.5 && segRect.height > 0.5) {
+          segments.push({ text: chunk, rect: segRect });
+        }
+      }
+      cursor = end;
+    }
+    return segments;
+  }
+
+  function cloneInlineSvgIntoGroup(sourceSvg, targetRect, originX, originY) {
+    if (!sourceSvg || sourceSvg.querySelector("use")) {
+      return null;
+    }
+    const vbAttr = (sourceSvg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+    let vbX = 0;
+    let vbY = 0;
+    let vbW = targetRect.width;
+    let vbH = targetRect.height;
+    if (vbAttr.length === 4 && vbAttr.every((n) => Number.isFinite(n)) && vbAttr[2] > 0 && vbAttr[3] > 0) {
+      [vbX, vbY, vbW, vbH] = vbAttr;
+    }
+    const rawSx = vbW > 0 ? targetRect.width / vbW : 1;
+    const rawSy = vbH > 0 ? targetRect.height / vbH : 1;
+    const par = String(sourceSvg.getAttribute("preserveAspectRatio") || "").trim().toLowerCase();
+    const uniform = par !== "none";
+    const sx = uniform ? Math.min(rawSx, rawSy) : rawSx;
+    const sy = uniform ? Math.min(rawSx, rawSy) : rawSy;
+    const padX = uniform ? (targetRect.width - vbW * sx) / 2 : 0;
+    const padY = uniform ? (targetRect.height - vbH * sy) / 2 : 0;
+    const group = document.createElementNS(SVG_NS, "g");
+    const tx = roundSvgCoord(targetRect.left - originX + padX - vbX * sx);
+    const ty = roundSvgCoord(targetRect.top - originY + padY - vbY * sy);
+    group.setAttribute("transform", `translate(${tx}, ${ty}) scale(${roundSvgCoord(sx)}, ${roundSvgCoord(sy)})`);
+    const cloned = sourceSvg.cloneNode(true);
+    const origChildren = queryElements(sourceSvg, "*");
+    const cloneChildren = queryElements(cloned, "*");
+    const hiddenNodes = [];
+    cloneChildren.forEach((node, idx) => {
+      const orig = origChildren[idx];
+      if (!orig) {
+        return;
+      }
+      const computed = orig.isConnected ? getComputedStyle(orig) : null;
+      if (orig.matches("script, style, [hidden], .sr-only")
+        || (computed && (computed.display === "none" || computed.visibility === "hidden" || parseFloat(computed.opacity) <= 0.01))) {
+        hiddenNodes.push(node);
+        return;
+      }
+      for (const attr of ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-weight", "font-family", "text-anchor", "dominant-baseline"]) {
+        if (attr === "fill" || attr === "stroke") {
+          // Prefer computed style FIRST so CSS var(--...), currentColor, and
+          // CSS Color 4 values resolve cleanly before sanitization.
+          const computedVal = computed?.getPropertyValue(attr) || "";
+          const explicitVal = orig.style?.getPropertyValue(attr) || orig.getAttribute(attr) || "";
+          const raw = computedVal || explicitVal;
+          const norm = normalizeComputedColor(raw) || (computedVal && explicitVal ? normalizeComputedColor(explicitVal) : "");
+          if (norm) {
+            node.setAttribute(attr, norm);
+          } else if (raw === "none" || explicitVal === "none") {
+            node.setAttribute(attr, "none");
+          } else {
+            node.removeAttribute(attr);
+          }
+          continue;
+        }
+        const computedVal = computed?.getPropertyValue(attr) || "";
+        const explicitVal = orig.style?.getPropertyValue(attr) || orig.getAttribute(attr) || "";
+        const raw = (explicitVal && !/\bvar\(/i.test(explicitVal)) ? explicitVal : (computedVal || explicitVal);
+        if (attr === "font-weight" && raw) {
+          node.setAttribute(attr, normalizeSvgFontWeight(raw));
+        } else if (attr === "font-family" && raw) {
+          node.setAttribute(attr, normalizeSvgFontFamily(raw));
+        } else if (raw) {
+          node.setAttribute(attr, raw);
+        }
+      }
+      if (!node.getAttribute("transform") && computed && computed.transform && computed.transform !== "none"
+        && /^matrix\(/i.test(computed.transform)) {
+        node.setAttribute("transform", computed.transform);
+      }
+      node.removeAttribute("class");
+      node.removeAttribute("style");
+    });
+    hiddenNodes.forEach((node) => node.remove());
+    while (cloned.firstChild) {
+      group.append(cloned.firstChild);
+    }
+    return group;
+  }
+
+  function isSkippableWidgetStageElement(node, cs) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return true;
+    }
+    if (node.matches("script, style, noscript, template, iframe, [hidden], .sr-only, .katex-mathml, annotation, annotation-xml, [data-widget-share-button], button[aria-label='共享'], button[aria-label='分享'], button[aria-label='Share' i], button[aria-label='提供反馈'], button[aria-label*='feedback' i], button[title='共享'], button[title='分享'], button[title='Share' i], [data-testid*='share' i], [data-testid*='feedback' i], [data-input-selector-label-measure], [data-input-selector-overflow-measure], [data-input-selector-discrete-width-measure]")
+      || node.matches(PLUGIN_UI_SELECTOR)) {
+      return true;
+    }
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) <= 0.01) {
+      return true;
+    }
+    if (/^rect\(\s*[01]px\s*,\s*[01]px\s*,\s*[01]px\s*,\s*[01]px\s*\)$/i.test(cs.clip || "")
+      || cs.clipPath === "inset(50%)") {
+      return true;
+    }
+    return false;
+  }
+
+  function isClippedInvisibleWidgetRect(rect, cs) {
+    const overflowHidden = /^(?:hidden|clip)$/.test(cs.overflow || "");
+    const overflowXHidden = overflowHidden || /^(?:hidden|clip)$/.test(cs.overflowX || "");
+    const overflowYHidden = overflowHidden || /^(?:hidden|clip)$/.test(cs.overflowY || "");
+    if ((rect.width < 0.5 && overflowXHidden) || (rect.height < 0.5 && overflowYHidden)) {
+      return true;
+    }
+    if (overflowHidden && rect.width <= 2 && rect.height <= 2) {
+      return true;
+    }
+    return false;
+  }
+
+  function renderLearningStageToSvg(stage, ariaLabel = "") {
+    if (!stage) {
+      return null;
+    }
+    const stageRect = stage.getBoundingClientRect();
+    if (stageRect.width < 120 || stageRect.height < 48) {
+      return null;
+    }
+
+    // Measure content bounds so stages with 0 top/bottom padding or negative-offset
+    // labels still get clean breathing room without clipping.
+    let minContentTop = stageRect.bottom;
+    let maxContentBottom = stageRect.top;
+    const probeNodes = queryElements(stage, "*");
+    for (const el of probeNodes) {
+      const cs = getComputedStyle(el);
+      if (isSkippableWidgetStageElement(el, cs) || cs.display === "contents" || cs.pointerEvents === "none") {
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (isClippedInvisibleWidgetRect(r, cs) || (r.width < 0.5 && r.height < 0.5)) {
+        continue;
+      }
+      if (r.width >= 1 && r.height >= 1 && r.height < stageRect.height - 2) {
+        minContentTop = Math.min(minContentTop, r.top);
+        maxContentBottom = Math.max(maxContentBottom, r.bottom);
+      }
+    }
+    let padTop = 0;
+    if (minContentTop < stageRect.top) {
+      padTop = Math.min(64, Math.max(14, Math.ceil(stageRect.top - minContentTop) + 8));
+    } else if (minContentTop < stageRect.bottom && (minContentTop - stageRect.top) < 10) {
+      padTop = 14;
+    }
+    let padBottom = 0;
+    if (maxContentBottom > stageRect.bottom) {
+      padBottom = Math.min(64, Math.max(14, Math.ceil(maxContentBottom - stageRect.bottom) + 8));
+    } else if (maxContentBottom > stageRect.top && (stageRect.bottom - maxContentBottom) < 10) {
+      padBottom = 14;
+    }
+
+    const width = Math.ceil(stageRect.width);
+    const height = Math.ceil(stageRect.height + padTop + padBottom);
+    const originX = stageRect.left;
+    const originY = stageRect.top - padTop;
+
+    // Resolve stage background color (falls back to clean card surface).
+    let stageBg = normalizeComputedColor(getComputedStyle(stage).backgroundColor);
+    if (!stageBg) {
+      const bgLayer = stage.querySelector(".bg-surface-card, [class*='bg-surface']");
+      if (bgLayer) {
+        stageBg = normalizeComputedColor(getComputedStyle(bgLayer).backgroundColor);
+      }
+    }
+    if (!stageBg) {
+      const hostScheme = globalThis.CGQATheme && typeof CGQATheme.detectHostColorScheme === "function"
+        ? CGQATheme.detectHostColorScheme()
+        : "";
+      stageBg = hostScheme === "dark" ? "rgb(33, 33, 33)" : "rgb(255, 255, 255)";
+    }
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    svg.setAttribute("role", "img");
+    if (ariaLabel) {
+      svg.setAttribute("aria-label", ariaLabel.slice(0, 400));
+    }
+
+    const bgRect = document.createElementNS(SVG_NS, "rect");
+    bgRect.setAttribute("x", "0");
+    bgRect.setAttribute("y", "0");
+    bgRect.setAttribute("width", String(width));
+    bgRect.setAttribute("height", String(height));
+    bgRect.setAttribute("fill", stageBg);
+    svg.append(bgRect);
+
+    let shapeCount = 1;
+    let visualShapeCount = 0;
+    let textShapeCount = 0;
+    let drewMeaningfulContent = false;
+
+    const walk = (element, inheritedOpacity = 1) => {
+      if (!element || shapeCount >= MAX_WIDGET_SVG_SHAPES) {
+        return;
+      }
+      const cs = getComputedStyle(element);
+      if (isSkippableWidgetStageElement(element, cs)) {
+        return;
+      }
+      const ownOpacity = parseFloat(cs.opacity);
+      const opacity = Number.isFinite(ownOpacity) ? inheritedOpacity * ownOpacity : inheritedOpacity;
+      if (opacity <= 0.01) {
+        return;
+      }
+      if (cs.display === "contents") {
+        for (const child of element.childNodes) {
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            walk(child, opacity);
+          }
+        }
+        return;
+      }
+
+      const rect = element.getBoundingClientRect();
+      if (isClippedInvisibleWidgetRect(rect, cs)) {
+        return;
+      }
+      const hasDrawableBox = rect.width >= 0.5 || rect.height >= 0.5;
+
+      if (hasDrawableBox && element.namespaceURI === SVG_NS && element.localName === "svg") {
+        const embedded = cloneInlineSvgIntoGroup(element, rect, originX, originY);
+        if (embedded) {
+          if (opacity < 0.99) {
+            embedded.setAttribute("opacity", String(roundSvgCoord(opacity)));
+          }
+          svg.append(embedded);
+          shapeCount += 1;
+          visualShapeCount += 1;
+          drewMeaningfulContent = true;
+        }
+        return;
+      }
+
+      const x = rect.left - originX;
+      const y = rect.top - originY;
+      const w = rect.width;
+      const h = rect.height;
+      const opacityAttr = opacity < 0.99 ? String(roundSvgCoord(opacity)) : "";
+
+      if (hasDrawableBox) {
+        const bg = normalizeComputedColor(cs.backgroundColor);
+        const isFullBleedStageBg = bg === stageBg && Math.abs(w - stageRect.width) <= 2 && Math.abs(h - stageRect.height) <= 2;
+
+        const sideBorder = (widthProp, styleProp, colorProp) => {
+          const styleVal = cs[styleProp];
+          if (!styleVal || styleVal === "none" || styleVal === "hidden") {
+            return { width: 0, color: "", style: "none" };
+          }
+          const bw = parseFloat(cs[widthProp]) || 0;
+          const color = bw > 0 ? normalizeComputedColor(cs[colorProp]) : "";
+          return { width: color ? bw : 0, color, style: styleVal };
+        };
+        const bt = sideBorder("borderTopWidth", "borderTopStyle", "borderTopColor");
+        const br = sideBorder("borderRightWidth", "borderRightStyle", "borderRightColor");
+        const bb = sideBorder("borderBottomWidth", "borderBottomStyle", "borderBottomColor");
+        const bl = sideBorder("borderLeftWidth", "borderLeftStyle", "borderLeftColor");
+
+        const radii = [
+          parseFloat(cs.borderTopLeftRadius) || 0,
+          parseFloat(cs.borderTopRightRadius) || 0,
+          parseFloat(cs.borderBottomRightRadius) || 0,
+          parseFloat(cs.borderBottomLeftRadius) || 0
+        ];
+
+        const hasUniformBorder = bt.width > 0 && br.width > 0 && bb.width > 0 && bl.width > 0
+          && bt.color === br.color && br.color === bb.color && bb.color === bl.color
+          && Math.max(bt.width, br.width, bb.width, bl.width) - Math.min(bt.width, br.width, bb.width, bl.width) < 0.5;
+        const hasThreeSidedTopBorder = !hasUniformBorder
+          && bt.width > 0 && br.width > 0 && bl.width > 0 && bb.width === 0
+          && bt.color === br.color && br.color === bl.color
+          && Math.max(bt.width, br.width, bl.width) - Math.min(bt.width, br.width, bl.width) < 0.5
+          && (radii[0] > 0.2 || radii[1] > 0.2);
+        const hasAnyBorder = bt.width > 0 || br.width > 0 || bb.width > 0 || bl.width > 0;
+        const ringShadows = w > 0.5 && h > 0.5 ? parseRingShadows(cs.boxShadow) : [];
+        const singleInsetRing = !hasAnyBorder && ringShadows.length === 1 && ringShadows[0].inset ? ringShadows[0] : null;
+        const extraRings = singleInsetRing ? [] : ringShadows;
+        const hasFill = Boolean(bg && !isFullBleedStageBg && w > 0.5 && h > 0.5);
+
+        if ((hasUniformBorder || singleInsetRing) && w > 0.5 && h > 0.5) {
+          const bw = Math.max(0.75, roundSvgCoord(hasUniformBorder ? bt.width : singleInsetRing.width));
+          const borderColor = hasUniformBorder ? bt.color : singleInsetRing.color;
+          const inset = bw / 2;
+          const shapeAttrs = {
+            fill: hasFill ? bg : "none",
+            stroke: borderColor,
+            "stroke-width": String(bw),
+            opacity: opacityAttr
+          };
+          if (hasUniformBorder && bt.style === "dashed") {
+            shapeAttrs["stroke-dasharray"] = "4 3";
+          } else if (hasUniformBorder && bt.style === "dotted") {
+            shapeAttrs["stroke-dasharray"] = "1.5 2";
+          }
+          svg.append(createSvgBoxShape(
+            x + inset,
+            y + inset,
+            Math.max(0, w - bw),
+            Math.max(0, h - bw),
+            radii.map((rad) => Math.max(0, rad - inset)),
+            shapeAttrs
+          ));
+          shapeCount += 1;
+          visualShapeCount += 1;
+          drewMeaningfulContent = true;
+        } else if (hasThreeSidedTopBorder && w > 0.5 && h > 0.5) {
+          if (hasFill) {
+            svg.append(createSvgBoxShape(x, y, w, h, radii, {
+              fill: bg,
+              stroke: "none",
+              opacity: opacityAttr
+            }));
+            shapeCount += 1;
+            visualShapeCount += 1;
+            drewMeaningfulContent = true;
+          }
+          if (shapeCount < MAX_WIDGET_SVG_SHAPES) {
+            const bw = Math.max(0.75, roundSvgCoord(bt.width));
+            const inset = bw / 2;
+            const borderPath = document.createElementNS(SVG_NS, "path");
+            borderPath.setAttribute("d", buildOpenTopRoundedPath(
+              x + inset,
+              y + inset,
+              Math.max(0, w - bw),
+              Math.max(0, h - inset),
+              Math.max(0, radii[0] - inset),
+              Math.max(0, radii[1] - inset)
+            ));
+            borderPath.setAttribute("fill", "none");
+            borderPath.setAttribute("stroke", bt.color);
+            borderPath.setAttribute("stroke-width", String(bw));
+            if (bt.style === "dashed") {
+              borderPath.setAttribute("stroke-dasharray", "4 3");
+            } else if (bt.style === "dotted") {
+              borderPath.setAttribute("stroke-dasharray", "1.5 2");
+            }
+            if (opacityAttr) {
+              borderPath.setAttribute("opacity", opacityAttr);
+            }
+            svg.append(borderPath);
+            shapeCount += 1;
+            visualShapeCount += 1;
+            drewMeaningfulContent = true;
+          }
+        } else {
+          if (hasFill) {
+            svg.append(createSvgBoxShape(x, y, w, h, radii, {
+              fill: bg,
+              stroke: "none",
+              opacity: opacityAttr
+            }));
+            shapeCount += 1;
+            visualShapeCount += 1;
+            drewMeaningfulContent = true;
+          }
+          const addSideLine = (x1, y1, x2, y2, border) => {
+            if (!border.width || !border.color || shapeCount >= MAX_WIDGET_SVG_SHAPES) {
+              return;
+            }
+            const line = document.createElementNS(SVG_NS, "line");
+            line.setAttribute("x1", String(roundSvgCoord(x1)));
+            line.setAttribute("y1", String(roundSvgCoord(y1)));
+            line.setAttribute("x2", String(roundSvgCoord(x2)));
+            line.setAttribute("y2", String(roundSvgCoord(y2)));
+            line.setAttribute("stroke", border.color);
+            line.setAttribute("stroke-width", String(Math.max(0.75, roundSvgCoord(border.width))));
+            if (border.style === "dashed") {
+              line.setAttribute("stroke-dasharray", "4 3");
+            }
+            if (opacityAttr) {
+              line.setAttribute("opacity", opacityAttr);
+            }
+            svg.append(line);
+            shapeCount += 1;
+            visualShapeCount += 1;
+            drewMeaningfulContent = true;
+          };
+          addSideLine(x, y + bt.width / 2, x + w, y + bt.width / 2, bt);
+          addSideLine(x + w - br.width / 2, y, x + w - br.width / 2, y + h, br);
+          addSideLine(x, y + h - bb.width / 2, x + w, y + h - bb.width / 2, bb);
+          addSideLine(x + bl.width / 2, y, x + bl.width / 2, y + h, bl);
+        }
+
+        for (const ring of extraRings) {
+          if (shapeCount >= MAX_WIDGET_SVG_SHAPES) {
+            break;
+          }
+          const sw = Math.max(0.75, roundSvgCoord(ring.width));
+          const half = sw / 2;
+          const rx = ring.inset ? x + half : x - half;
+          const ry = ring.inset ? y + half : y - half;
+          const rw = ring.inset ? Math.max(0, w - sw) : w + sw;
+          const rh = ring.inset ? Math.max(0, h - sw) : h + sw;
+          const ringRadii = ring.inset
+            ? radii.map((rad) => Math.max(0, rad - half))
+            : radii.map((rad) => (rad > 0.2 ? rad + half : 0));
+          svg.append(createSvgBoxShape(rx, ry, rw, rh, ringRadii, {
+            fill: "none",
+            stroke: ring.color,
+            "stroke-width": String(sw),
+            opacity: opacityAttr
+          }));
+          shapeCount += 1;
+          visualShapeCount += 1;
+          drewMeaningfulContent = true;
+        }
+
+        const outlineStyle = cs.outlineStyle;
+        const outlineWidth = outlineStyle && outlineStyle !== "none" && outlineStyle !== "hidden"
+          ? (parseFloat(cs.outlineWidth) || 0)
+          : 0;
+        const outlineColor = outlineWidth > 0 ? normalizeComputedColor(cs.outlineColor) : "";
+        if (outlineColor && w > 0.5 && h > 0.5 && shapeCount < MAX_WIDGET_SVG_SHAPES) {
+          const ow = Math.max(0.75, roundSvgCoord(outlineWidth));
+          const offset = (parseFloat(cs.outlineOffset) || 0) + ow / 2;
+          const outlineAttrs = {
+            fill: "none",
+            stroke: outlineColor,
+            "stroke-width": String(ow),
+            opacity: opacityAttr
+          };
+          if (outlineStyle === "dashed") {
+            outlineAttrs["stroke-dasharray"] = "4 3";
+          } else if (outlineStyle === "dotted") {
+            outlineAttrs["stroke-dasharray"] = "1.5 2";
+          }
+          svg.append(createSvgBoxShape(
+            x - offset,
+            y - offset,
+            Math.max(0, w + offset * 2),
+            Math.max(0, h + offset * 2),
+            radii.map((rad) => (rad > 0.2 ? Math.max(0, rad + offset) : 0)),
+            outlineAttrs
+          ));
+          shapeCount += 1;
+          visualShapeCount += 1;
+          drewMeaningfulContent = true;
+        }
+      }
+
+      const fontSize = Math.max(9, Math.min(48, parseFloat(cs.fontSize) || 12));
+      const fontWeight = normalizeSvgFontWeight(cs.fontWeight);
+      const fontFamily = normalizeSvgFontFamily(cs.fontFamily);
+      const rawTextColor = String(cs.color || "").trim();
+      const textColor = rawTextColor ? normalizeComputedColor(rawTextColor) : "currentColor";
+
+      for (const child of element.childNodes) {
+        if (shapeCount >= MAX_WIDGET_SVG_SHAPES) {
+          break;
+        }
+        if (child.nodeType === Node.TEXT_NODE) {
+          if (!textColor) {
+            continue;
+          }
+          const lines = measureTextLines(child, fontSize);
+          for (const line of lines) {
+            if (shapeCount >= MAX_WIDGET_SVG_SHAPES) {
+              break;
+            }
+            const cx = (line.rect.left + line.rect.right) / 2 - originX;
+            const cy = (line.rect.top + line.rect.bottom) / 2 - originY;
+            const textEl = document.createElementNS(SVG_NS, "text");
+            textEl.setAttribute("x", String(roundSvgCoord(cx)));
+            textEl.setAttribute("y", String(roundSvgCoord(cy)));
+            textEl.setAttribute("text-anchor", "middle");
+            textEl.setAttribute("dominant-baseline", "central");
+            textEl.setAttribute("font-size", `${roundSvgCoord(fontSize)}px`);
+            textEl.setAttribute("font-weight", fontWeight);
+            textEl.setAttribute("font-family", fontFamily);
+            textEl.setAttribute("fill", textColor);
+            if (opacityAttr) {
+              textEl.setAttribute("opacity", opacityAttr);
+            }
+            textEl.textContent = line.text;
+            svg.append(textEl);
+            shapeCount += 1;
+            textShapeCount += 1;
+            drewMeaningfulContent = true;
+          }
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          walk(child, opacity);
+        }
+      }
+    };
+
+    walk(stage, 1);
+    if (!drewMeaningfulContent) {
+      return null;
+    }
+    // Reject degenerate text-only stubs (e.g. an unhydrated "Learn more / 了解更多"
+    // fallback or raw LaTeX probe with zero visual diagram primitives).
+    if (visualShapeCount === 0 && (width < 220 || height < 90 || textShapeCount <= 2)) {
+      return null;
+    }
+    return svg;
+  }
+
+  function extractLearningBlockCaptions(block) {
+    const captionPanel = block?.querySelector?.(".caption-panel");
+    if (!captionPanel) {
+      return [];
+    }
+    if (captionPanel.closest(".sr-only, [hidden]") || isHiddenWithinScope(captionPanel, block)) {
+      return [];
+    }
+    if (captionPanel.isConnected) {
+      const panelStyle = getComputedStyle(captionPanel);
+      if (panelStyle.display === "none" || panelStyle.visibility === "collapse" || parseFloat(panelStyle.opacity) <= 0.01) {
+        return [];
+      }
+    }
+    const isVisibleCaptionNode = (node) => {
+      if (!node || node.closest(".sr-only, [hidden]") || isHiddenWithinScope(node, captionPanel)) {
+        return false;
+      }
+      if (node.isConnected) {
+        for (let current = node; current && current !== captionPanel; current = current.parentElement) {
+          if (parseFloat(getComputedStyle(current).opacity) <= 0.01) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+    const lines = [...captionPanel.querySelectorAll("[data-learning-block-caption-line]")]
+      .filter(isVisibleCaptionNode);
+    let sources = lines.length
+      ? lines
+      : [...captionPanel.querySelectorAll(".caption-text")].filter(isVisibleCaptionNode);
+    if (!sources.length) {
+      sources = [...captionPanel.querySelectorAll("p, div")]
+        .filter((node) => isVisibleCaptionNode(node) && !node.querySelector("p, div") && normalizeText(node.textContent || "").trim());
+    }
+    const results = [];
+    for (const line of sources) {
+      const cloned = line.cloneNode(true);
+      cloned.querySelectorAll("script, style, button, input, .sr-only, [hidden]").forEach((el) => el.remove());
+      const text = normalizeText(cloned.textContent || "").replace(/\s+/g, " ").trim();
+      if (text) {
+        results.push({ node: cloned, text });
+      }
+    }
+    return results;
+  }
+
+  function findControlVariableRow(variable, controlPanel) {
+    const measureSelector = "[data-input-selector-label-measure], [data-input-selector-overflow-measure], [data-input-selector-discrete-width-measure], .sr-only, [hidden]";
+    const countVariables = (el) => [...el.querySelectorAll("[data-input-selector-variable]")]
+      .filter((node) => !node.closest(measureSelector)).length;
+    let current = variable.parentElement;
+    while (current && current !== controlPanel && controlPanel.contains(current)) {
+      if (countVariables(current) > 1) {
+        return variable.parentElement;
+      }
+      if (current.querySelector("[role='radiogroup'], input, [role='slider'], select, output")) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+    return variable.parentElement;
+  }
+
+  function extractLearningBlockControlSummary(block) {
+    const controlPanel = block?.querySelector?.(".control-panel");
+    if (!controlPanel) {
+      return "";
+    }
+    const items = [];
+    const seenLabels = new Set();
+    const variables = [...controlPanel.querySelectorAll("[data-input-selector-variable]")]
+      .filter((node) => !node.closest("[data-input-selector-label-measure], [data-input-selector-overflow-measure], [data-input-selector-discrete-width-measure], .sr-only, [hidden]"));
+    for (const variable of variables) {
+      const label = normalizeText(variable.textContent || "").replace(/\s+/g, " ").trim();
+      if (!label || seenLabels.has(label)) {
+        continue;
+      }
+      seenLabels.add(label);
+      const row = findControlVariableRow(variable, controlPanel);
+      if (!row) {
+        continue;
+      }
+      let valueText = "";
+      const radioGroup = row.querySelector("[role='radiogroup']");
+      if (radioGroup) {
+        const radios = [...radioGroup.querySelectorAll("[role='radio'], button")];
+        const activeRadio = radios.find((btn) => btn.getAttribute("aria-checked") === "true" || btn.getAttribute("data-state") === "checked")
+          || radios.find((btn) => {
+            const bg = btn.isConnected ? normalizeComputedColor(getComputedStyle(btn).backgroundColor) : "";
+            return Boolean(bg);
+          });
+        if (activeRadio) {
+          valueText = normalizeText(activeRadio.textContent || "").replace(/\s+/g, " ").trim();
+        }
+      }
+      if (!valueText) {
+        const input = row.querySelector("input");
+        if (input && String(input.value || "").trim()) {
+          valueText = String(input.value).trim();
+        }
+      }
+      if (!valueText) {
+        const slider = row.querySelector("[role='slider']");
+        if (slider) {
+          valueText = (slider.getAttribute("aria-valuetext") || slider.getAttribute("aria-valuenow") || "").trim();
+        }
+      }
+      if (!valueText) {
+        const select = row.querySelector("select");
+        if (select) {
+          const selected = select.options && select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
+          valueText = normalizeText((selected ? selected.textContent : select.value) || "").replace(/\s+/g, " ").trim();
+        }
+      }
+      if (!valueText) {
+        const output = row.querySelector("output");
+        if (output) {
+          valueText = normalizeText(output.textContent || "").replace(/\s+/g, " ").trim();
+        }
+      }
+      items.push(valueText ? `${label}: ${valueText}` : label);
+    }
+    return items.join(" · ");
+  }
+
+  function acquireOffscreenMeasureHost(host) {
+    if (!host || !host.isConnected || !host.classList.contains(HIDDEN_TURN_CLASS)
+      || host.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
+      return null;
+    }
+    let leases = offscreenMeasureHostLeases.get(host);
+    if (!leases) {
+      leases = new Set();
+      offscreenMeasureHostLeases.set(host, leases);
+    }
+    const token = {};
+    const wasEmpty = leases.size === 0;
+    leases.add(token);
+    if (wasEmpty) {
+      host.classList.add(OFFSCREEN_MEASURE_HOST_CLASS);
+    }
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      const currentLeases = offscreenMeasureHostLeases.get(host);
+      if (!currentLeases || !currentLeases.has(token)) {
+        return;
+      }
+      currentLeases.delete(token);
+      if (currentLeases.size === 0) {
+        offscreenMeasureHostLeases.delete(host);
+        host.classList.remove(OFFSCREEN_MEASURE_HOST_CLASS);
+      }
+    };
+  }
+
+  function clearOffscreenMeasureHost(host) {
+    if (!host) {
+      return;
+    }
+    offscreenMeasureHostLeases.delete(host);
+    host.classList.remove(OFFSCREEN_MEASURE_HOST_CLASS);
+  }
+
+  function waitLayoutFrame() {
+    return new Promise((resolve) => {
+      let settled = false;
+      let rafId = 0;
+      const done = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        if (rafId && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rafId);
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, 80);
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(done);
+      }
+    });
+  }
+
+  function hasHydratedWidgetStage(block) {
+    const stage = findLearningBlockStage(block);
+    if (!stage) {
+      return false;
+    }
+    const explicitVis = queryElements(stage, "[data-sort-bar-visualization], [data-quicksort-phase], canvas")
+      .filter((node) => !node.closest(`.caption-panel, .control-panel, [data-widget-share-button], button, [role='button'], .sr-only, [hidden], ${PLUGIN_UI_SELECTOR}`));
+    if (explicitVis.length > 0) {
+      return explicitVis.some(isMeasurableStageCandidate);
+    }
+    if (queryElements(stage, "svg").some(isMeasurableStageCandidate)) {
+      return true;
+    }
+    const rect = stage.getBoundingClientRect();
+    if (rect.width < 160 || rect.height < 72) {
+      return false;
+    }
+    return Boolean(
+      stage.matches(".learning-block-wide-playback, [data-learning-block-wide-width], [role='img']")
+      || block.querySelector("[data-learning-block='true'], .learning-block-wide-playback")
+      || block.matches("[data-learning-block='true']")
+    ) && stage.textContent.trim().length > 0;
+  }
+
+  async function hydrateInteractiveWidgets(targetTurn = null, onReady = null, options = {}) {
+    const candidateTurns = [];
+    if (targetTurn && targetTurn.isConnected) {
+      candidateTurns.push(targetTurn);
+    } else {
+      for (const turn of getAssistantTurns()) {
+        const hiddenHost = turn.closest(`.${HIDDEN_TURN_CLASS}`);
+        if (hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
+          candidateTurns.push(turn);
+        }
+      }
+    }
+
+    const hasOnReady = typeof onReady === "function";
+    const forceRehydrate = Boolean(options && options.force);
+    const heldLeases = new Map();
+    const blocksToHydrate = [];
+    let observer = null;
+    try {
+      for (const turn of candidateTurns) {
+        const hiddenHost = turn && turn.isConnected ? turn.closest(`.${HIDDEN_TURN_CLASS}`) : null;
+        if (!hiddenHost || hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
+          continue;
+        }
+        const entries = getTurnLearningBlocks(turn);
+        if (!entries.length) {
+          continue;
+        }
+        let release = heldLeases.get(hiddenHost) || null;
+        let acquiredHere = false;
+        if (!release) {
+          release = acquireOffscreenMeasureHost(hiddenHost);
+          if (!release) {
+            continue;
+          }
+          acquiredHere = true;
+        }
+        let keepHeld = !acquiredHere;
+        try {
+          if (entries.some((entry) => entry.block && entry.block.isConnected && hydratedLearningBlocks.has(entry.block))) {
+            void hiddenHost.offsetWidth;
+          }
+          const needing = entries
+            .map((entry) => entry.block)
+            .filter((block) => block && block.isConnected && (
+              forceRehydrate
+              || !hydratedLearningBlocks.has(block)
+              || !hasHydratedWidgetStage(block)
+            ));
+          if (needing.length || hasOnReady) {
+            if (acquiredHere) {
+              heldLeases.set(hiddenHost, release);
+            }
+            blocksToHydrate.push(...needing);
+            keepHeld = true;
+          }
+        } finally {
+          if (!keepHeld && acquiredHere) {
+            release();
+          }
+        }
+      }
+
+      if (!blocksToHydrate.length) {
+        if (hasOnReady) {
+          heldLeases.forEach((_release, host) => {
+            void host.offsetWidth;
+          });
+          await onReady(false);
+        }
+        return false;
+      }
+
+      let mutated = false;
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(() => {
+          mutated = true;
+        });
+        for (const block of blocksToHydrate) {
+          if (block.isConnected) {
+            observer.observe(block, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+          }
+        }
+      }
+      heldLeases.forEach((_release, host) => {
+        void host.offsetWidth;
+      });
+      await waitLayoutFrame();
+      await waitLayoutFrame();
+      const allHydrated = () => blocksToHydrate.every((block) => !block.isConnected || hasHydratedWidgetStage(block));
+      if (!allHydrated() || mutated) {
+        mutated = false;
+        await sleepMs(80);
+        await waitLayoutFrame();
+        if (mutated) {
+          mutated = false;
+          await sleepMs(100);
+          await waitLayoutFrame();
+        }
+      }
+      for (const block of blocksToHydrate) {
+        learningBlockSnapshots.delete(block);
+        if (block.isConnected && hasHydratedWidgetStage(block)) {
+          hydratedLearningBlocks.add(block);
+        }
+      }
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (hasOnReady) {
+        await onReady(true);
+      }
+      return true;
+    } finally {
+      if (observer) {
+        observer.disconnect();
+      }
+      heldLeases.forEach((release) => {
+        release();
+      });
+    }
+  }
+
+  function withMeasuredLearningBlock(block, callback) {
+    const hiddenHost = block?.closest?.(`.${HIDDEN_TURN_CLASS}`);
+    const spotlightTurn = block?.closest?.(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`);
+    const releaseHost = hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
+      ? acquireOffscreenMeasureHost(hiddenHost)
+      : null;
+    const needsMeasureWidget = Boolean(
+      !releaseHost
+      && spotlightTurn
+      && !block.classList.contains(WIDGET_SPOTLIGHT_TARGET_CLASS)
+      && !block.classList.contains(OFFSCREEN_MEASURE_WIDGET_CLASS)
+    );
+    if (releaseHost) {
+      void block.offsetWidth;
+    } else if (needsMeasureWidget) {
+      block.classList.add(OFFSCREEN_MEASURE_WIDGET_CLASS);
+      void block.offsetWidth;
+    }
+    try {
+      return callback();
+    } finally {
+      if (releaseHost) {
+        releaseHost();
+      } else if (needsMeasureWidget) {
+        block.classList.remove(OFFSCREEN_MEASURE_WIDGET_CLASS);
+      }
+    }
+  }
+
+  function isMeasurableStageCandidate(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.closest(`.caption-panel, .control-panel, .katex-mathml, annotation, annotation-xml, [data-widget-share-button], button, [role='button'], .sr-only, [hidden], ${PLUGIN_UI_SELECTOR}`)) {
+      return false;
+    }
+    const cs = getComputedStyle(node);
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) <= 0.01) {
+      return false;
+    }
+    const rect = node.getBoundingClientRect();
+    return rect.width >= 16 && rect.height >= 16;
+  }
+
+  function findLearningBlockStage(block) {
+    if (!block) {
+      return null;
+    }
+    const orderedSelectors = [
+      ".learning-block-wide-playback",
+      "[data-learning-block-wide-width]",
+      "[data-sort-bar-visualization]",
+      "[role='img']"
+    ];
+    for (const selector of orderedSelectors) {
+      const matches = queryElements(block, selector).filter(isMeasurableStageCandidate);
+      if (matches.length) {
+        if (selector === "[role='img']") {
+          matches.sort((a, b) => {
+            const ra = a.getBoundingClientRect();
+            const rb = b.getBoundingClientRect();
+            return (rb.width * rb.height) - (ra.width * ra.height);
+          });
+        }
+        return matches[0];
+      }
+    }
+    const directCandidates = [...block.children].filter((child) => {
+      if (!isMeasurableStageCandidate(child)
+        || child.matches(".caption-panel, .control-panel, [data-input-selector-group], a, button, span.katex")
+        || isButtonOnlyWrapper(child)) {
+        return false;
+      }
+      const rect = child.getBoundingClientRect();
+      const hasVisualMedia = Boolean(child.querySelector("svg, canvas, [role='img']"));
+      if (!hasVisualMedia && (rect.width < 160 || rect.height < 72)) {
+        return false;
+      }
+      return Boolean(hasVisualMedia || child.querySelectorAll("div").length >= 3);
+    });
+    if (directCandidates.length) {
+      directCandidates.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return (rb.width * rb.height) - (ra.width * ra.height);
+      });
+      return directCandidates[0];
+    }
+    return null;
+  }
+
+  function buildLearningBlockStageMedia(block, stage, learningType) {
+    if (!stage) {
+      return null;
+    }
+    // If a future learning block renders primarily onto a <canvas>, capture its PNG pixels directly.
+    const largeCanvas = [...stage.querySelectorAll("canvas")].find((node) => {
+      const r = node.getBoundingClientRect();
+      return r.width >= 80 && r.height >= 80;
+    });
+    if (largeCanvas) {
+      try {
+        const png = largeCanvas.toDataURL("image/png");
+        if (png.startsWith("data:image/png;base64,")) {
+          const img = document.createElement("img");
+          img.src = png;
+          img.alt = formatLearningBlockLabel(learningType);
+          img.className = "cgqa-rich-media";
+          return img;
+        }
+      } catch (_error) {
+        // Fall through to SVG snapshot.
+      }
+    }
+    const roleImg = stage.matches("[role='img'][aria-label]") ? stage : stage.querySelector("[role='img'][aria-label]");
+    const ariaLabel = roleImg?.getAttribute("aria-label") || `${formatLearningBlockLabel(learningType)}演示`;
+    return renderLearningStageToSvg(stage, ariaLabel);
+  }
+
+  function normalizeLearningBlocks(snapshot, learningBlocks, clones, format, options = {}) {
+    if (!learningBlocks.length || options.skipLearningBlocks) {
+      return;
+    }
+    const hostScheme = globalThis.CGQATheme && typeof CGQATheme.detectHostColorScheme === "function"
+      ? CGQATheme.detectHostColorScheme()
+      : "";
+    const allowSnapshotCache = options.mode === "stream";
+    for (const entry of learningBlocks) {
+      const clone = clones.get(entry.shell);
+      if (!clone || !snapshot.contains(clone)) {
+        continue;
+      }
+      const { block, widgetIndex, learningType } = entry;
+      const label = formatLearningBlockLabel(learningType);
+
+      if (format === "text") {
+        if (options.omitLearningBlocks) {
+          clone.remove();
+          continue;
+        }
+        const { captions, controlSummary } = withMeasuredLearningBlock(block, () => ({
+          captions: extractLearningBlockCaptions(block),
+          controlSummary: extractLearningBlockControlSummary(block)
+        }));
+        const parts = [`[交互演示：${label}]`];
+        if (captions.length) {
+          parts.push(captions.map((item) => item.text).join(" / "));
+        }
+        if (controlSummary) {
+          parts.push(`(${controlSummary})`);
+        }
+        clone.replaceWith(document.createTextNode(parts.join(" ")));
+        continue;
+      }
+
+      const measured = withMeasuredLearningBlock(block, () => {
+        const captions = extractLearningBlockCaptions(block);
+        const controlSummary = extractLearningBlockControlSummary(block);
+        const stage = findLearningBlockStage(block);
+        const stageRect = stage ? stage.getBoundingClientRect() : null;
+        const sizeKey = stageRect ? `${Math.round(stageRect.width / 2)}x${Math.round(stageRect.height / 2)}` : "0x0";
+        const stageHash = stage ? hashStringFnv1a(stage.innerHTML) : "";
+        const cacheKey = `${hostScheme}|${learningType}|${sizeKey}|${stageHash}|${captions.map((c) => c.text).join("|")}|${controlSummary}`;
+        const cached = allowSnapshotCache ? learningBlockSnapshots.get(block) : null;
+        let stageMarkup = "";
+        if (cached && cached.key === cacheKey && cached.stageMarkup) {
+          stageMarkup = cached.stageMarkup;
+        } else {
+          const stageMedia = buildLearningBlockStageMedia(block, stage, learningType);
+          stageMarkup = stageMedia ? stageMedia.outerHTML : "";
+          if (stageMarkup) {
+            learningBlockSnapshots.set(block, { key: cacheKey, stageMarkup });
+          } else {
+            learningBlockSnapshots.delete(block);
+          }
+        }
+        return { captions, controlSummary, stageMarkup };
+      });
+      const { captions, controlSummary, stageMarkup } = measured;
+
+      const card = document.createElement("div");
+      card.className = "cgqa-rich-card cgqa-rich-widget";
+      card.setAttribute("data-cgqa-widget-index", String(widgetIndex));
+      if (learningType) {
+        card.setAttribute("data-cgqa-widget-type", learningType);
+      }
+
+      if (stageMarkup) {
+        const stageWrap = document.createElement("div");
+        stageWrap.className = "cgqa-rich-widget-stage";
+        stageWrap.innerHTML = stageMarkup;
+        card.append(stageWrap);
+      } else {
+        const placeholder = document.createElement("span");
+        placeholder.className = "cgqa-rich-placeholder";
+        placeholder.textContent = `[交互演示：${label}]`;
+        card.append(placeholder);
+      }
+
+      if (captions.length) {
+        const captionWrap = document.createElement("div");
+        captionWrap.className = "cgqa-rich-widget-caption";
+        for (const item of captions) {
+          const p = document.createElement("p");
+          p.className = "cgqa-rich-text";
+          while (item.node.firstChild) {
+            p.append(item.node.firstChild);
+          }
+          captionWrap.append(p);
+        }
+        card.append(captionWrap);
+      }
+
+      if (controlSummary) {
+        const meta = document.createElement("div");
+        meta.className = "cgqa-rich-widget-meta";
+        const summary = document.createElement("span");
+        summary.className = "cgqa-rich-widget-summary";
+        summary.textContent = controlSummary;
+        meta.append(summary);
+        card.append(meta);
+      }
+
+      clone.replaceWith(card);
+    }
+  }
+
+  function closeInteractiveWidgetSpotlight() {
+    if (!activeWidgetSpotlight) {
+      return;
+    }
+    const current = activeWidgetSpotlight;
+    activeWidgetSpotlight = null;
+    if (current.widget) {
+      current.widget.classList.remove(WIDGET_SPOTLIGHT_TARGET_CLASS);
+    }
+    if (current.turn) {
+      current.turn.classList.remove(WIDGET_SPOTLIGHT_TURN_CLASS);
+    }
+    current.elevatedAncestors.forEach(({ element, addedElevated, addedRel, addedUncontain, addedUntransform }) => {
+      if (addedElevated) {
+        element.classList.remove(WIDGET_SPOTLIGHT_ELEVATED_CLASS);
+      }
+      if (addedRel) {
+        element.classList.remove(WIDGET_SPOTLIGHT_REL_CLASS);
+      }
+      if (addedUncontain) {
+        element.classList.remove(WIDGET_SPOTLIGHT_UNCONTAIN_CLASS);
+      }
+      if (addedUntransform) {
+        element.classList.remove(WIDGET_SPOTLIGHT_UNTRANSFORM_CLASS);
+      }
+    });
+    document.documentElement.classList.remove(WIDGET_SPOTLIGHT_OPEN_CLASS);
+    current.cleanups.forEach((cleanup) => {
+      try {
+        cleanup();
+      } catch (_error) {
+        // Ignore cleanup errors during spotlight close.
+      }
+    });
+    if (current.bar && current.bar.isConnected) {
+      current.bar.remove();
+    }
+    if (typeof current.onClose === "function") {
+      try {
+        current.onClose();
+      } catch (_error) {
+        // Ignore close callback errors.
+      }
+    }
+  }
+
+  function openInteractiveWidget(turn, widgetInfo = {}, options = {}) {
+    if (!turn || !turn.isConnected) {
+      return { ok: false, reason: "missing-turn" };
+    }
+    const entries = getTurnLearningBlocks(turn);
+    if (!entries.length) {
+      return { ok: false, reason: "missing-widget" };
+    }
+    const requestedIndex = Number(widgetInfo.widgetIndex);
+    const requestedType = String(widgetInfo.widgetType || "").trim().toUpperCase();
+    let matched = Number.isInteger(requestedIndex) && requestedIndex >= 0 && requestedIndex < entries.length
+      ? entries[requestedIndex]
+      : null;
+    if (!matched && requestedType) {
+      matched = entries.find((item) => inferLearningBlockType(item.shell, item.block).toUpperCase() === requestedType) || null;
+    }
+    if (!matched) {
+      matched = entries[0];
+    }
+
+    closeInteractiveWidgetSpotlight();
+
+    const widget = matched.block;
+    const isHiddenTurn = turn.classList.contains(HIDDEN_TURN_CLASS);
+    const elevatedAncestors = [];
+    for (let anc = widget.parentElement; anc && anc !== document.body && anc !== document.documentElement; anc = anc.parentElement) {
+      const cs = getComputedStyle(anc);
+      const isOutsideTurn = anc !== turn && !turn.contains(anc);
+      const hasStackingContext = cs.isolation === "isolate" || cs.zIndex !== "auto" || cs.opacity !== "1"
+        || cs.transform !== "none" || cs.filter !== "none" || cs.backdropFilter !== "none"
+        || (cs.contain && cs.contain !== "none");
+      const hasContainmentOrClip = (cs.contain && cs.contain !== "none")
+        || Boolean(cs.contentVisibility && cs.contentVisibility !== "visible")
+        || /(?:hidden|clip)/.test(`${cs.overflow || ""} ${cs.overflowX || ""} ${cs.overflowY || ""}`)
+        || (cs.clipPath && cs.clipPath !== "none");
+      const hasIdentityTransform = cs.transform === "matrix(1, 0, 0, 1, 0, 0)"
+        || cs.transform === "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)";
+      const needsUntransform = Boolean(
+        (cs.transform !== "none" && (!isOutsideTurn || isHiddenTurn || hasIdentityTransform))
+        || cs.filter !== "none"
+        || cs.backdropFilter !== "none"
+        || (cs.perspective && cs.perspective !== "none")
+      );
+      const addedElevated = isOutsideTurn && hasStackingContext;
+      const addedRel = addedElevated && cs.position === "static";
+      const addedUncontain = anc !== turn && hasContainmentOrClip;
+      const addedUntransform = anc !== turn && needsUntransform;
+      if (addedElevated || addedUncontain || addedUntransform) {
+        if (addedElevated) {
+          anc.classList.add(WIDGET_SPOTLIGHT_ELEVATED_CLASS);
+        }
+        if (addedRel) {
+          anc.classList.add(WIDGET_SPOTLIGHT_REL_CLASS);
+        }
+        if (addedUncontain) {
+          anc.classList.add(WIDGET_SPOTLIGHT_UNCONTAIN_CLASS);
+        }
+        if (addedUntransform) {
+          anc.classList.add(WIDGET_SPOTLIGHT_UNTRANSFORM_CLASS);
+        }
+        elevatedAncestors.push({ element: anc, addedElevated, addedRel, addedUncontain, addedUntransform });
+      }
+    }
+
+    clearOffscreenMeasureHost(turn);
+    turn.classList.add(WIDGET_SPOTLIGHT_TURN_CLASS);
+    if (turn.isConnected) {
+      const turnCs = getComputedStyle(turn);
+      if ((turnCs.contain && turnCs.contain !== "none") || (turnCs.contentVisibility && turnCs.contentVisibility !== "visible")) {
+        turn.classList.add(WIDGET_SPOTLIGHT_UNCONTAIN_CLASS);
+        elevatedAncestors.push({ element: turn, addedElevated: false, addedRel: false, addedUncontain: true, addedUntransform: false });
+      }
+    }
+    widget.classList.add(WIDGET_SPOTLIGHT_TARGET_CLASS);
+    document.documentElement.classList.add(WIDGET_SPOTLIGHT_OPEN_CLASS);
+
+    const learningType = inferLearningBlockType(matched.shell, widget) || String(widgetInfo.widgetType || "").trim();
+    const label = formatLearningBlockLabel(learningType);
+
+    const bar = document.createElement("div");
+    bar.className = WIDGET_SPOTLIGHT_BAR_CLASS;
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", `交互演示：${label}`);
+
+    const title = document.createElement("span");
+    title.className = "cgqa-widget-spotlight-title";
+    title.textContent = `交互演示 · ${label}`;
+    bar.append(title);
+
+    const actions = document.createElement("div");
+    actions.className = "cgqa-widget-spotlight-actions";
+
+    if (typeof options.onSyncSnapshot === "function") {
+      const syncBtn = document.createElement("button");
+      syncBtn.type = "button";
+      syncBtn.className = "cgqa-widget-spotlight-btn is-primary";
+      syncBtn.textContent = "同步画面到提问";
+      syncBtn.addEventListener("click", async () => {
+        syncBtn.disabled = true;
+        syncBtn.textContent = "同步中…";
+        try {
+          learningBlockSnapshots.delete(widget);
+          await options.onSyncSnapshot();
+          if (syncBtn.isConnected) {
+            syncBtn.textContent = "已同步";
+            setTimeout(() => {
+              if (syncBtn.isConnected) {
+                syncBtn.disabled = false;
+                syncBtn.textContent = "同步画面到提问";
+              }
+            }, 1200);
+          }
+        } catch (_error) {
+          if (syncBtn.isConnected) {
+            syncBtn.disabled = false;
+            syncBtn.textContent = "同步画面到提问";
+          }
+        }
+      });
+      actions.append(syncBtn);
+    }
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "cgqa-widget-spotlight-btn";
+    closeBtn.textContent = "关闭 (Esc)";
+    closeBtn.addEventListener("click", () => {
+      closeInteractiveWidgetSpotlight();
+    });
+    actions.append(closeBtn);
+    bar.append(actions);
+    document.body.append(bar);
+
+    const onPointerDown = (event) => {
+      if (!activeWidgetSpotlight) {
+        return;
+      }
+      const target = event.target;
+      if ((target && widget.contains(target))
+        || (target && bar.contains(target))
+        || (target && target.closest && target.closest("[data-radix-popper-content-wrapper], [role='listbox'], [role='menu']") && !target.closest(".cgqa-root"))) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      closeInteractiveWidgetSpotlight();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeInteractiveWidgetSpotlight();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+
+    activeWidgetSpotlight = {
+      turn,
+      widget,
+      bar,
+      elevatedAncestors,
+      onClose: options.onClose,
+      cleanups: [
+        () => document.removeEventListener("pointerdown", onPointerDown, true),
+        () => document.removeEventListener("keydown", onKeyDown, true)
+      ]
+    };
+    return { ok: true, label, learningType };
+  }
+
   function normalizeFormulaNodes(root, format) {
     root.querySelectorAll(".katex, math").forEach((node) => {
       if (!root.contains(node) || node.matches("math") && node.closest(".katex")) {
@@ -2460,7 +4479,7 @@
       }
       const source = sources.get(node);
       const richClass = getSnapshotRichClass(source);
-      const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation)$/.test(name)
+      const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation|widget|widget-stage|widget-caption|widget-meta|widget-summary)$/.test(name)
         || node.matches("code") && /^language-[\w-]+$/.test(name));
       if (richClass) {
         classes.push(richClass);
@@ -3477,8 +5496,12 @@
   }
 
   function getThoughtBoundaryNodes(root) {
+    const widgetShells = getTurnLearningBlocks(root).map((entry) => entry.shell);
     return [...root.querySelectorAll(`button, [role='button'], details, ${THOUGHT_SECTION_SELECTOR}`)]
-      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isThoughtSection(node));
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR)
+        && !node.closest(LEARNING_BLOCK_EXPLICIT_SELECTOR)
+        && !widgetShells.some((shell) => shell === node || shell.contains(node))
+        && isThoughtSection(node));
   }
 
   function getResponseContentRoots(turn) {
@@ -3493,12 +5516,16 @@
     return boundary ? roots.filter((root) => Boolean(boundary.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING)) : roots;
   }
 
-  function getAssistantContentText(contentRoots) {
-    return contentRoots.map((root) => getReadableText(root)).filter((text) => text.trim()).join("\n\n");
+  function getAssistantContentText(contentRoots, options = {}) {
+    return contentRoots.map((root) => getReadableText(root, options)).filter((text) => text.trim()).join("\n\n");
   }
 
   function getAssistantContentHtml(contentRoots, options = {}) {
-    return contentRoots.map(options.mode === "stream" ? getContentSnapshotHtml : getSanitizedHtml).filter(Boolean).join("");
+    const mode = options.mode === "stream" ? "stream" : "final";
+    return contentRoots
+      .map((root) => (mode === "stream" ? getContentSnapshotHtml(root, { mode }) : getSanitizedHtml(root, { mode })))
+      .filter(Boolean)
+      .join("");
   }
 
   function buildAssistantMessageRecord(turn, index, options = {}) {
@@ -3506,6 +5533,19 @@
     const contentRoots = getResponseContentRoots(turn);
     const text = getAssistantContentText(contentRoots, options);
     const html = getAssistantContentHtml(contentRoots, options);
+    const legacyMatchTexts = [];
+    let proseOutsideWidgets = "";
+    if (options.mode !== "stream" && html.includes("cgqa-rich-widget")) {
+      const legacyText = getAssistantContentText(contentRoots, { ...options, skipLearningBlocks: true });
+      if (legacyText && legacyText !== text) {
+        legacyMatchTexts.push(legacyText);
+      }
+      proseOutsideWidgets = getAssistantContentText(contentRoots, { ...options, omitLearningBlocks: true });
+      if (proseOutsideWidgets && proseOutsideWidgets.length >= 24
+        && proseOutsideWidgets !== text && !legacyMatchTexts.includes(proseOutsideWidgets)) {
+        legacyMatchTexts.push(proseOutsideWidgets);
+      }
+    }
     return {
       index,
       turn,
@@ -3514,6 +5554,8 @@
       responseKind: turn.matches(MESSAGE_UNIT_SELECTOR) && isGeneratedImageResponse(turn) ? "generated-image" : "answer",
       text,
       html,
+      legacyMatchTexts,
+      proseOutsideWidgets,
       htmlSanitized: options.mode !== "stream",
       contentFormat: html ? "html" : "text"
     };
@@ -3783,6 +5825,7 @@
   }
 
   function unhideMainTurn(turn) {
+    clearOffscreenMeasureHost(turn);
     if (turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.remove(HIDDEN_TURN_CLASS);
     }
@@ -3859,6 +5902,7 @@
     if (!element || !element.isConnected) {
       return false;
     }
+    const insideSpotlightTurn = Boolean(element.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`));
     for (let node = element; node; node = node.parentElement) {
       const style = getComputedStyle(node);
       // Plugin-hidden main-chat replies still belong to the current branch
@@ -3866,8 +5910,11 @@
       const pluginHidden = node.classList.contains(HIDDEN_TURN_CLASS)
         || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
         || node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS);
+      const spotlightInheritedHidden = insideSpotlightTurn && Boolean(node.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`));
       if (node.hidden || node.matches(HIDDEN_UI_SELECTOR)
-        || style.display === "none" && !pluginHidden || style.visibility === "hidden" || style.visibility === "collapse") {
+        || style.display === "none" && !pluginHidden
+        || (style.visibility === "hidden" && !spotlightInheritedHidden)
+        || style.visibility === "collapse") {
         return false;
       }
     }
@@ -4456,6 +6503,10 @@
     stopGeneration,
     completePendingResponse,
     resolveCitationLinks,
+    hasInteractiveWidgets,
+    hydrateInteractiveWidgets,
+    openInteractiveWidget,
+    closeInteractiveWidgetSpotlight,
     getScrollContainer,
     submitPrompt
   };

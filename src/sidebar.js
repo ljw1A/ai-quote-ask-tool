@@ -69,6 +69,7 @@
       clock: ["M12 6v6l4 2", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
       externalLink: ["M7 17 17 7", "M9 7h8v8"],
       eye: ["M2 12C6 3 18 3 22 12c-4 9-16 9-20 0z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+      play: ["M8 5.5v13l10-6.5z"],
       power: ["M12 2v10", "M18.4 6.6a9 9 0 1 1-12.8 0"],
       quote: ["M4 7h6v6H4z", "M10 13c0 4-2 5-5 5", "M14 7h6v6h-6z", "M20 13c0 4-2 5-5 5"],
       refresh: ["M21 12a9 9 0 0 1-15.4 6.4L3 16", "M3 21v-5h5", "M3 12A9 9 0 0 1 18.4 5.6L21 8", "M21 3v5h-5"],
@@ -107,7 +108,7 @@
       "top: 0 !important",
       "left: 0 !important",
       "right: auto !important",
-      "z-index: 2147483646 !important",
+      "z-index: 2147483645 !important",
       "display: flex !important",
       "flex-direction: column !important",
       `width: min(${PANEL_DEFAULT_WIDTH}px, calc(100vw - 24px)) !important`,
@@ -245,11 +246,70 @@
     wrapper.append(header, pre);
   }
 
+  const WIDGET_TYPE_LABELS = {
+    BUBBLE_SORT: "冒泡排序",
+    QUICKSORT: "快速排序",
+    QUICK_SORT: "快速排序",
+    MERGE_SORT: "归并排序",
+    INSERTION_SORT: "插入排序",
+    SELECTION_SORT: "选择排序",
+    HEAP_SORT: "堆排序",
+    SHELL_SORT: "希尔排序",
+    COUNTING_SORT: "计数排序",
+    RADIX_SORT: "基数排序",
+    BUCKET_SORT: "桶排序",
+    TIMSORT: "Timsort 排序",
+    BINARY_SEARCH: "二分查找",
+    BFS: "广度优先搜索",
+    DFS: "深度优先搜索",
+    DIJKSTRA: "Dijkstra 算法",
+    TOPOLOGICAL_SORT: "拓扑排序",
+    A_STAR: "A* 搜索"
+  };
+
+  function formatWidgetTypeLabel(widgetType) {
+    const raw = String(widgetType || "").trim();
+    if (!raw) {
+      return "交互演示";
+    }
+    const upper = raw.toUpperCase();
+    if (WIDGET_TYPE_LABELS[upper]) {
+      return `交互演示 · ${WIDGET_TYPE_LABELS[upper]}`;
+    }
+    const pretty = raw
+      .replace(/[_-]+/g, " ")
+      .replace(/\b([a-z])/gi, (match) => match.toUpperCase())
+      .trim();
+    return pretty ? `交互演示 · ${pretty}` : "交互演示";
+  }
+
+  function enhanceInteractiveWidget(card, interactiveWidgets) {
+    if (!card || card.querySelector(":scope > .cgqa-rich-widget-header")) {
+      return;
+    }
+    const widgetType = card.getAttribute("data-cgqa-widget-type") || "";
+    const header = createElement("div", "cgqa-rich-widget-header");
+    const badge = createElement("span", "cgqa-rich-widget-badge", formatWidgetTypeLabel(widgetType));
+    header.append(badge);
+    if (interactiveWidgets) {
+      const openBtn = createElement("button", "cgqa-widget-open-btn");
+      openBtn.type = "button";
+      openBtn.title = "在主页面打开原生可交互演示";
+      openBtn.append(
+        createSvgIcon("play", "cgqa-svg-icon cgqa-widget-open-icon"),
+        createElement("span", "", "交互演示")
+      );
+      header.append(openBtn);
+    }
+    card.prepend(header);
+  }
+
   function enhanceRenderedRichHtml(container, options = {}) {
     if (!container) {
       return;
     }
     const resolvableCitations = Boolean(options.resolvableCitations);
+    const interactiveWidgets = Boolean(options.interactiveWidgets);
     container.querySelectorAll(".cgqa-rich-citation").forEach((pill) => {
       if (resolvableCitations && pill.tagName === "SPAN") {
         pill.classList.add("is-resolvable");
@@ -270,6 +330,7 @@
       last.nodeValue = `${match[1]}${match[2]}`;
       pill.append(createElement("span", "cgqa-citation-count", match[3]));
     });
+    Array.from(container.querySelectorAll(".cgqa-rich-widget")).forEach((card) => enhanceInteractiveWidget(card, interactiveWidgets));
     Array.from(container.querySelectorAll("pre")).forEach(enhanceCodeBlock);
   }
 
@@ -322,6 +383,7 @@
     let replySourcePicker = null;
     let citationPopover = null;
     const resolvableCitations = Boolean(callbacks && typeof callbacks.onOpenCitation === "function");
+    const interactiveWidgets = Boolean(callbacks && typeof callbacks.onOpenInteractiveWidget === "function");
 
     function removeOwnedPanel() {
       if (embedded) {
@@ -354,9 +416,21 @@
 
       const previousMessages = root && root.querySelector(".cgqa-messages");
       const previousInput = root && root.querySelector(".cgqa-input");
-      const preservedInputValue = options.preserveInput && previousInput && activeThreadId === thread.threadId
-        ? previousInput.value
-        : "";
+      const shouldPreserveInput = Boolean(options.preserveInput && previousInput && activeThreadId === thread.threadId);
+      const preservedInputValue = shouldPreserveInput ? previousInput.value : "";
+      const preservedInputFocused = Boolean(shouldPreserveInput && document.activeElement === previousInput);
+      const preservedSelectionStart = preservedInputFocused && Number.isInteger(previousInput.selectionStart)
+        ? previousInput.selectionStart
+        : null;
+      const preservedSelectionEnd = preservedInputFocused && Number.isInteger(previousInput.selectionEnd)
+        ? previousInput.selectionEnd
+        : null;
+      const preservedSelectionDirection = preservedInputFocused && typeof previousInput.selectionDirection === "string"
+        ? previousInput.selectionDirection
+        : undefined;
+      const preservedInputScrollTop = shouldPreserveInput && Number.isFinite(previousInput.scrollTop)
+        ? previousInput.scrollTop
+        : 0;
       const scrollSnapshot = getMessageScrollSnapshot(previousMessages);
       const sameThread = activeThreadId === thread.threadId;
       const reason = options.reason || "update";
@@ -397,7 +471,20 @@
         syncPanelToViewport(root, panelSize || getDefaultPanelSize());
       }
       autoResizeInput(input);
+      if (preservedInputScrollTop > 0 && input) {
+        input.scrollTop = preservedInputScrollTop;
+      }
       syncQuoteView();
+      if (preservedInputFocused && input && !input.disabled && root.dataset.cgqaInputDisabled !== "true") {
+        input.focus({ preventScroll: true });
+        if (preservedSelectionStart !== null && preservedSelectionEnd !== null && typeof input.setSelectionRange === "function") {
+          try {
+            input.setSelectionRange(preservedSelectionStart, preservedSelectionEnd, preservedSelectionDirection);
+          } catch (_error) {
+            // Ignore selection range errors on unsupported inputs.
+          }
+        }
+      }
       if (!embedded) {
         panelInteractions = bindPanelInteractions(root, (size) => {
           panelSize = size;
@@ -412,6 +499,7 @@
       });
       bindMessageScrollState(messages);
       bindCitationInteractions(messages, thread.threadId);
+      bindWidgetInteractions(messages, thread.threadId);
       applyMessageScrollState(messages, scrollSnapshot, {
         sameThread,
         reason,
@@ -781,6 +869,38 @@
       });
     }
 
+    function bindWidgetInteractions(messages, threadId) {
+      if (!messages || !interactiveWidgets) {
+        return;
+      }
+      messages.addEventListener("click", (event) => {
+        const button = event.target && event.target.closest ? event.target.closest(".cgqa-widget-open-btn") : null;
+        if (!button || !messages.contains(button) || button.disabled) {
+          return;
+        }
+        const widgetEl = button.closest(".cgqa-rich-widget");
+        const messageEl = button.closest(".cgqa-message[data-message-index]");
+        const htmlBody = button.closest(".cgqa-message-html");
+        if (!widgetEl || !messageEl || !htmlBody) {
+          return;
+        }
+        const messageIndex = Number(messageEl.dataset.messageIndex);
+        if (!Number.isInteger(messageIndex)) {
+          return;
+        }
+        const attrIndex = Number(widgetEl.getAttribute("data-cgqa-widget-index"));
+        const allWidgets = [...htmlBody.querySelectorAll(".cgqa-rich-widget")];
+        const widgetIndex = Number.isInteger(attrIndex) && attrIndex >= 0 ? attrIndex : allWidgets.indexOf(widgetEl);
+        const widgetType = widgetEl.getAttribute("data-cgqa-widget-type") || "";
+        event.preventDefault();
+        event.stopPropagation();
+        callbacks.onOpenInteractiveWidget(threadId, messageIndex, {
+          widgetIndex,
+          widgetType
+        });
+      });
+    }
+
     window.addEventListener("resize", handleResize);
 
     return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, showReplySourcePicker, showCitationSourcesPopover, setColorScheme, destroy };
@@ -932,12 +1052,12 @@
     function renderFormattedStreamingUpdate(body, update, state) {
       try {
         if (update.html) {
-          if (!replaceMessageBodyHtml(body, update.html, { sanitized: update.htmlSanitized, resolvableCitations })) {
+          if (!replaceMessageBodyHtml(body, update.html, { sanitized: update.htmlSanitized, resolvableCitations, interactiveWidgets })) {
             state.formattedView = false;
             return;
           }
         } else if (update.markdown) {
-          if (!replaceMessageBodyMarkdown(body, update.text, { resolvableCitations })) {
+          if (!replaceMessageBodyMarkdown(body, update.text, { resolvableCitations, interactiveWidgets })) {
             state.formattedView = false;
             return;
           }
@@ -1507,7 +1627,10 @@
     htmlBody.__cgqaHtml = nextHtml;
     const disclosureStates = readDisclosureStates(htmlBody);
     htmlBody.innerHTML = nextHtml;
-    enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
+    enhanceRenderedRichHtml(htmlBody, {
+      resolvableCitations: Boolean(options.resolvableCitations),
+      interactiveWidgets: Boolean(options.interactiveWidgets)
+    });
     restoreDisclosureStates(htmlBody, disclosureStates);
     body.classList.add("is-html");
     return true;
@@ -1556,7 +1679,10 @@
       body.insertBefore(htmlBody, time || null);
     }
     htmlBody.innerHTML = CGQASanitize.renderStreamingMarkdown(text);
-    enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
+    enhanceRenderedRichHtml(htmlBody, {
+      resolvableCitations: Boolean(options.resolvableCitations),
+      interactiveWidgets: Boolean(options.interactiveWidgets)
+    });
     return true;
   }
 
@@ -2164,7 +2290,8 @@
       body.classList.add("is-failed");
     }
     renderMessageBody(body, message, {
-      resolvableCitations: Boolean(callbacks && typeof callbacks.onOpenCitation === "function")
+      resolvableCitations: Boolean(callbacks && typeof callbacks.onOpenCitation === "function"),
+      interactiveWidgets: Boolean(callbacks && typeof callbacks.onOpenInteractiveWidget === "function")
     });
     labelRow.append(meta);
     content.append(labelRow, body);
@@ -2218,7 +2345,7 @@
   function getCopyableMessageText(message, messageBody) {
     const htmlBody = messageBody && messageBody.querySelector(".cgqa-message-html");
     if (htmlBody && htmlBody.isConnected) {
-      const headers = [...htmlBody.querySelectorAll(".cgqa-code-header")];
+      const headers = [...htmlBody.querySelectorAll(".cgqa-code-header, .cgqa-rich-widget-header")];
       const citations = [...htmlBody.querySelectorAll(".cgqa-rich-citation")];
       const previousHidden = headers.map((header) => header.hidden);
       const previousDisplay = citations.map((pill) => pill.style.display);
@@ -2314,7 +2441,10 @@
       body.classList.remove("is-waiting");
       const htmlBody = createElement("div", "cgqa-message-html");
       htmlBody.innerHTML = html;
-      enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
+      enhanceRenderedRichHtml(htmlBody, {
+        resolvableCitations: Boolean(options.resolvableCitations),
+        interactiveWidgets: Boolean(options.interactiveWidgets)
+      });
       body.classList.add("is-html");
       body.append(htmlBody);
       return;

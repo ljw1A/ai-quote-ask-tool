@@ -681,6 +681,74 @@ async function verifyCodeDiagramLayout(page) {
   ]);
   assert.equal(citationUi.closedByEsc, true);
   console.log("PASS interactive span citation pill click resolution and multi-source popover lifecycle");
+
+  // Verify portable interactive widget sanitization and sidebar decoration + click trigger
+  const widgetUi = await page.evaluate(() => {
+    const rawHtml = `
+      <div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="QUICKSORT" onclick="alert(1)">
+        <div class="cgqa-rich-widget-stage">
+          <svg viewBox="0 0 420 200" role="img" aria-label="QuickSort">
+            <rect x="0" y="0" width="420" height="200" fill="rgb(255, 255, 255)"></rect>
+            <text x="210" y="100" font-size="14px" font-weight="600" font-family="sans-serif" fill="rgb(13, 13, 13)">Choose pivot 4</text>
+          </svg>
+        </div>
+        <div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">Choose pivot 4</p></div>
+        <div class="cgqa-rich-widget-meta"><span class="cgqa-rich-widget-summary">Input: Mixed · Trace: 0</span></div>
+        <script>window.__xss = true;</script>
+      </div>
+      <div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="999" data-cgqa-widget-type="bad type!"><svg viewBox="0 0 10 10"><text font-weight="expression(1)" font-family="url(x)">x</text></svg></div>`;
+    const clean = CGQASanitize.sanitizeMessageHtml(rawHtml);
+    const opened = [];
+    const sidebar = CGQASidebar.buildSidebar({
+      getAssistantLabel: () => "ChatGPT",
+      onOpenInteractiveWidget(threadId, messageIndex, info) {
+        opened.push({ threadId, messageIndex, info });
+      }
+    });
+    sidebar.render({
+      threadId: "widget-ui-test",
+      displayIndex: 1,
+      quoteText: "快速排序",
+      messages: [
+        { role: "user", content: "演示一下", status: "completed", createdAt: Date.now() - 1000 },
+        { role: "assistant", content: "[交互演示：快速排序]", contentFormat: "html", html: clean, status: "completed", createdAt: Date.now() }
+      ]
+    });
+    const cards = [...document.querySelectorAll(".cgqa-rich-widget")];
+    const first = cards[0];
+    const second = cards[1];
+    const btn = first?.querySelector(".cgqa-widget-open-btn");
+    btn?.click();
+    const res = {
+      xss: Boolean(window.__xss),
+      firstIndex: first?.getAttribute("data-cgqa-widget-index"),
+      firstType: first?.getAttribute("data-cgqa-widget-type"),
+      firstOnClick: first?.getAttribute("onclick"),
+      firstBadge: first?.querySelector(".cgqa-rich-widget-badge")?.textContent || "",
+      firstTextWeight: first?.querySelector("svg text")?.getAttribute("font-weight"),
+      firstTextFamily: first?.querySelector("svg text")?.getAttribute("font-family"),
+      secondIndex: second?.getAttribute("data-cgqa-widget-index"),
+      secondType: second?.getAttribute("data-cgqa-widget-type"),
+      secondTextWeight: second?.querySelector("svg text")?.getAttribute("font-weight"),
+      secondTextFamily: second?.querySelector("svg text")?.getAttribute("font-family"),
+      opened
+    };
+    sidebar.destroy();
+    return res;
+  });
+  assert.equal(widgetUi.xss, false);
+  assert.equal(widgetUi.firstIndex, "0");
+  assert.equal(widgetUi.firstType, "QUICKSORT");
+  assert.equal(widgetUi.firstOnClick, null);
+  assert.equal(widgetUi.firstBadge, "交互演示 · 快速排序");
+  assert.equal(widgetUi.firstTextWeight, "600");
+  assert.equal(widgetUi.firstTextFamily, "sans-serif");
+  assert.equal(widgetUi.secondIndex, null, "out-of-range widget index must be stripped");
+  assert.equal(widgetUi.secondType, null, "invalid widget type must be stripped");
+  assert.equal(widgetUi.secondTextWeight, null, "unsafe SVG font-weight must be stripped");
+  assert.equal(widgetUi.secondTextFamily, null, "unsafe SVG font-family must be stripped");
+  assert.deepEqual(widgetUi.opened, [{ threadId: "widget-ui-test", messageIndex: 1, info: { widgetIndex: 0, widgetType: "QUICKSORT" } }]);
+  console.log("PASS portable interactive widget card sanitization, SVG typography allowlist, and sidebar trigger");
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

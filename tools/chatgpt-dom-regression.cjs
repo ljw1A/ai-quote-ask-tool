@@ -451,7 +451,7 @@ async function createRuntimeFixture(browser, richContent = "<p>Late answer regio
     assert.equal(await page.locator(".cgqa-quote-mark").count(), 0, "CSS.highlights mode must not insert DOM mark wrappers into host prose");
     assert.equal(await page.evaluate(() => CGQAQuoteHighlights.getStats().threadCount), 1);
     assert.equal(await page.locator(".cgqa-quote-chip").count(), 1);
-    assert.equal(await page.locator("#active-workspace form.cgqa-composer-hidden").count(), 1);
+    assert.equal(await page.locator("#active-workspace form.cgqa-composer-hidden").count(), 0, "main chat composer must remain visible when panel is open");
     assert.equal(await page.locator("#retained-workspace .cgqa-composer-hidden").count(), 0);
   }
   return { page, errors, openDraft };

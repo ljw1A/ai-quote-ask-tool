@@ -99,7 +99,8 @@
 ### 6.2 富内容归一化与消毒
 
 - **显式白名单**：侧栏渲染 Markdown 派生的助手回复时保留安全 HTML 结构，并在 `src/sanitize.js` 中显式维护标签/属性白名单。
-- **便携语义契约**：Provider 驱动须在消毒前将宿主富内容归一化为便携语义 HTML 与显式 `cgqa-rich-*` 类名集合（`cgqa-rich-card`、`cgqa-rich-row`、`cgqa-rich-grid`、`cgqa-rich-list`、`cgqa-rich-title`、`cgqa-rich-text`、`cgqa-rich-media`、`cgqa-rich-placeholder`、`cgqa-rich-math`、`cgqa-rich-citation`）。保留普通折叠块（`details`/`summary`）、内容卡片、图片与原生 MathML，区分真实推理/控制区与普通交互内容；严禁透传宿主 class、内联 style、脚本或 SVG 外部引用。
+- **便携语义契约**：Provider 驱动须在消毒前将宿主富内容归一化为便携语义 HTML 与显式 `cgqa-rich-*` 类名集合（`cgqa-rich-card`、`cgqa-rich-row`、`cgqa-rich-grid`、`cgqa-rich-list`、`cgqa-rich-title`、`cgqa-rich-text`、`cgqa-rich-media`、`cgqa-rich-placeholder`、`cgqa-rich-math`、`cgqa-rich-citation`、`cgqa-rich-widget*`）。保留普通折叠块（`details`/`summary`）、内容卡片、图片与原生 MathML，区分真实推理/控制区与普通交互内容；严禁透传宿主 class、内联 style、脚本或 SVG 外部引用。
+- **交互式演示组件（`learning_block`）**：ChatGPT 的 `[data-client-defined-widget='learning_block']` / `[data-learning-block='true']`（如排序过程演示等动态可视化）在消毒前须先经离屏布局测量（支持 `.cgqa-main-turn-hidden` 隐藏回合）与 CSS Color 4 颜色归一转为便携矢量 `<svg>` 卡片（`.cgqa-rich-widget`，保留说明文字与控制状态摘要，排除共享/反馈/测量/无障碍辅助节点）；侧栏与浏览器侧边栏通过「交互演示」按钮以纯 CSS 聚光灯模式原地展开宿主实时 React 组件（禁止跨容器移动 React 节点），支持同步当前画面到提问与 `Esc`/外部点击无残留关闭。
 - **网页引用芯片**：在通用卡片与媒体提取之前，先将宿主原生网页引用归一化为内联来源芯片（`cgqa-rich-citation`），保留来源名称与计数，且仅采纳引用本身或其显式关联来源浮层中的真实 HTTP(S) 链接。
 - **代码块归一**：在剥离宿主样式前先解析 Provider 代码块，将原生代码与编辑器渲染代码统一归一为 `pre > code`，完整保留逻辑行、缩进、空行与 Tab，并排除头部栏、行号槽与操作按钮。仅当原生代码工具栏紧邻且唯一对应单个代码载荷时，才允许借其识别未识别的代码外壳，严禁吞并周围正文或相邻编辑器。捕获与块级引用栏必须共用同一代码块边界，同时锚点偏移继续留在原始 DOM 文本坐标系中；普通行内代码必须保持行内形态。
 
@@ -148,10 +149,10 @@ node tools/sidepanel-regression.cjs
 | --- | --- |
 | `tools/chatgpt-dom-regression.cjs` | ChatGPT 新/旧消息边界、DIL/`MarkdownRoot-*` 选区与正文解析、隐藏旧工作区排除、选区工具栏附着、非侵入式高亮运行时生命周期、图片/流式/刷新/上下文失效等核心回归。 |
 | `tools/chatgpt-code-block-regression.cjs` | 原生 `pre`、块级 `code`、CodeMirror/DIL 行容器、带工具栏的未识别外壳代码块捕获与空行/缩进/Tab 保留及块级引用栏边界。 |
-| `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
+| `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、ChatGPT `learning_block` 交互演示矢量捕获与聚光灯交互、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
 | `tools/rich-rendering-regression.cjs` | `src/sanitize.js` 白名单消毒、恶意脚本/危险协议/SVG 外部引用拦截、流式 Markdown 渲染以及侧栏与管理页富内容排版。 |
 | `tools/quote-highlights-regression.cjs` | ChatGPT DIL / Gemini / DeepSeek（含完整公式只读高亮）零 DOM 侵入高亮、5 套主题浅/深色 `::highlight(...)` 对比度与重叠分层、点击命中与拖拽/多击防误触、滚动裁剪清理及 `CSS.highlights` 缺失时的优雅降级。 |
-| `tools/sidepanel-regression.cjs` | 弹窗与悬浮球快捷设置面板模式切换持久化、同步用户手势 `chrome.sidePanel.open({ tabId })` 及失败降级、嵌入式 `sidepanel.html` 全流程（草稿/隐藏提问/流式富内容/停止/刷新/重生成/回复风格/删除/拒绝发送草稿保留/深色同步）、多标签页严格隔离与非支持/禁用页面空态，以及关闭侧边栏释放输入框隐藏与滚动锁。 |
+| `tools/sidepanel-regression.cjs` | 弹窗与悬浮球快捷设置面板模式切换持久化、同步用户手势 `chrome.sidePanel.open({ tabId })` 及失败降级、嵌入式 `sidepanel.html` 全流程（草稿/隐藏提问/流式富内容/停止/刷新/重生成/回复风格/删除/拒绝发送草稿保留/深色同步/主输入框保持可见并在生成时启用遮罩）、多标签页严格隔离与非支持/禁用页面空态，以及关闭侧边栏释放草稿与滚动锁。 |
 
 ### 8.2 只读 DevTools 诊断探针
 
@@ -173,7 +174,7 @@ node tools/sidepanel-regression.cjs
 - ChatGPT 正确区分“未识别的回复边界”与“真正的跨回复选区”；旧角色属性缺失时可用已知说话人/视觉角色标记识别回合，共享布局容器绝不得合并用户与助手消息或不同助手回复。
 - 新版 `MarkdownRoot-*` / `DilResponseRoot-*` 使用稳定前缀匹配，同一 Markdown 正文内的多个渲染片段保持为同一可选/可捕获正文；通用 Markdown 样式本身不授予助手身份。
 - 新版消息单元在完全缺失旧角色与 `data-testid` 属性时可正常工作：通过当前语义标记识别助手与用户正文，在 selection ID 到达前后保持消息身份连续，并用同一消息边界完成引用恢复；prompt-token 匹配可读用户气泡文本，而助手捕获必须排除用户气泡。
-- 宿主保留的隐藏旧工作区不得提供消息、锚点匹配、输入框、滚动容器或生成控件；当前活跃工作区中被插件隐藏的回复仍可捕获，被隐藏的活跃输入框仍可提交。
+- 宿主保留的隐藏旧工作区不得提供消息、锚点匹配、输入框、滚动容器或生成控件；当前活跃工作区中被插件隐藏的回复仍可捕获，主页面输入框在打开悬浮窗或侧边栏时始终保持可见（仅在插件追问生成期间由共享输入遮罩锁定防误输入）。
 - 已连接但透明、被裁剪、离屏或不可交互的 ChatGPT 原生选区工具栏不得抑制悬浮按钮；选区清理须取消有界附着重试并撤回对工具栏的样式修改。
 - 未发送即关闭草稿面板时草稿标记消失；发送首条问题后草稿标记保留、晋升为正式标记并更新芯片计数；刷新页面后持久化标记保守恢复且无重复芯片。
 - 划选整行或列表项时，在支持 `CSS.highlights` 的环境中零 DOM 侵入渲染高亮（不拆分文本节点、不向宿主正文插入 `.cgqa-quote-mark`）并通过顶层 `.cgqa-highlight-chip-layer` 渲染可点击且随滚动自动裁剪的 `提问 N` 芯片；重叠选区通过 `cgqa-quote-overlap` 分层高亮并在点击重叠处展示线程选择菜单；在已有高亮内拖拽划选/复制文本或多击不得误打开原线程；行内代码使用非侵入高亮，代码块/表格保持块级引用栏；DeepSeek 完整公式选区在支持 `CSS.highlights` 时启用只读高亮（不修改 `.katex` DOM）；不支持 `CSS.highlights` 时优雅降级为传统 DOM 包装且芯片位于最外层 `.cgqa-quote-mark` 之后的兄弟节点。
@@ -230,4 +231,5 @@ node tools/sidepanel-regression.cjs
 - 弹窗（`popup.html`）与悬浮球右键快捷设置均提供「面板模式」切换项（`页内悬浮窗` / `浏览器侧边栏`），持久化到 `cgqa:settings:v1`（默认 `floating` 保持向后兼容）。
 - 侧边栏模式下，划选提问、点击高亮/芯片、悬浮球快捷设置或弹窗切换均在同步用户手势内触发 `chrome.sidePanel.open({ tabId })`；若浏览器拒绝自动打开，须优雅回退到页内悬浮窗并给出提示，不阻塞用户。
 - 浏览器侧边栏复用 `CGQASidebar` 嵌入式模式、`src/theme.css`、`src/styles.css` 与 `src/sanitize.js`，完整支持线程列表、新建草稿、隐藏提问、流式增量富内容/代码块/网页引用渲染、停止生成、重新获取（含图片预览选择）、重新生成、删除线程、回复风格切换、宿主深浅色同步，以及发送被主对话忙碌拒绝时恢复输入框并保留用户已输入草稿。
-- 多标签页按 `tabId` 严格隔离，切换标签页时丢弃旧标签页滞后事件，原标签页释放主输入框隐藏与页面滚动锁；切换到非支持站点、非会话路由或已关闭站点时展示清晰空态引导且无任何控制台报错；关闭侧边栏时同步丢弃未发送草稿并释放主输入框隐藏与页面滚动锁。
+- 多标签页按 `tabId` 严格隔离，切换标签页时丢弃旧标签页滞后事件，原标签页释放页面滚动锁；切换到非支持站点、非会话路由或已关闭站点时展示清晰空态引导且无任何控制台报错；打开或关闭侧边栏时主页面输入框始终保持可见，关闭侧边栏通过 `SIDEPANEL_CLOSING` 立即同步丢弃未发送草稿并释放页面滚动锁。
+- 侧边栏长连接支持保活心跳（`SIDEPANEL_PING`/`SIDEPANEL_PONG`）、`bridge-disconnected` 2 秒重连宽限窗口与 `SIDEPANEL_ATTACH`（`resumeThreadId`）无缝恢复：MV3 Service Worker 休眠重启、长连接 5 分钟超限断开或 `rebind` 时，侧边栏不得闪回提问列表页、不得清空已输入草稿，也不得提前关闭当前活跃线程；若真实断连超过宽限期无重连，须自动回收草稿与页面滚动锁。

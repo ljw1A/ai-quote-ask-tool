@@ -82,6 +82,12 @@
 
     session.tabPort = tabPort;
     let receivedContentEvent = false;
+    const resumeThreadId = String(session.resumeThreadId || "");
+    session.resumeThreadId = "";
+    safePostMessage(tabPort, {
+      type: "SIDEPANEL_ATTACH",
+      resumeThreadId
+    });
 
     tabPort.onMessage.addListener((payload) => {
       if (session.disposed || session.tabPort !== tabPort || session.activeTabId !== tabId) {
@@ -149,6 +155,7 @@
     if (Number.isInteger(message.windowId)) {
       session.windowId = message.windowId;
     }
+    session.resumeThreadId = typeof message.resumeThreadId === "string" ? message.resumeThreadId : "";
     if (Number.isInteger(message.tabId)) {
       bindSessionToTab(session, message.tabId, "init");
       return;
@@ -183,6 +190,8 @@
         port,
         windowId: null,
         activeTabId: null,
+        resumeThreadId: "",
+        closingByUser: false,
         tabPort: null,
         disposed: false
       };
@@ -190,6 +199,15 @@
 
       port.onMessage.addListener((message) => {
         if (session.disposed || !message || typeof message !== "object") {
+          return;
+        }
+        if (message.type === "SIDEPANEL_PING") {
+          safePostMessage(port, { type: "SIDEPANEL_PONG" });
+          return;
+        }
+        if (message.type === "SIDEPANEL_CLOSING") {
+          session.closingByUser = true;
+          detachTabBridge(session, "panel-closed");
           return;
         }
         if (message.type === "SIDEPANEL_INIT") {
@@ -216,7 +234,7 @@
       port.onDisconnect.addListener(() => {
         session.disposed = true;
         sessions.delete(session);
-        detachTabBridge(session, "panel-closed");
+        detachTabBridge(session, session.closingByUser ? "panel-closed" : "bridge-disconnected");
       });
     });
   }

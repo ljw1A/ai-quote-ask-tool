@@ -72,6 +72,10 @@
       stopGeneration: CGQAChatGPTDom.stopGeneration,
       completePendingResponse: CGQAChatGPTDom.completePendingResponse,
       resolveCitationLinks: CGQAChatGPTDom.resolveCitationLinks,
+      hasInteractiveWidgets: CGQAChatGPTDom.hasInteractiveWidgets,
+      hydrateInteractiveWidgets: CGQAChatGPTDom.hydrateInteractiveWidgets,
+      openInteractiveWidget: CGQAChatGPTDom.openInteractiveWidget,
+      closeInteractiveWidgetSpotlight: CGQAChatGPTDom.closeInteractiveWidgetSpotlight,
       getScrollContainer: CGQAChatGPTDom.getScrollContainer,
       submitPrompt: CGQAChatGPTDom.submitPrompt
     };

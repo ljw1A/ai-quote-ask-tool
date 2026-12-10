@@ -29,7 +29,7 @@
 }
 
 :root,
-:is(html.light, html.light-theme, html.theme-light, html[data-theme="light"], html[data-color-mode="light"], html[data-color-scheme="light"], body.light, body.light-theme, body.theme-light, body[data-theme="light"], body[data-color-mode="light"], body[data-color-scheme="light"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer),
+:is(html.light, html.light-theme, html.theme-light, html[data-theme="light"], html[data-color-mode="light"], html[data-color-scheme="light"], body.light, body.light-theme, body.theme-light, body[data-theme="light"], body[data-color-mode="light"], body[data-color-scheme="light"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-widget-spotlight-bar),
 [data-cgqa-color-scheme="light"] {
   --cgqa-panel-bg: #ffffff;
   --cgqa-panel-text: #0d0d0d;
@@ -194,7 +194,7 @@
   --cgqa-highlight-chip-border: rgba(var(--cgqa-accent-rgb), 0.48);
 }
 
-:is(html.dark, html.dark-theme, html.theme-dark, html[data-theme="dark"], html[data-color-mode="dark"], html[data-color-scheme="dark"], body.dark, body.dark-theme, body.theme-dark, body[data-theme="dark"], body[data-color-mode="dark"], body[data-color-scheme="dark"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer),
+:is(html.dark, html.dark-theme, html.theme-dark, html[data-theme="dark"], html[data-color-mode="dark"], html[data-color-scheme="dark"], body.dark, body.dark-theme, body.theme-dark, body[data-theme="dark"], body[data-color-mode="dark"], body[data-color-scheme="dark"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-widget-spotlight-bar),
 [data-cgqa-color-scheme="dark"] {
   --cgqa-highlight-chip-text: #f8fafc;
   --cgqa-highlight-chip-bg: color-mix(in srgb, #212121 72%, rgb(var(--cgqa-accent-rgb)));

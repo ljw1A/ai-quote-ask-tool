@@ -41,6 +41,7 @@
     restoring: false,
     deletedMainChatTargets: [],
     deletedThreadIds: new Set(),
+    pendingAsyncWidgetUpgrades: new Set(),
     replyStyle: {
       mode: "default",
       customPrompt: ""
@@ -53,6 +54,8 @@
     theme: "green",
     sidePanelPort: null,
     sidePanelConnected: false,
+    sidePanelReconnectTimer: 0,
+    sidePanelInitialAttachTimer: 0,
     suspendedSidePanelThreadId: "",
     pointerDownOrigin: null,
     pendingReplySourceAction: null,
@@ -66,6 +69,8 @@
   const PENDING_DECORATION_SYNC_DELAY_MS = 250;
   const RESPONSE_IDLE_TIMEOUT_MS = 120000;
   const DELAYED_MAIN_CHAT_HIDE_MS = 3000;
+  const SIDE_PANEL_BRIDGE_RECONNECT_GRACE_MS = 2000;
+  const SIDE_PANEL_INITIAL_ATTACH_FALLBACK_MS = 120;
   const STREAM_SAVE_DELAY_MS = 2000;
   const RESTORE_DELAYS_MS = [250, 1000, 2500, 5000];
   const LOCATION_CHECK_DELAYS_MS = [0, 250, 1000];
@@ -75,6 +80,29 @@
   let provider = null;
   let pendingScrollLock = null;
   let destroyed = false;
+  const resolvedAssistantSignatures = new WeakMap();
+
+  function rememberMessageAssistantSignature(message, record) {
+    if (!message || !record) {
+      return;
+    }
+    const signature = getAssistantRecordSignature(record);
+    if (/^(message|turn):.+/.test(signature)) {
+      resolvedAssistantSignatures.set(message, signature);
+    }
+  }
+
+  function resolveRememberedAssistantRecord(thread, message, options = {}) {
+    if (!message) {
+      return null;
+    }
+    const signature = resolvedAssistantSignatures.get(message) || "";
+    if (!/^(message|turn):.+/.test(signature)) {
+      return null;
+    }
+    const record = findAssistantRecordBySignature(signature, null, options);
+    return record && isUsableAssistantAnswer(record.text, thread) ? record : null;
+  }
 
   function uid(prefix) {
     if (crypto && crypto.randomUUID) {
@@ -115,6 +143,7 @@
       onRefreshAssistantMessage: refreshAssistantMessage,
       onRegenerateAssistantMessage: regenerateAssistantMessage,
       onOpenCitation: openAssistantCitation,
+      onOpenInteractiveWidget: openAssistantWidget,
       onDeleteThread: deleteActiveThread,
       getAssistantLabel: () => state.providerLabel,
       getReplyStyle: () => state.replyStyle,
@@ -393,7 +422,24 @@
     state.cleanupTasks.push(() => runtimeConnect.removeListener(handleConnect));
   }
 
+  function clearSidePanelReconnectTimer() {
+    if (state.sidePanelReconnectTimer) {
+      clearTimeout(state.sidePanelReconnectTimer);
+      state.sidePanelReconnectTimer = 0;
+    }
+  }
+
+  function clearSidePanelInitialAttachTimer() {
+    if (state.sidePanelInitialAttachTimer) {
+      clearTimeout(state.sidePanelInitialAttachTimer);
+      state.sidePanelInitialAttachTimer = 0;
+    }
+  }
+
   function attachSidePanelPort(port) {
+    const wasBridgeReconnecting = Boolean(state.sidePanelReconnectTimer);
+    clearSidePanelReconnectTimer();
+    clearSidePanelInitialAttachTimer();
     if (state.sidePanelPort && state.sidePanelPort !== port) {
       const previous = state.sidePanelPort;
       state.sidePanelPort = null;
@@ -408,12 +454,47 @@
     state.sidePanelPort = port;
     state.sidePanelConnected = true;
     let detachHandled = false;
+    let initialAttachHandled = false;
+
+    const completeInitialAttach = (resumeThreadId = "") => {
+      if (initialAttachHandled || state.sidePanelPort !== port || !canRun()) {
+        return;
+      }
+      initialAttachHandled = true;
+      clearSidePanelInitialAttachTimer();
+
+      const candidateId = state.active && !state.activeThreadId
+        ? (state.suspendedSidePanelThreadId || resumeThreadId || "")
+        : "";
+      if (candidateId && getThread(candidateId)) {
+        const isResumeAfterReconnect = Boolean(resumeThreadId && candidateId === resumeThreadId);
+        state.suspendedSidePanelThreadId = "";
+        openThread(candidateId, {
+          source: "sidepanel",
+          renderReason: isResumeAfterReconnect ? "sync" : "open"
+        });
+        return;
+      }
+
+      state.suspendedSidePanelThreadId = "";
+      const initialReason = state.active && state.activeThreadId && !wasBridgeReconnecting
+        ? "open"
+        : "sync";
+      pushSidePanelSnapshot(initialReason);
+      if (!state.active) {
+        loadRuntimeSettings().catch((error) => {
+          reportRuntimeError("load inactive settings for sidepanel failed", error);
+        });
+      }
+    };
 
     const finalizeDetach = (reason) => {
       if (detachHandled) {
         return;
       }
       detachHandled = true;
+      initialAttachHandled = true;
+      clearSidePanelInitialAttachTimer();
       if (state.sidePanelPort === port) {
         state.sidePanelPort = null;
         state.sidePanelConnected = false;
@@ -423,6 +504,16 @@
 
     port.onMessage.addListener((message) => {
       if (state.sidePanelPort !== port || !canRun() || !message || typeof message !== "object") {
+        return;
+      }
+      if (message.type === "SIDEPANEL_ATTACH") {
+        const resumeId = typeof message.resumeThreadId === "string" ? message.resumeThreadId : "";
+        if (!initialAttachHandled) {
+          completeInitialAttach(resumeId);
+        } else if (state.active && !state.activeThreadId && resumeId && getThread(resumeId)) {
+          state.suspendedSidePanelThreadId = "";
+          openThread(resumeId, { source: "sidepanel", renderReason: "sync" });
+        }
         return;
       }
       if (message.type === "SIDEPANEL_DETACH") {
@@ -437,23 +528,15 @@
     });
 
     port.onDisconnect.addListener(() => {
-      finalizeDetach("panel-closed");
+      // Abrupt port disconnect without an explicit SIDEPANEL_DETACH typically
+      // occurs when the MV3 service worker idles out and restarts.
+      finalizeDetach("bridge-disconnected");
     });
 
-    if (state.active && !state.activeThreadId && state.suspendedSidePanelThreadId && getThread(state.suspendedSidePanelThreadId)) {
-      const restoredId = state.suspendedSidePanelThreadId;
-      state.suspendedSidePanelThreadId = "";
-      openThread(restoredId, { source: "sidepanel" });
-      return;
-    }
-
-    state.suspendedSidePanelThreadId = "";
-    pushSidePanelSnapshot(state.activeThreadId ? "open" : "sync");
-    if (!state.active) {
-      loadRuntimeSettings().catch((error) => {
-        reportRuntimeError("load inactive settings for sidepanel failed", error);
-      });
-    }
+    state.sidePanelInitialAttachTimer = setTimeout(() => {
+      state.sidePanelInitialAttachTimer = 0;
+      completeInitialAttach("");
+    }, SIDE_PANEL_INITIAL_ATTACH_FALLBACK_MS);
   }
 
   function handleSidePanelDetached(reason) {
@@ -467,7 +550,21 @@
     if (!state.active) {
       return;
     }
-    if (reason === "tab-switch") {
+    if (reason === "bridge-disconnected") {
+      // Wait briefly for sidepanel auto-reconnect after an MV3 SW restart
+      // before treating the disconnect as a real sidepanel close.
+      clearSidePanelReconnectTimer();
+      state.sidePanelReconnectTimer = setTimeout(() => {
+        state.sidePanelReconnectTimer = 0;
+        if (destroyed || state.sidePanelConnected) {
+          return;
+        }
+        handleSidePanelDetached("panel-closed");
+      }, SIDE_PANEL_BRIDGE_RECONNECT_GRACE_MS);
+      return;
+    }
+    clearSidePanelReconnectTimer();
+    if (reason === "tab-switch" || reason === "rebind") {
       const activeThread = getThread(state.activeThreadId);
       state.suspendedSidePanelThreadId = activeThread && hasThreadStarted(activeThread)
         ? activeThread.threadId
@@ -689,6 +786,17 @@
           label: action.label
         },
         { source: "sidepanel" }
+      );
+      return;
+    }
+    if (action.kind === "openWidget") {
+      await openAssistantWidget(
+        action.threadId,
+        action.messageIndex,
+        {
+          widgetIndex: action.widgetIndex,
+          widgetType: action.widgetType
+        }
       );
       return;
     }
@@ -923,7 +1031,9 @@
     state.loadingConversation = true;
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
+    state.pendingAsyncWidgetUpgrades.clear();
     CGQASidebar.hideDockMenu();
+    closeActiveWidgetSpotlight();
     resetTransientState();
     closeSidebar();
     CGQASidebar.hideSelectionMenu();
@@ -947,12 +1057,15 @@
   }
 
   function deactivateProvider() {
+    clearSidePanelReconnectTimer();
     clearRestoreTimers();
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
+    state.pendingAsyncWidgetUpgrades.clear();
     state.suspendedSidePanelThreadId = "";
     state.pendingReplySourceAction = null;
     state.pointerDownOrigin = null;
+    closeActiveWidgetSpotlight();
     resetTransientState();
     closeSidebar();
     CGQASidebar.hideSelectionMenu();
@@ -1044,7 +1157,9 @@
       ".cgqa-block-reference-chip",
       ".cgqa-block-reference-more",
       ".cgqa-highlight-chip-layer",
-      ".cgqa-toast"
+      ".cgqa-toast",
+      ".cgqa-widget-spotlight-bar",
+      ".cgqa-widget-spotlight-target"
     ].join(",")));
   }
 
@@ -1235,9 +1350,16 @@
     state.activeThreadId = threadId;
     state.suspendedSidePanelThreadId = "";
     state.pendingReplySourceAction = null;
+    if (upgradeLegacyWidgetMessagesInMemory(thread) && hasThreadStarted(thread)) {
+      CGQAStorage.saveThread(thread, getConversationMeta(), { allowCreate: false }).catch((error) => {
+        reportRuntimeError("save upgraded widget thread failed", error);
+      });
+    }
+    scheduleAsyncWidgetUpgrade(thread);
     lockPendingScroll({ resetPosition: true });
     provider.setActiveMark(isQuoteThread(thread) ? threadId : "");
 
+    const renderReason = options.renderReason || "open";
     const useSidePanel = options.source === "sidepanel" || isSidePanelPreferred();
     if (useSidePanel) {
       if (sidebar.isOpen()) {
@@ -1245,17 +1367,17 @@
       }
       syncPanelDecorations();
       if (state.sidePanelConnected) {
-        pushSidePanelSnapshot("open");
+        pushSidePanelSnapshot(renderReason);
       } else {
         requestOpenSidePanel(threadId);
       }
       return;
     }
 
-    renderSidebarThread(thread, { reason: "open" });
+    renderSidebarThread(thread, { reason: renderReason });
     sidebar.focusInput();
     syncPanelDecorations();
-    pushSidePanelSnapshot("open");
+    pushSidePanelSnapshot(renderReason);
   }
 
   function handleQuoteMarkClick(event) {
@@ -1326,6 +1448,7 @@
   }
 
   function closeSidebar() {
+    closeActiveWidgetSpotlight();
     discardEmptyActiveThread();
     state.activeThreadId = "";
     state.pendingReplySourceAction = null;
@@ -1462,14 +1585,13 @@
     if (!sidebar) {
       return;
     }
-    if (isSidePanelPreferred() && state.sidePanelConnected && !sidebar.isOpen()) {
-      pushSidePanelSnapshot(options.reason || "update");
-      return;
-    }
-    if (sidebar.isOpen() || !isSidePanelPreferred()) {
+    const reason = options.reason || "update";
+    const shouldRenderFloating = sidebar.isOpen()
+      || (!isSidePanelPreferred() && reason === "open");
+    if (shouldRenderFloating) {
       sidebar.render(thread, options);
     }
-    pushSidePanelSnapshot(options.reason || "update");
+    pushSidePanelSnapshot(reason);
   }
 
   function buildPrompt(thread, question, promptToken) {
@@ -1926,7 +2048,15 @@
       if (state.pendingResponse !== pending) {
         return;
       }
-      const latest = readLatestPendingCandidate(pending.assistantSignature, pending, thread);
+      const { result: latest } = await runWithHydratedWidgets(null, () => {
+        if (!canRun() || state.pendingResponse !== pending) {
+          return null;
+        }
+        return readLatestPendingCandidate(pending.assistantSignature, pending, thread);
+      }, { force: true });
+      if (!canRun() || state.pendingResponse !== pending) {
+        return;
+      }
       const latestText = latest && latest.text || "";
       if (isUsableAssistantAnswer(latestText, thread)) {
         const latestHtml = getSafeAssistantHtml(latest);
@@ -2129,11 +2259,9 @@
     if (!provider.setMainComposerHidden) {
       return;
     }
-    if (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt) {
-      provider.setMainComposerHidden(false);
-      return;
-    }
-    provider.setMainComposerHidden(Boolean(state.activeThreadId));
+    // Keep the native main-chat composer visible in both floating and sidepanel
+    // modes; pending-response locking is handled by CGQAProviderInputBlocker.
+    provider.setMainComposerHidden(false);
   }
 
   function syncNativeGenerationControlsVisibility() {
@@ -2144,7 +2272,7 @@
       provider.setNativeGenerationControlsHidden(false);
       return;
     }
-    provider.setNativeGenerationControlsHidden(Boolean(state.activeThreadId));
+    provider.setNativeGenerationControlsHidden(Boolean(state.pendingResponse));
   }
 
   function syncProviderPendingResponseState() {
@@ -2447,24 +2575,43 @@
         return;
       }
 
-      // Re-read the stream before committing: a new sibling region may have
-      // appeared since the last observer callback, or the provider may pause
-      // while still generating a structured part of the response.
-      const current = findPendingAssistantCandidate(thread);
-      if (!current || !isUsableAssistantAnswer(current.text, thread)) {
-        return;
-      }
-      if (!isSameStableCandidate(pending, getAssistantRecordSignature(current), current)
-        || isProviderResponseGenerating(pending.scanContext)) {
-        applyStreamingCandidate(thread, generating, current);
-        scheduleStableCandidateCapture(thread, generating, current);
-        return;
-      }
+      try {
+        // Re-read the stream before committing: a new sibling region may have
+        // appeared since the last observer callback, or the provider may pause
+        // while still generating a structured part of the response.
+        const current = findPendingAssistantCandidate(thread);
+        if (!current || !isUsableAssistantAnswer(current.text, thread)) {
+          return;
+        }
+        if (!isSameStableCandidate(pending, getAssistantRecordSignature(current), current)
+          || isProviderResponseGenerating(pending.scanContext)) {
+          applyStreamingCandidate(thread, generating, current);
+          scheduleStableCandidateCapture(thread, generating, current);
+          return;
+        }
 
-      const latest = readLatestPendingCandidate(getAssistantRecordSignature(current), pending, thread);
-      const text = latest ? latest.text : current.text;
-      if (canCompletePendingResponse(pending, thread, text)) {
-        await finalizePendingResponse(thread, generating, latest || null, current, text);
+        const { result: latest } = await runWithHydratedWidgets(current.turn || null, () => {
+          if (!canRun() || state.pendingResponse !== pending || pending.phase !== "capturing" || generating.status !== "generating") {
+            return null;
+          }
+          return readLatestPendingCandidate(getAssistantRecordSignature(current), pending, thread);
+        }, { force: true });
+        if (!canRun() || state.pendingResponse !== pending || pending.phase !== "capturing" || generating.status !== "generating") {
+          return;
+        }
+        if (isProviderResponseGenerating(pending.scanContext)) {
+          const resumedCandidate = latest && isUsableAssistantAnswer(latest.text, thread) ? latest : current;
+          applyStreamingCandidate(thread, generating, resumedCandidate);
+          scheduleStableCandidateCapture(thread, generating, resumedCandidate);
+          return;
+        }
+
+        const text = latest ? latest.text : current.text;
+        if (canCompletePendingResponse(pending, thread, text)) {
+          await finalizePendingResponse(thread, generating, latest || null, current, text);
+        }
+      } catch (error) {
+        console.warn("[CGQA] stable candidate capture failed", error);
       }
     }, RESPONSE_STABLE_DELAY_MS);
   }
@@ -2848,23 +2995,55 @@
     return null;
   }
 
-  async function refreshAssistantMessage(threadId, messageIndex) {
+  async function refreshAssistantMessage(threadId, messageIndex, options = {}) {
     const thread = getThread(threadId);
     const message = thread && thread.messages && thread.messages[messageIndex];
     if (!thread || !message || message.role !== "assistant" || message.status === "generating") {
       return;
     }
 
+    const sourceSignature = typeof options?.sourceSignature === "string" ? options.sourceSignature : "";
+    const sourceTurn = options?.sourceTurn && options.sourceTurn.isConnected ? options.sourceTurn : null;
     const item = getMainChatItemForAssistantMessage(thread, messageIndex);
-    if (!item) {
-      notifyUser("找不到对应的主页面回复。");
+    const previousSignature = item ? item.assistantSignature : "";
+    const previousPromptSignature = item ? item.nativePromptSignature : "";
+    const shouldHydrate = Boolean(
+      provider && typeof provider.hydrateInteractiveWidgets === "function"
+      && (!provider.hasInteractiveWidgets || provider.hasInteractiveWidgets())
+    );
+    const readRefreshRecord = () => {
+      if (!canRun() || getThread(threadId) !== thread || thread.messages[messageIndex] !== message || message.status === "generating") {
+        return null;
+      }
+      const fromItem = item ? resolveMainChatAssistantRecord(thread, item, { mode: "final" }) : null;
+      if (fromItem) {
+        return fromItem;
+      }
+      if (/^(message|turn):.+/.test(sourceSignature)) {
+        const fromSourceSignature = findAssistantRecordBySignature(sourceSignature, null, { mode: "final" });
+        if (fromSourceSignature && isUsableAssistantAnswer(fromSourceSignature.text, thread)) {
+          return fromSourceSignature;
+        }
+      }
+      if (sourceTurn && sourceTurn.isConnected) {
+        const fromSourceTurn = getAssistantMessageRecords(null, { mode: "final" })
+          .find((candidate) => candidate.turn === sourceTurn);
+        if (fromSourceTurn && isUsableAssistantAnswer(fromSourceTurn.text, thread)) {
+          return fromSourceTurn;
+        }
+      }
+      const fromRemembered = resolveRememberedAssistantRecord(thread, message, { mode: "final" });
+      if (fromRemembered) {
+        return fromRemembered;
+      }
+      return findUniqueRefreshRecordBySavedProse(thread, message, item);
+    };
+    const record = shouldHydrate
+      ? (await runWithHydratedWidgets(sourceTurn, readRefreshRecord, { force: true })).result
+      : readRefreshRecord();
+    if (!canRun() || getThread(threadId) !== thread || thread.messages[messageIndex] !== message || message.status === "generating") {
       return;
     }
-
-    const previousSignature = item.assistantSignature;
-    const previousPromptSignature = item.nativePromptSignature;
-    const record = resolveMainChatAssistantRecord(thread, item, {mode: "final"})
-      || findUniqueRefreshRecordBySavedProse(thread, message, item);
     if (!record || !record.text) {
       if (!showAssistantRefreshSourcePicker(thread, messageIndex, item)) {
         notifyUser("未在当前主页面找到对应的原始回复（可能已被折叠或尚未加载）。");
@@ -2876,7 +3055,7 @@
 
   function normalizeProseForRefreshMatch(text) {
     return String(text || "")
-      .replace(/\[[^\]\n]{1,80}\]/g, " ")
+      .replace(/\[(?!交互演示：)[^\]\n]{1,80}\]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -2884,7 +3063,7 @@
   function extractRefreshCitationLabels(text) {
     const labels = [];
     const seen = new Set();
-    const pattern = /\[([^\]\n]{2,80})\]/g;
+    const pattern = /\[(?!交互演示：)([^\]\n]{2,80})\]/g;
     let match = pattern.exec(String(text || ""));
     while (match) {
       const label = match[1].replace(/\s+/g, " ").trim();
@@ -2941,12 +3120,41 @@
     return true;
   }
 
+  function matchesOrderedOutsideWidgetProse(outsideText, savedProse, recordLabels = []) {
+    const normalizedOutside = normalizeProseForRefreshMatch(outsideText);
+    if (normalizedOutside.length < 40) {
+      return false;
+    }
+    const haystack = recordLabels.length > 0
+      ? stripRefreshCitationLabels(savedProse, recordLabels)
+      : savedProse;
+    const segments = String(outsideText || "")
+      .split(/\n{2,}/)
+      .map((part) => normalizeProseForRefreshMatch(part))
+      .filter((part) => part.length >= 12);
+    if (!segments.length) {
+      return haystack.includes(normalizedOutside);
+    }
+    let cursor = 0;
+    let matchedChars = 0;
+    for (const seg of segments) {
+      const idx = haystack.indexOf(seg, cursor);
+      if (idx < 0) {
+        return false;
+      }
+      cursor = idx + seg.length;
+      matchedChars += seg.length;
+    }
+    return matchedChars >= 40;
+  }
+
   function findUniqueRefreshRecordBySavedProse(thread, message, item) {
     if (!message || message.status === "failed" || message.content === "生成中...") {
       return null;
     }
     const savedProse = normalizeProseForRefreshMatch(message.content);
-    if (savedProse.length < 24) {
+    const minExactLength = savedProse.includes("[交互演示：") ? 10 : 24;
+    if (savedProse.length < minExactLength) {
       return null;
     }
     const allMainItems = state.threads.flatMap(getMainChatItems);
@@ -2964,16 +3172,193 @@
         return false;
       }
       const recordProse = normalizeProseForRefreshMatch(record.text);
-      if (recordProse.length < 24) {
-        return false;
+      const recordLabels = extractRefreshCitationLabels(record.text);
+      if (recordProse.length >= minExactLength) {
+        if (recordProse === savedProse) {
+          return true;
+        }
+        if (recordLabels.length > 0 && stripRefreshCitationLabels(savedProse, recordLabels) === recordProse) {
+          return true;
+        }
       }
-      if (recordProse === savedProse) {
+      if (Array.isArray(record.legacyMatchTexts) && record.legacyMatchTexts.length > 0) {
+        const matchedLegacy = record.legacyMatchTexts.some((altText) => {
+          const altProse = normalizeProseForRefreshMatch(altText);
+          if (altProse.length < 24) {
+            return false;
+          }
+          if (altProse === savedProse) {
+            return true;
+          }
+          const altLabels = extractRefreshCitationLabels(altText);
+          return altLabels.length > 0 && stripRefreshCitationLabels(savedProse, altLabels) === altProse;
+        });
+        if (matchedLegacy) {
+          return true;
+        }
+      }
+      if (record.proseOutsideWidgets && matchesOrderedOutsideWidgetProse(record.proseOutsideWidgets, savedProse, recordLabels)) {
         return true;
       }
-      const recordLabels = extractRefreshCitationLabels(record.text);
-      return recordLabels.length > 0 && stripRefreshCitationLabels(savedProse, recordLabels) === recordProse;
+      return false;
     });
     return matches.length === 1 ? matches[0] : null;
+  }
+
+  function isWidgetPlaceholderOnlyHtml(html) {
+    const raw = String(html || "");
+    return raw.includes("cgqa-rich-widget") && raw.includes("cgqa-rich-placeholder") && !raw.includes("cgqa-rich-widget-stage");
+  }
+
+  function isDegenerateWidgetStageHtml(html) {
+    const raw = String(html || "");
+    if (!raw.includes("cgqa-rich-widget-stage") || !raw.includes("<svg")) {
+      return false;
+    }
+    if (/\\text\{/.test(raw)) {
+      return true;
+    }
+    const vbMatch = raw.match(/viewBox=["']\s*[+-]?[\d.]+\s+[+-]?[\d.]+\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s*["']/i);
+    if (vbMatch) {
+      const vbW = Number(vbMatch[1]);
+      const vbH = Number(vbMatch[2]);
+      if ((Number.isFinite(vbW) && vbW < 120) || (Number.isFinite(vbH) && vbH < 48)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasRenderedWidgetStageHtml(html) {
+    const raw = String(html || "");
+    return raw.includes("cgqa-rich-widget") && raw.includes("cgqa-rich-widget-stage") && !isDegenerateWidgetStageHtml(raw);
+  }
+
+  function messageNeedsWidgetUpgrade(message) {
+    if (!message || message.role !== "assistant"
+      || (message.status !== "completed" && message.status !== "interrupted")) {
+      return false;
+    }
+    const html = String(message.html || "");
+    return !html.includes("cgqa-rich-widget") || isWidgetPlaceholderOnlyHtml(html) || isDegenerateWidgetStageHtml(html);
+  }
+
+  async function runWithHydratedWidgets(targetTurn, callback, options = {}) {
+    if (provider && typeof provider.hydrateInteractiveWidgets === "function") {
+      let called = false;
+      let result;
+      const hydrated = await provider.hydrateInteractiveWidgets(targetTurn, async (didHydrate) => {
+        called = true;
+        result = await callback(Boolean(didHydrate));
+      }, options);
+      if (!called) {
+        result = await callback(Boolean(hydrated));
+      }
+      return { hydrated: Boolean(hydrated), result };
+    }
+    return { hydrated: false, result: await callback(false) };
+  }
+
+  function upgradeLegacyWidgetMessagesInMemory(thread) {
+    if (!thread || !Array.isArray(thread.messages) || state.pendingResponse
+      || !provider || typeof provider.hasInteractiveWidgets !== "function") {
+      return false;
+    }
+    try {
+      if (!provider.hasInteractiveWidgets()) {
+        return false;
+      }
+      const candidates = [];
+      thread.messages.forEach((message, messageIndex) => {
+        if (messageNeedsWidgetUpgrade(message)) {
+          candidates.push({ message, messageIndex });
+        }
+      });
+      if (!candidates.length) {
+        return false;
+      }
+      let upgraded = false;
+      for (const { message, messageIndex } of candidates) {
+        const item = getMainChatItemForAssistantMessage(thread, messageIndex);
+        const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
+          || findUniqueRefreshRecordBySavedProse(thread, message, item);
+        const existingHasWidget = String(message.html || "").includes("cgqa-rich-widget");
+        const nextHtml = String(record && record.html || "");
+        const improves = existingHasWidget
+          ? hasRenderedWidgetStageHtml(nextHtml)
+          : nextHtml.includes("cgqa-rich-widget");
+        if (!record || !record.text || !improves) {
+          continue;
+        }
+        if (item) {
+          rememberMainChatAssistantRecord(item, record);
+        }
+        rememberMessageAssistantSignature(message, record);
+        message.content = record.text;
+        message.html = nextHtml;
+        message.contentFormat = "html";
+        upgraded = true;
+      }
+      if (upgraded) {
+        thread.updatedAt = Date.now();
+      }
+      return upgraded;
+    } catch (error) {
+      console.warn("[CGQA] legacy widget upgrade failed", error);
+      return false;
+    }
+  }
+
+  function scheduleAsyncWidgetUpgrade(thread) {
+    if (!thread || !thread.threadId || state.pendingResponse || !canRun()
+      || !provider || typeof provider.hasInteractiveWidgets !== "function"
+      || typeof provider.hydrateInteractiveWidgets !== "function"
+      || state.pendingAsyncWidgetUpgrades.has(thread.threadId)) {
+      return;
+    }
+    if (!Array.isArray(thread.messages) || !thread.messages.some(messageNeedsWidgetUpgrade)) {
+      return;
+    }
+    if (!provider.hasInteractiveWidgets()) {
+      return;
+    }
+    const threadId = thread.threadId;
+    state.pendingAsyncWidgetUpgrades.add(threadId);
+    runWithHydratedWidgets(null, (hydrated) => {
+      if (!canRun() || state.pendingResponse) {
+        return false;
+      }
+      const currentThread = getThread(threadId);
+      if (!currentThread || currentThread !== thread) {
+        return false;
+      }
+      if (!hydrated) {
+        return false;
+      }
+      return upgradeLegacyWidgetMessagesInMemory(currentThread);
+    }).then(({ result: upgraded }) => {
+      if (!upgraded || !canRun() || state.pendingResponse) {
+        return;
+      }
+      const currentThread = getThread(threadId);
+      if (!currentThread || currentThread !== thread) {
+        return;
+      }
+      if (hasThreadStarted(currentThread)) {
+        CGQAStorage.saveThread(currentThread, getConversationMeta(), { allowCreate: false }).catch((error) => {
+          reportRuntimeError("save hydrated widget thread failed", error);
+        });
+      }
+      if (state.activeThreadId === threadId) {
+        renderSidebarThread(currentThread, { reason: "update", preserveInput: true });
+      } else {
+        pushSidePanelSnapshot("update");
+      }
+    }).catch((error) => {
+      console.warn("[CGQA] async widget upgrade failed", error);
+    }).finally(() => {
+      state.pendingAsyncWidgetUpgrades.delete(threadId);
+    });
   }
 
   function showAssistantRefreshSourcePicker(thread, messageIndex, item) {
@@ -3014,7 +3399,14 @@
         notifyUser("这张图片已不在主页面，请重新获取。");
         return;
       }
-      await commitAssistantRefresh(thread, currentMessage, item, record, item.assistantSignature, item.nativePromptSignature);
+      await commitAssistantRefresh(
+        thread,
+        currentMessage,
+        item,
+        record,
+        item ? item.assistantSignature : "",
+        item ? item.nativePromptSignature : ""
+      );
     });
   }
 
@@ -3040,17 +3432,20 @@
       pending.currentMessage,
       pending.item,
       record,
-      pending.item.assistantSignature,
-      pending.item.nativePromptSignature
+      pending.item ? pending.item.assistantSignature : "",
+      pending.item ? pending.item.nativePromptSignature : ""
     );
   }
 
   async function commitAssistantRefresh(thread, message, item, record, previousSignature, previousPromptSignature) {
-    rememberMainChatAssistantRecord(item, record);
+    if (item) {
+      rememberMainChatAssistantRecord(item, record);
+    }
+    rememberMessageAssistantSignature(message, record);
     const nextHtml = record.html || "";
     const unchanged = message.content === record.text && (message.html || "") === nextHtml;
     if (unchanged) {
-      if (item.assistantSignature !== previousSignature || item.nativePromptSignature !== previousPromptSignature) {
+      if (item && (item.assistantSignature !== previousSignature || item.nativePromptSignature !== previousPromptSignature)) {
         thread.updatedAt = Date.now();
         await saveAndRenderThread(thread, {reason: "complete"});
       }
@@ -3163,6 +3558,7 @@
 
     const item = getMainChatItemForAssistantMessage(thread, messageIndex);
     const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
+      || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
       || findUniqueRefreshRecordBySavedProse(thread, message, item);
     if (!record || !record.turn) {
       notifyUser("未在当前主页面找到对应的原始回复，无法获取引用链接。");
@@ -3187,13 +3583,14 @@
     if (item) {
       rememberMainChatAssistantRecord(item, record);
     }
+    rememberMessageAssistantSignature(message, record);
     const upgraded = upgradeSavedCitationHref(message, citationInfo, links[0]);
 
     if (links.length === 1) {
       openExternalUrl(links[0].href);
       if (upgraded) {
         thread.updatedAt = Date.now();
-        await saveAndRenderThread(thread, { reason: "update" });
+        await saveAndRenderThread(thread, { reason: "update", preserveInput: true });
       }
       return { ok: true, opened: true, links };
     }
@@ -3201,11 +3598,12 @@
     if (upgraded) {
       thread.updatedAt = Date.now();
       try {
-        await CGQAStorage.saveThread(getConversationMeta(), thread);
+        await CGQAStorage.saveThread(thread, getConversationMeta(), { allowCreate: false });
       } catch (error) {
-        if (!handleRuntimeStorageError(error)) {
-          reportRuntimeError("save citation link failed", error);
-        }
+        reportRuntimeError("save citation link failed", error);
+      }
+      if (!canRun()) {
+        return { ok: false, links: [] };
       }
     }
     if (options.source === "sidepanel") {
@@ -3219,6 +3617,53 @@
       });
     }
     return { ok: true, opened: false, links };
+  }
+
+  function closeActiveWidgetSpotlight() {
+    if (provider && typeof provider.closeInteractiveWidgetSpotlight === "function") {
+      provider.closeInteractiveWidgetSpotlight();
+    }
+  }
+
+  async function openAssistantWidget(threadId, messageIndex, widgetInfo = {}) {
+    if (!canRun()) {
+      return { ok: false };
+    }
+    const thread = getThread(threadId);
+    const message = thread && thread.messages && thread.messages[messageIndex];
+    if (!thread || !message || message.role !== "assistant" || message.status === "generating") {
+      return { ok: false };
+    }
+    if (!provider || typeof provider.openInteractiveWidget !== "function") {
+      notifyUser("当前站点暂不支持交互演示展开。");
+      return { ok: false };
+    }
+
+    const item = getMainChatItemForAssistantMessage(thread, messageIndex);
+    const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
+      || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
+      || findUniqueRefreshRecordBySavedProse(thread, message, item);
+    if (!record || !record.turn) {
+      notifyUser("未在当前主页面找到对应的原始交互演示，请先滚动加载主对话或重新获取。");
+      return { ok: false };
+    }
+    if (item) {
+      rememberMainChatAssistantRecord(item, record);
+    }
+    rememberMessageAssistantSignature(message, record);
+
+    const sourceSignature = getAssistantRecordSignature(record);
+    const sourceTurn = record.turn;
+    const result = provider.openInteractiveWidget(record.turn, widgetInfo, {
+      onSyncSnapshot: async () => {
+        await refreshAssistantMessage(threadId, messageIndex, { sourceSignature, sourceTurn });
+      }
+    });
+    if (!result || !result.ok) {
+      notifyUser("未在该回复中找到可交互的演示组件。");
+      return { ok: false };
+    }
+    return result;
   }
 
   async function regenerateAssistantMessage(threadId, messageIndex) {
@@ -3431,6 +3876,17 @@
     if (state.activeThreadId) {
       const activeThread = getThread(state.activeThreadId);
       provider.setActiveMark(isQuoteThread(activeThread) ? state.activeThreadId : "");
+      if (activeThread && !state.pendingResponse) {
+        if (upgradeLegacyWidgetMessagesInMemory(activeThread)) {
+          if (hasThreadStarted(activeThread)) {
+            CGQAStorage.saveThread(activeThread, getConversationMeta(), { allowCreate: false }).catch((error) => {
+              reportRuntimeError("save restored widget thread failed", error);
+            });
+          }
+          renderSidebarThread(activeThread, { reason: "update", preserveInput: true });
+        }
+        scheduleAsyncWidgetUpgrade(activeThread);
+      }
     }
     syncPageDecorations();
     setTimeout(() => {
@@ -3465,6 +3921,8 @@
         // Ignore port disconnect error during teardown.
       }
     }
+    clearSidePanelReconnectTimer();
+    clearSidePanelInitialAttachTimer();
     if (state.active) {
       deactivateProvider();
     } else if (CGQASidebar && typeof CGQASidebar.hideToast === "function") {

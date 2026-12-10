@@ -3,6 +3,7 @@
 
   const SIDEPANEL_PORT_NAME = "cgqa-sidepanel";
   const MAX_RECONNECT_ATTEMPTS = 4;
+  const KEEPALIVE_INTERVAL_MS = 20000;
 
   const state = {
     windowId: null,
@@ -13,8 +14,10 @@
     renderedThreadId: "",
     renderedThreadKey: "",
     port: null,
+    reconnecting: false,
     reconnectAttempts: 0,
     reconnectTimer: 0,
+    keepaliveTimer: 0,
     destroyed: false
   };
 
@@ -72,6 +75,15 @@
         messageIndex,
         citationIndex: citationInfo.citationIndex,
         label: citationInfo.label
+      });
+    },
+    onOpenInteractiveWidget: (threadId, messageIndex, widgetInfo = {}) => {
+      sendAction({
+        kind: "openWidget",
+        threadId,
+        messageIndex,
+        widgetIndex: widgetInfo.widgetIndex,
+        widgetType: widgetInfo.widgetType
       });
     },
     onDeleteThread: () => {
@@ -350,17 +362,34 @@
     if (state.destroyed || !message || typeof message !== "object") {
       return;
     }
+    if (message.type === "SIDEPANEL_PONG") {
+      state.reconnectAttempts = 0;
+      state.reconnecting = false;
+      return;
+    }
     if (message.type === "TAB_BINDING") {
+      state.reconnectAttempts = 0;
       if (Number.isInteger(message.windowId)) {
         state.windowId = message.windowId;
       }
-      resetTabView(message.tabId, Number.isInteger(message.tabId) ? "connecting" : "unsupported");
+      const nextTabId = Number.isInteger(message.tabId) ? message.tabId : null;
+      if (nextTabId !== null && nextTabId === state.tabId && state.snapshot) {
+        // Seamless same-tab reconnect (e.g. after MV3 SW idle restart):
+        // keep current thread UI intact until the refreshed snapshot arrives.
+        return;
+      }
+      state.reconnecting = false;
+      resetTabView(nextTabId, nextTabId !== null ? "connecting" : "unsupported");
       return;
     }
     if (message.type === "TAB_STATUS") {
       if (message.tabId !== state.tabId) {
         return;
       }
+      if (message.status === "connecting" && state.reconnecting && state.snapshot) {
+        return;
+      }
+      state.reconnecting = false;
       state.tabStatus = message.status || "unsupported";
       if (state.tabStatus !== "connecting") {
         state.snapshot = null;
@@ -373,6 +402,8 @@
       if (message.tabId !== state.tabId || !message.payload) {
         return;
       }
+      state.reconnectAttempts = 0;
+      state.reconnecting = false;
       handleContentEvent(message.payload);
     }
   }
@@ -436,8 +467,28 @@
     });
   }
 
+  function clearKeepaliveTimer() {
+    if (state.keepaliveTimer) {
+      clearInterval(state.keepaliveTimer);
+      state.keepaliveTimer = 0;
+    }
+  }
+
+  function startKeepaliveTimer() {
+    clearKeepaliveTimer();
+    state.keepaliveTimer = setInterval(() => {
+      if (state.destroyed || !state.port) {
+        clearKeepaliveTimer();
+        return;
+      }
+      sendPortMessage({ type: "SIDEPANEL_PING" });
+    }, KEEPALIVE_INTERVAL_MS);
+  }
+
   async function connectToBackground() {
+    clearKeepaliveTimer();
     if (state.destroyed || !chrome.runtime || typeof chrome.runtime.connect !== "function") {
+      state.reconnecting = false;
       resetTabView(null, "unsupported");
       return;
     }
@@ -445,21 +496,31 @@
     if (state.destroyed) {
       return;
     }
+    const previousTabId = state.tabId;
+    const nextWindowId = activeTab && Number.isInteger(activeTab.windowId) ? activeTab.windowId : state.windowId;
+    const nextTabId = activeTab && Number.isInteger(activeTab.id) ? activeTab.id : state.tabId;
+    const sameTabAsCurrent = Number.isInteger(nextTabId) && nextTabId === previousTabId;
     if (activeTab) {
-      state.windowId = Number.isInteger(activeTab.windowId) ? activeTab.windowId : state.windowId;
-      state.tabId = Number.isInteger(activeTab.id) ? activeTab.id : state.tabId;
+      state.windowId = nextWindowId;
+      if (!sameTabAsCurrent && state.snapshot) {
+        state.reconnecting = false;
+        resetTabView(nextTabId, "connecting");
+      } else {
+        state.tabId = nextTabId;
+      }
     }
 
     let port = null;
     try {
       port = chrome.runtime.connect({ name: SIDEPANEL_PORT_NAME });
     } catch (_error) {
+      state.reconnecting = false;
       resetTabView(state.tabId, "disconnected");
       return;
     }
 
     state.port = port;
-    state.reconnectAttempts = 0;
+    startKeepaliveTimer();
 
     port.onMessage.addListener((message) => {
       if (state.port !== port) {
@@ -474,10 +535,12 @@
         return;
       }
       state.port = null;
+      clearKeepaliveTimer();
       if (state.destroyed) {
         return;
       }
       if (state.reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        state.reconnecting = true;
         state.reconnectAttempts += 1;
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => {
@@ -486,13 +549,15 @@
         }, 250 * state.reconnectAttempts);
         return;
       }
+      state.reconnecting = false;
       resetTabView(state.tabId, "disconnected");
     });
 
     sendPortMessage({
       type: "SIDEPANEL_INIT",
       windowId: state.windowId,
-      tabId: state.tabId
+      tabId: state.tabId,
+      resumeThreadId: sameTabAsCurrent && state.viewMode !== "list" && state.renderedThreadId ? state.renderedThreadId : ""
     });
   }
 
@@ -567,19 +632,33 @@
     });
   }
 
-  window.addEventListener("unload", () => {
+  function teardownSidePanel() {
+    if (state.destroyed) {
+      return;
+    }
     state.destroyed = true;
     clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = 0;
+    clearKeepaliveTimer();
     sidebar.destroy();
     if (state.port) {
+      const port = state.port;
+      state.port = null;
       try {
-        state.port.disconnect();
+        port.postMessage({ type: "SIDEPANEL_CLOSING" });
+      } catch (_error) {
+        // Ignore postMessage error during unload.
+      }
+      try {
+        port.disconnect();
       } catch (_error) {
         // Ignore disconnect error on unload.
       }
-      state.port = null;
     }
-  });
+  }
+
+  window.addEventListener("pagehide", teardownSidePanel);
+  window.addEventListener("unload", teardownSidePanel);
 
   CGQAStorage.getSettings().then((settings) => {
     if (!state.destroyed) {

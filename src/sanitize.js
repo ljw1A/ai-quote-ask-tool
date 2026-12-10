@@ -22,7 +22,9 @@
   // Provider drivers normalize host layout into this portable rendering contract.
   const RICH_CLASSES = new Set([
     "cgqa-rich-card", "cgqa-rich-row", "cgqa-rich-grid", "cgqa-rich-list", "cgqa-rich-title",
-    "cgqa-rich-text", "cgqa-rich-media", "cgqa-rich-placeholder", "cgqa-rich-math"
+    "cgqa-rich-text", "cgqa-rich-media", "cgqa-rich-placeholder", "cgqa-rich-math",
+    "cgqa-rich-widget", "cgqa-rich-widget-stage", "cgqa-rich-widget-caption",
+    "cgqa-rich-widget-meta", "cgqa-rich-widget-summary"
   ]);
   const NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?";
   const NUMBER_RE = new RegExp(`^${NUMBER}$`, "i");
@@ -153,6 +155,10 @@
     if (tagName === "details" && source.hasAttribute("open")) {
       target.setAttribute("open", "");
     }
+    if (tagName === "div" && source.classList && source.classList.contains("cgqa-rich-widget")) {
+      copyIntegerAttribute(source, target, "data-cgqa-widget-index", 0, 99);
+      copyValidatedAttribute(source, target, "data-cgqa-widget-type", (value) => /^[A-Z0-9_-]{1,64}$/i.test(value));
+    }
   }
 
   function isSafeLinkHref(href) {
@@ -256,6 +262,8 @@
     copyEnumAttribute(source, target, "stroke-linejoin", ["miter", "round", "bevel"]);
     copyEnumAttribute(source, target, "text-anchor", ["start", "middle", "end"]);
     copyEnumAttribute(source, target, "dominant-baseline", ["auto", "middle", "central", "hanging", "text-after-edge", "text-before-edge"]);
+    copyEnumAttribute(source, target, "font-weight", ["normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900"]);
+    copyEnumAttribute(source, target, "font-family", ["sans-serif", "serif", "monospace", "system-ui"]);
     copyValidatedAttribute(source, target, "stroke-dasharray", (value) => value === "none" || value.split(/[\s,]+/).every((part) => isSafeLength(part)));
     if (tagName === "svg") {
       copyValidatedAttribute(source, target, "viewBox", (value) => {

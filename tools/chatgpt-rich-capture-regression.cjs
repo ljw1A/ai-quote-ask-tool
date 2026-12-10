@@ -737,6 +737,1158 @@ async function run() {
     assert.equal(liveProbeResult.probingClassCleaned, true);
     assert.equal(liveProbeResult.remainingPortals, 0, "probed popovers/portals must be cleanly dismissed");
     console.log("PASS static wrapped/split/Radix/data-url citation links and hidden-turn live popover resolution");
+
+    // Interactive ChatGPT learning_block widgets (BUBBLE_SORT + hidden-turn QUICKSORT):
+    // crisp vector SVG stage capture (including CSS Color 4 color(srgb ...)/oklab(...),
+    // asymmetric rounded corners, bottom axis line, hidden measure exclusions, captions,
+    // control summary, clean text fallback, and live zero-DOM-reparenting spotlight).
+    await page.addStyleTag({ path: path.join(project, "src/theme.css") });
+    await page.addStyleTag({ path: path.join(project, "src/styles.css") });
+    await page.evaluate(() => {
+      document.querySelector("#fixture").innerHTML = `
+        <div id="turn-bubble" data-chatgpt-search-message-ids="bubble-1">
+          <div data-chatgpt-selection-message-id="bubble-1">
+            <div data-markdown-text-style="assistant-message">
+              <div data-dil-response="" class="DilResponseRoot-demo">
+                <h2>排序过程演示</h2>
+                <div data-client-defined-widget="learning_block">
+                  <div data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="BUBBLE_SORT" style="width:474px;background:#fff;border-radius:24px;">
+                    <button type="button" data-widget-share-button="true" aria-label="共享"><svg viewBox="0 0 16 16"><use href="/cdn/icons.svg#share"></use></svg></button>
+                    <div class="learning-block-wide-playback" style="position:relative;width:473px;padding:24px;box-sizing:border-box;background:rgb(255,255,255);">
+                      <div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort, pass 1. Current order: 2, 5, 7, 1, 6, 3, 4." style="width:425px;">
+                        <div style="text-align:center;min-height:60px;">
+                          <div style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Compare 5 and 2 → swap</div>
+                          <div style="font-size:12px;color:rgb(93,93,93);margin-top:6px;">Scan → left to right: positions 1–7</div>
+                          <div style="display:none;">Hidden responsive summary</div>
+                        </div>
+                        <div style="padding:16px 16px 0;">
+                          <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));align-items:end;gap:8px;height:192px;border-bottom:1px solid rgba(0,0,0,0.2);">
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="2" style="width:48px;height:48px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">2</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="5" style="width:48px;height:120px;background:color(srgb 0.00784314 0.521569 1 / 0.18);border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">5</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="7" style="width:48px;height:168px;border:1px solid rgba(0,0,0,0.15);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">7</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="1" style="width:48px;height:24px;border:1px solid rgba(0,0,0,0.15);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">1</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="6" style="width:48px;height:144px;border:1px solid rgba(0,0,0,0.15);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">6</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="3" style="width:48px;height:72px;border:1px solid rgba(0,0,0,0.15);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">3</div></div>
+                            <div style="display:flex;align-items:flex-end;justify-content:center;height:100%;"><div data-sort-bar-value="4" style="width:48px;height:96px;border:1px solid rgba(0,0,0,0.15);border-radius:6px 6px 0 0;display:flex;justify-content:center;padding-top:4px;font-size:12px;font-weight:600;box-sizing:border-box;">4</div></div>
+                          </div>
+                          <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:8px;text-align:center;font-size:12px;color:rgb(142,142,142);">
+                            <div>1</div><div>2</div><div>3</div><div>4</div><div>5</div><div>6</div><div>7</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="caption-panel">
+                      <div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div>
+                      <div class="caption-text"><span data-learning-block-caption-line="">Result: 2, 5; 5 moves one place right</span></div>
+                    </div>
+                    <div class="control-panel">
+                      <div data-input-selector-group="true">
+                        <div>
+                          <div data-input-selector-variable="true">Sorting step</div>
+                          <div><input type="text" aria-label="Sorting step" value="1"></div>
+                          <div data-input-selector-label-measure="true" style="opacity:0;height:0;">Sorting step</div>
+                        </div>
+                      </div>
+                      <div role="group" aria-label="Bubble sort actions">
+                        <button type="button">Shuffle</button>
+                        <button type="button">Play</button>
+                        <button type="button">Step</button>
+                      </div>
+                      <div class="sr-only">Screen reader sorting help</div>
+                    </div>
+                  </div>
+                  <div><button type="button" data-state="closed">提供反馈</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="turn-quicksort" data-chatgpt-search-message-ids="quick-1" class="cgqa-main-turn-hidden">
+          <div data-chatgpt-selection-message-id="quick-1">
+            <div data-markdown-text-style="assistant-message">
+              <div data-dil-response="" class="DilResponseRoot-demo">
+                <h2>三、排序过程演示</h2>
+                <div data-client-defined-widget="learning_block">
+                  <div id="live-quicksort-widget" data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="QUICKSORT" style="width:474px;background:#fff;border-radius:24px;">
+                    <div class="learning-block-wide-playback" style="position:relative;width:473px;padding:0 24px 24px;box-sizing:border-box;background:rgb(255,255,255);">
+                      <div role="img" data-quicksort-phase="select" aria-label="Choose pivot 4. Active: 1–7." style="width:425px;">
+                        <div style="display:flex;justify-content:center;gap:12px;font-size:12px;color:rgb(93,93,93);height:24px;align-items:center;">
+                          <span>Active: 1–7</span><span>·</span><span>Depth 0</span><span>·</span><span>0 fixed</span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin:8px 0;">
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                          <div style="height:4px;border-radius:9999px;background:rgb(2,133,255);"></div>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;">
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:2px solid rgb(2,133,255);background:color(srgb 0.00784314 0.521569 1 / 0.18);display:flex;align-items:center;justify-content:center;font-size:18px;">4</div><div style="font-size:12px;">P</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">1</div><div style="font-size:12px;">2</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">7</div><div style="font-size:12px;">3</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">3</div><div style="font-size:12px;">4</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">6</div><div style="font-size:12px;">5</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">2</div><div style="font-size:12px;">6</div></div>
+                          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><div style="width:54px;height:56px;border-radius:8px;border:1px solid rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:18px;">5</div><div style="font-size:12px;">7</div></div>
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:4px;text-align:center;font-size:12px;font-weight:600;color:rgb(2,133,255);">
+                          <span></span><span>↑ L</span><span></span><span></span><span></span><span></span><span>↑ R</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="caption-panel">
+                      <div class="caption-text"><span data-learning-block-caption-line="">Choose pivot 4</span></div>
+                      <div class="caption-text"><span data-learning-block-caption-line="">Scan positions 1–7 inward.</span></div>
+                    </div>
+                    <div class="control-panel">
+                      <div data-input-selector-group="true">
+                        <div>
+                          <div data-input-selector-variable="true">Input</div>
+                          <div role="radiogroup" style="background:oklab(0 0 0 / 0.07);">
+                            <button id="qs-btn-mixed" type="button" role="radio" style="background:rgb(252,252,252);"><span>Mixed</span></button>
+                            <button id="qs-btn-sorted" type="button" role="radio"><span>Sorted</span></button>
+                          </div>
+                          <div data-input-selector-overflow-measure="true" style="opacity:0;"><span>Mixed</span><span>Sorted</span></div>
+                        </div>
+                        <div>
+                          <div data-input-selector-variable="true">Trace</div>
+                          <div><input id="qs-trace-input" type="text" aria-label="Quicksort trace step" value="0"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div><button type="button" data-state="closed">提供反馈</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    });
+
+    const widgetCapture = await page.evaluate(() => {
+      const recs = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" });
+      const inspect = (rec) => {
+        const cleanHtml = CGQASanitize.sanitizeMessageHtml(rec.html);
+        const box = document.createElement("div");
+        box.innerHTML = cleanHtml;
+        const card = box.querySelector(".cgqa-rich-widget");
+        const svg = card?.querySelector(".cgqa-rich-widget-stage svg");
+        return {
+          text: rec.text,
+          stable: CGQASanitize.sanitizeMessageHtml(cleanHtml) === cleanHtml,
+          widgetIndex: card?.getAttribute("data-cgqa-widget-index") || "",
+          widgetType: card?.getAttribute("data-cgqa-widget-type") || "",
+          hasSvg: Boolean(svg),
+          viewBox: svg?.getAttribute("viewBox") || "",
+          pathCount: svg ? svg.querySelectorAll("path").length : 0,
+          rectCount: svg ? svg.querySelectorAll("rect").length : 0,
+          lineCount: svg ? svg.querySelectorAll("line").length : 0,
+          texts: svg ? [...svg.querySelectorAll("text")].map((t) => t.textContent) : [],
+          hasBlueFill: Boolean(svg && [...svg.querySelectorAll("path, rect")].some((el) => /rgba\(2,\s*133,\s*255,\s*0\.18\)/.test(el.getAttribute("fill") || ""))),
+          captions: [...(card?.querySelectorAll(".cgqa-rich-widget-caption .cgqa-rich-text") || [])].map((p) => p.textContent),
+          summary: card?.querySelector(".cgqa-rich-widget-summary")?.textContent || "",
+          leaksFeedback: box.textContent.includes("提供反馈") || box.textContent.includes("Shuffle") || box.textContent.includes("Hidden responsive") || box.textContent.includes("Screen reader"),
+          hasCitationFalsePositive: box.querySelectorAll(".cgqa-rich-citation").length
+        };
+      };
+      const bubble = inspect(recs[0]);
+      const quick = inspect(recs[1]);
+
+      // Verify live interactive spotlight on hidden QuickSort turn (zero React DOM reparenting!)
+      const turnQuick = document.getElementById("turn-quicksort");
+      const liveWidget = document.getElementById("live-quicksort-widget");
+      const origParent = liveWidget.parentNode;
+      let syncClicks = 0;
+      const openRes = CGQAChatGPTDom.openInteractiveWidget(turnQuick, { widgetIndex: 0, widgetType: "QUICKSORT" }, {
+        onSyncSnapshot: () => { syncClicks += 1; }
+      });
+      const spotlightRect = liveWidget.getBoundingClientRect();
+      const sameParentDuringSpotlight = liveWidget.parentNode === origParent;
+      const barExists = Boolean(document.querySelector(".cgqa-widget-spotlight-bar"));
+      // Clicking inside the spotlighted widget must keep spotlight open
+      document.getElementById("qs-btn-sorted").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const stillOpenAfterInnerClick = liveWidget.classList.contains("cgqa-widget-spotlight-target");
+      // Clicking sync button triggers callback
+      document.querySelector(".cgqa-widget-spotlight-btn.is-primary").click();
+      // Escape closes spotlight cleanly and leaves hidden turn hidden
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      const closedCleanly = !liveWidget.classList.contains("cgqa-widget-spotlight-target")
+        && !turnQuick.classList.contains("cgqa-widget-spotlight-turn")
+        && turnQuick.classList.contains("cgqa-main-turn-hidden")
+        && !document.querySelector(".cgqa-widget-spotlight-bar");
+
+      return {
+        bubble,
+        quick,
+        hiddenTurnRestored: turnQuick.classList.contains("cgqa-main-turn-hidden") && !turnQuick.classList.contains("cgqa-offscreen-measure-host"),
+        spotlight: {
+          ok: openRes.ok,
+          visibleWidth: Math.round(spotlightRect.width),
+          visibleHeight: Math.round(spotlightRect.height),
+          sameParentDuringSpotlight,
+          barExists,
+          stillOpenAfterInnerClick,
+          syncClicks,
+          closedCleanly
+        }
+      };
+    });
+
+    assert.equal(widgetCapture.bubble.stable, true);
+    assert.equal(widgetCapture.bubble.widgetIndex, "0");
+    assert.equal(widgetCapture.bubble.widgetType, "BUBBLE_SORT");
+    assert.equal(widgetCapture.bubble.hasSvg, true);
+    assert.ok(widgetCapture.bubble.pathCount >= 7, "Bubble Sort bars with top-only border-radius render as SVG paths");
+    assert.ok(widgetCapture.bubble.lineCount >= 1, "Bubble Sort bottom axis renders as SVG line");
+    assert.equal(widgetCapture.bubble.hasBlueFill, true, "CSS Color 4 color(srgb ...) fill converts to sanitized rgba(...)");
+    assert.ok(widgetCapture.bubble.texts.includes("Compare 5 and 2 → swap") && widgetCapture.bubble.texts.includes("5"));
+    assert.deepEqual(widgetCapture.bubble.captions, ["Swap", "Result: 2, 5; 5 moves one place right"]);
+    assert.equal(widgetCapture.bubble.summary, "Sorting step: 1");
+    assert.equal(widgetCapture.bubble.leaksFeedback, false, "feedback, action buttons, sr-only and hidden nodes must not leak");
+    assert.equal(widgetCapture.bubble.hasCitationFalsePositive, 0);
+    assert.ok(widgetCapture.bubble.text.includes("[交互演示：冒泡排序]"));
+
+    assert.equal(widgetCapture.quick.stable, true);
+    assert.equal(widgetCapture.quick.widgetType, "QUICKSORT");
+    assert.equal(widgetCapture.quick.hasSvg, true, "hidden-turn QuickSort learning_block must measure offscreen and produce crisp SVG");
+    assert.equal(widgetCapture.quick.hasBlueFill, true, "QuickSort pivot fill must survive offscreen measurement and sanitization");
+    assert.ok(widgetCapture.quick.texts.includes("Active: 1–7") && widgetCapture.quick.texts.includes("↑ L") && widgetCapture.quick.texts.includes("↑ R"));
+    assert.deepEqual(widgetCapture.quick.captions, ["Choose pivot 4", "Scan positions 1–7 inward."]);
+    assert.equal(widgetCapture.quick.summary, "Input: Mixed · Trace: 0");
+    assert.equal(widgetCapture.quick.leaksFeedback, false);
+    assert.equal(widgetCapture.hiddenTurnRestored, true);
+
+    assert.equal(widgetCapture.spotlight.ok, true);
+    assert.ok(widgetCapture.spotlight.visibleWidth >= 400 && widgetCapture.spotlight.visibleHeight >= 200);
+    assert.equal(widgetCapture.spotlight.sameParentDuringSpotlight, true, "spotlight must never reparent React nodes");
+    assert.equal(widgetCapture.spotlight.barExists, true);
+    assert.equal(widgetCapture.spotlight.stillOpenAfterInnerClick, true);
+    assert.equal(widgetCapture.spotlight.syncClicks, 1);
+    assert.equal(widgetCapture.spotlight.closedCleanly, true);
+    console.log("PASS ChatGPT learning_block (Bubble Sort + hidden QuickSort) vector SVG capture, CSS Color 4 normalization, and live spotlight");
+
+    // Hardened Bubble Sort / learning_block edge cases:
+    // 1. Sibling learning_block outside [data-markdown-text-style] inside <article data-turn="assistant">
+    // 2. Selection marker inside [data-client-defined-widget="learning_block"] (scope inside widget host)
+    // 3. Inner .prose inside .caption-panel must never split/flatten the widget
+    // 4. Pure learning_block turn without markdown prose or legacy author-role attributes
+    // 5. Structural Bubble Sort widget without data-client-defined-widget / data-learning-block (plus two sibling structural widgets)
+    // 6. Narrow responsive mode in hidden turn (display:none wide-playback + share <svg role="img"> + 3-sided rounded bars + inset ring + 1x1 visually hidden text + nested control label wrapper)
+    // 7. Stream cache discipline (zero-height hydration must not cache empty; equal-length style swap must invalidate; final mode always fresh)
+    // 8. Multi-widget spotlight turn must preserve sibling widget SVG during sync
+    const hardenedWidgetCases = await page.evaluate(() => {
+      document.querySelector("#fixture").innerHTML = `
+        <article id="case-sibling" data-testid="conversation-turn-10" data-turn="assistant">
+          <div class="agent-turn">
+            <div data-chatgpt-selection-message-id="sib-1">
+              <div data-markdown-text-style="assistant-message"><h2>排序过程演示</h2></div>
+            </div>
+            <div data-client-defined-widget="learning_block">
+              <div data-learning-block="" data-conversation-component="learning" data-conversation-learning-type="BUBBLE_SORT" style="width:474px;background:#fff;">
+                <div class="learning-block-wide-playback" style="width:460px;padding:16px;background:rgb(255,255,255);">
+                  <div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort pass 1" style="width:420px;height:120px;">
+                    <div style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Compare 5 and 2 → swap</div>
+                    <div style="display:flex;gap:8px;align-items:flex-end;height:80px;border-bottom:1px solid rgba(0,0,0,0.2);">
+                      <div style="width:40px;height:40px;border:2px solid rgb(2,133,255);border-bottom:0;border-radius:6px 6px 0 0;background:rgba(2,133,255,0.18);">2</div>
+                      <div style="width:40px;height:70px;box-shadow:inset 0px 0px 0px 2px rgb(2,133,255);border-radius:6px 6px 0 0;background:rgb(255,255,255);">5</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="caption-panel">
+                  <div class="prose"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div></div>
+                </div>
+                <div class="control-panel">
+                  <div data-input-selector-group="true">
+                    <div class="row-outer">
+                      <div class="label-wrap"><div data-input-selector-variable="true">Sorting step</div></div>
+                      <div class="input-wrap"><input type="text" value="1"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div><button type="button">提供反馈</button></div>
+            </div>
+          </div>
+        </article>
+
+        <article id="case-inner-scope" data-testid="conversation-turn-11" data-turn="assistant">
+          <div data-client-defined-widget="learning_block">
+            <div data-chatgpt-selection-message-id="inner-1" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;">
+              <div class="learning-block-wide-playback" style="width:440px;padding:16px;background:rgb(255,255,255);">
+                <div role="img" data-sort-bar-visualization="true" style="width:400px;height:90px;">
+                  <div style="font-size:12px;color:rgb(13,13,13);">Inner scope bubble sort</div>
+                  <div style="width:40px;height:40px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">5</div>
+                </div>
+              </div>
+              <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Inner caption</span></div></div>
+            </div>
+            <div><button type="button">提供反馈</button></div>
+          </div>
+        </article>
+
+        <div id="case-pure-widget" data-chatgpt-search-message-ids="pure-1">
+          <div data-client-defined-widget="learning_block">
+            <div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;">
+              <div class="learning-block-wide-playback" style="width:440px;padding:16px;background:rgb(255,255,255);">
+                <div role="img" data-sort-bar-visualization="true" style="width:400px;height:90px;">
+                  <div style="font-size:12px;color:rgb(13,13,13);">Pure widget turn</div>
+                  <div style="width:40px;height:40px;border:2px solid rgb(2,133,255);">7</div>
+                </div>
+              </div>
+              <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Pure caption</span></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="case-structural-two" data-chatgpt-search-message-ids="struct-1">
+          <div data-chatgpt-selection-message-id="struct-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>两个结构化演示</h2>
+              <div class="two-widgets-wrap">
+                <div class="struct-card-1">
+                  <div class="card-body" style="width:440px;background:#fff;">
+                    <div class="learning-block-wide-playback" style="width:440px;padding:12px;background:rgb(255,255,255);">
+                      <div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort, pass 1" style="width:400px;height:80px;">
+                        <div style="width:36px;height:44px;border:1px solid rgb(2,133,255);">2</div>
+                      </div>
+                    </div>
+                    <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">First struct</span></div></div>
+                  </div>
+                  <div><button type="button">提供反馈</button></div>
+                </div>
+                <div class="struct-card-2">
+                  <div class="card-body" style="width:440px;background:#fff;">
+                    <div class="learning-block-wide-playback" style="width:440px;padding:12px;background:rgb(255,255,255);">
+                      <div role="img" data-quicksort-phase="select" aria-label="Quick sort step" style="width:400px;height:80px;">
+                        <div style="width:36px;height:44px;border:1px solid rgb(2,133,255);">4</div>
+                      </div>
+                    </div>
+                    <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Second struct</span></div></div>
+                  </div>
+                  <div><button type="button">提供反馈</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="case-narrow-hidden" data-chatgpt-search-message-ids="narrow-1" class="cgqa-main-turn-hidden">
+          <div data-chatgpt-selection-message-id="narrow-1">
+            <div data-markdown-text-style="assistant-message">
+              <div data-client-defined-widget="learning_block">
+                <div id="narrow-block" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:420px;background:#fff;">
+                  <button type="button" aria-label="共享"><svg role="img" viewBox="0 0 16 16" width="16" height="16"><rect width="16" height="16" fill="rgb(0,0,0)"/></svg></button>
+                  <div class="learning-block-wide-playback" style="display:none;width:0;height:0;">Hidden wide mode</div>
+                  <div id="narrow-stage" role="img" data-sort-bar-visualization="true" aria-label="Bubble sort narrow stage" style="width:380px;height:110px;padding:10px;background:rgb(255,255,255);">
+                    <div style="position:absolute;width:1px;height:1px;overflow:hidden;">Clipped a11y secret</div>
+                    <div id="narrow-bar-a" style="width:40px;height:44px;border:2px solid rgb(2,133,255);background-color:rgb(219, 234, 254);border-radius:6px 6px 0 0;">2</div>
+                    <div id="narrow-bar-b" style="width:40px;height:66px;border:2px solid rgb(200,200,200);background-color:rgb(255, 255, 255);border-radius:6px 6px 0 0;">5</div>
+                  </div>
+                  <div class="caption-panel">
+                    <div class="caption-text"><span data-learning-block-caption-line="">Narrow caption</span></div>
+                    <div class="caption-text" style="display:none;"><span data-learning-block-caption-line="">Hidden caption</span></div>
+                  </div>
+                  <div class="control-panel">
+                    <div data-input-selector-group="true">
+                      <div>
+                        <div><div data-input-selector-variable="true">Sorting step</div></div>
+                        <div><div role="slider" aria-valuenow="3"></div></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const recs = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" });
+      const parseHtml = (html) => {
+        const box = document.createElement("div");
+        box.innerHTML = CGQASanitize.sanitizeMessageHtml(html);
+        return box;
+      };
+
+      const sibBox = parseHtml(recs[0].html);
+      const innerBox = parseHtml(recs[1].html);
+      const pureBox = parseHtml(recs[2].html);
+      const structBox = parseHtml(recs[3].html);
+      const narrowBox = parseHtml(recs[4].html);
+
+      // Test stream hydration + equal-length highlight swap invalidation on narrow-hidden!
+      const narrowStage = document.getElementById("narrow-stage");
+      const origHeight = narrowStage.style.height;
+      narrowStage.style.height = "0px";
+      narrowStage.style.padding = "0px";
+      narrowStage.style.overflow = "hidden";
+      const recStreamZero = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "stream" })[4];
+      narrowStage.style.height = origHeight;
+      narrowStage.style.padding = "10px";
+      narrowStage.style.overflow = "";
+      const recStreamHydrated = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "stream" })[4];
+      // Swap bar colors with identical innerHTML string length!
+      const barA = document.getElementById("narrow-bar-a");
+      const barB = document.getElementById("narrow-bar-b");
+      barA.style.cssText = barA.style.cssText;
+      barB.style.cssText = barB.style.cssText;
+      const recStreamBeforeSwap = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "stream" })[4];
+      const lenBefore = narrowStage.innerHTML.length;
+      barA.style.backgroundColor = "rgb(255, 255, 255)";
+      barB.style.backgroundColor = "rgb(219, 234, 254)";
+      const lenAfter = narrowStage.innerHTML.length;
+      const recStreamSwapped = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "stream" })[4];
+
+      // Test multi-widget spotlight turn preserves sibling widget SVG
+      const structTurn = document.getElementById("case-structural-two");
+      structTurn.classList.add("cgqa-main-turn-hidden");
+      const openMulti = CGQAChatGPTDom.openInteractiveWidget(structTurn, { widgetIndex: 0 });
+      const multiDuringSpotlight = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[3];
+      CGQAChatGPTDom.closeInteractiveWidgetSpotlight();
+      structTurn.classList.remove("cgqa-main-turn-hidden");
+      const multiBox = parseHtml(multiDuringSpotlight.html);
+
+      return {
+        hasWidgets: CGQAChatGPTDom.hasInteractiveWidgets(),
+        sibling: {
+          hasHeading: sibBox.textContent.includes("排序过程演示"),
+          widgetCount: sibBox.querySelectorAll(".cgqa-rich-widget").length,
+          widgetType: sibBox.querySelector(".cgqa-rich-widget")?.getAttribute("data-cgqa-widget-type") || "",
+          svgPaths: sibBox.querySelectorAll(".cgqa-rich-widget-stage svg path").length,
+          hasInsetRingRectOrPath: [...sibBox.querySelectorAll(".cgqa-rich-widget-stage svg path, .cgqa-rich-widget-stage svg rect")]
+            .filter((el) => /rgb\(2,\s*133,\s*255\)/.test(el.getAttribute("stroke") || "")).length,
+          summary: sibBox.querySelector(".cgqa-rich-widget-summary")?.textContent || "",
+          leaksFeedback: sibBox.textContent.includes("提供反馈"),
+          hasLegacyMatchText: Array.isArray(recs[0].legacyMatchTexts) && recs[0].legacyMatchTexts.some((t) => t.includes("Compare 5 and 2"))
+        },
+        innerScope: {
+          widgetCount: innerBox.querySelectorAll(".cgqa-rich-widget").length,
+          hasSvg: Boolean(innerBox.querySelector(".cgqa-rich-widget-stage svg")),
+          leaksFeedback: innerBox.textContent.includes("提供反馈")
+        },
+        pureWidget: {
+          messageId: recs[2]?.messageId || "",
+          widgetCount: pureBox.querySelectorAll(".cgqa-rich-widget").length,
+          hasSvg: Boolean(pureBox.querySelector(".cgqa-rich-widget-stage svg"))
+        },
+        structuralTwo: {
+          hasHeading: structBox.textContent.includes("两个结构化演示"),
+          widgetTypes: [...structBox.querySelectorAll(".cgqa-rich-widget")].map((w) => w.getAttribute("data-cgqa-widget-type")),
+          svgCount: structBox.querySelectorAll(".cgqa-rich-widget-stage svg").length,
+          leaksFeedback: structBox.textContent.includes("提供反馈")
+        },
+        narrowHidden: {
+          hasSvg: Boolean(narrowBox.querySelector(".cgqa-rich-widget-stage svg")),
+          ariaLabel: narrowBox.querySelector(".cgqa-rich-widget-stage svg")?.getAttribute("aria-label") || "",
+          summary: narrowBox.querySelector(".cgqa-rich-widget-summary")?.textContent || "",
+          leaksClippedA11y: narrowBox.textContent.includes("Clipped a11y secret"),
+          leaksHiddenCaption: narrowBox.textContent.includes("Hidden caption")
+        },
+        streamCache: {
+          zeroHadPlaceholder: recStreamZero.html.includes("cgqa-rich-placeholder"),
+          hydratedRecoveredSvg: recStreamHydrated.html.includes("<svg"),
+          sameInnerHtmlLength: lenBefore === lenAfter,
+          swappedUpdatedSvg: recStreamSwapped.html !== recStreamBeforeSwap.html
+        },
+        multiSpotlight: {
+          opened: openMulti.ok,
+          svgCountDuringSpotlight: multiBox.querySelectorAll(".cgqa-rich-widget-stage svg").length
+        }
+      };
+    });
+
+    assert.equal(hardenedWidgetCases.hasWidgets, true);
+    assert.equal(hardenedWidgetCases.sibling.hasHeading, true);
+    assert.equal(hardenedWidgetCases.sibling.widgetCount, 1);
+    assert.equal(hardenedWidgetCases.sibling.widgetType, "BUBBLE_SORT");
+    assert.ok(hardenedWidgetCases.sibling.svgPaths >= 2, "3-sided rounded-top bar and inset-ring bar must both render cleanly as SVG paths");
+    assert.ok(hardenedWidgetCases.sibling.hasInsetRingRectOrPath >= 2, "both 3-sided border bar and inset box-shadow ring bar must keep blue stroke");
+    assert.equal(hardenedWidgetCases.sibling.summary, "Sorting step: 1", "nested control label wrapper must still locate input value");
+    assert.equal(hardenedWidgetCases.sibling.leaksFeedback, false);
+    assert.equal(hardenedWidgetCases.sibling.hasLegacyMatchText, true, "final widget record must expose legacy flattened match text for conservative refresh recovery");
+
+    assert.equal(hardenedWidgetCases.innerScope.widgetCount, 1, "selection marker inside learning_block must never cause getTurnLearningBlocks to drop the widget");
+    assert.equal(hardenedWidgetCases.innerScope.hasSvg, true);
+    assert.equal(hardenedWidgetCases.innerScope.leaksFeedback, false);
+
+    assert.equal(hardenedWidgetCases.pureWidget.messageId, "pure-1");
+    assert.equal(hardenedWidgetCases.pureWidget.widgetCount, 1, "pure learning_block message unit without markdown markers must be captured");
+    assert.equal(hardenedWidgetCases.pureWidget.hasSvg, true);
+
+    assert.equal(hardenedWidgetCases.structuralTwo.hasHeading, true);
+    assert.deepEqual(hardenedWidgetCases.structuralTwo.widgetTypes, ["BUBBLE_SORT", "QUICKSORT"], "structural widgets without data-learning-block must infer types and never merge");
+    assert.equal(hardenedWidgetCases.structuralTwo.svgCount, 2);
+    assert.equal(hardenedWidgetCases.structuralTwo.leaksFeedback, false);
+
+    assert.equal(hardenedWidgetCases.narrowHidden.hasSvg, true, "hidden turn in narrow mode (display:none wide-playback) must fall back to visible sort-bar stage");
+    assert.equal(hardenedWidgetCases.narrowHidden.ariaLabel, "Bubble sort narrow stage", "must pick sort-bar stage instead of share button <svg role=img>");
+    assert.equal(hardenedWidgetCases.narrowHidden.summary, "Sorting step: 3", "must read slider aria-valuenow across nested wrappers");
+    assert.equal(hardenedWidgetCases.narrowHidden.leaksClippedA11y, false, "1x1 overflow:hidden visually-hidden text must not paint into SVG");
+    assert.equal(hardenedWidgetCases.narrowHidden.leaksHiddenCaption, false, "display:none caption lines must not leak");
+
+    assert.equal(hardenedWidgetCases.streamCache.zeroHadPlaceholder, true);
+    assert.equal(hardenedWidgetCases.streamCache.hydratedRecoveredSvg, true, "empty placeholder during initial hydration must never poison cache");
+    assert.equal(hardenedWidgetCases.streamCache.sameInnerHtmlLength, true);
+    assert.equal(hardenedWidgetCases.streamCache.swappedUpdatedSvg, true, "equal-length bar highlight swap must invalidate stream SVG cache");
+
+    assert.equal(hardenedWidgetCases.multiSpotlight.opened, true);
+    assert.equal(hardenedWidgetCases.multiSpotlight.svgCountDuringSpotlight, 2, "syncing during spotlight must preserve sibling widget SVGs in the same turn");
+    console.log("PASS hardened Bubble Sort / learning_block cases: sibling/inner-scope/pure-turn/structural/narrow-hidden/3-sided+inset-ring/cache-invalidation/multi-widget spotlight");
+
+    // Deep Bubble Sort & learning_block resilience regressions:
+    // - ResizeObserver-hydrated hidden turn (including unmount-on-width<100 React behavior)
+    // - Structural widget with sibling responsive markers (wide + narrow) vs distinct pair where only one owns a panel
+    // - Pure learning_block conversation-turn without data-turn/search-message-ids & outer conversation-component="learning"
+    // - Tailwind non-inset ring-2, border+ring combo, outline, 0x0 overflow:visible pointer anchor, transparent color text,
+    //   Chinese share button, inline SVG var(--...) + currentColor + CSS transform + display:none child, negative-top label,
+    //   multi-line wrapped text with collapsed spaces, and display:none caption-panel
+    // - Spotlight inside contain:layout paint overflow:hidden virtualizer + Radix portal click exemption
+    // - getTurnCitationEntries exclusion of learningBlocks
+    const deepWidgetCases = await page.evaluate(async () => {
+      const parseHtml = (html) => {
+        const box = document.createElement("div");
+        box.innerHTML = CGQASanitize.sanitizeMessageHtml(html);
+        return box;
+      };
+
+      // 1. ResizeObserver hydration inside .cgqa-main-turn-hidden (worst-case unmount on width < 100)
+      document.querySelector("#fixture").innerHTML = `
+        <div id="deep-ro-turn" class="cgqa-main-turn-hidden" data-chatgpt-search-message-ids="deep-ro-1">
+          <div data-chatgpt-selection-message-id="deep-ro-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>排序过程演示</h2>
+              <div data-client-defined-widget="learning_block">
+                <div id="deep-ro-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;">
+                  <div id="deep-ro-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div>
+                  <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      const roTurn = document.getElementById("deep-ro-turn");
+      const roWidget = document.getElementById("deep-ro-widget");
+      const roStage = document.getElementById("deep-ro-stage");
+      let roHydrateCount = 0;
+      const ro = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          if (!roStage.children.length) {
+            roHydrateCount += 1;
+            roStage.innerHTML = `<div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort hydrated" style="width:${Math.floor(w - 32)}px;height:140px;padding:16px;"><div style="width:48px;height:80px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">5</div></div>`;
+          }
+        } else if (roStage.children.length) {
+          roStage.innerHTML = "";
+        }
+      });
+      ro.observe(roWidget);
+      await new Promise((r) => setTimeout(r, 40));
+      const beforeRoRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0];
+      const didHydrate = await CGQAChatGPTDom.hydrateInteractiveWidgets(roTurn);
+      const afterRoRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0];
+      ro.disconnect();
+
+      // 2. Structural sibling responsive markers + separate asymmetric pair + pure conversation-turn + outer conversation-component
+      document.querySelector("#fixture").innerHTML = `
+        <div id="deep-struct-single" data-chatgpt-search-message-ids="deep-st-1">
+          <div data-chatgpt-selection-message-id="deep-st-1">
+            <div data-markdown-text-style="assistant-message">
+              <div class="outer-wrap">
+                <div class="inner-wrap" style="width:460px;background:#fff;">
+                  <div class="learning-block-wide-playback" style="display:none;">Hidden wide</div>
+                  <div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort responsive" style="width:400px;height:100px;background:#fff;">
+                    <div style="width:40px;height:60px;border:2px solid rgb(2,133,255);">2</div>
+                  </div>
+                  <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div></div>
+                  <div class="control-panel"><div data-input-selector-group="true"><div><div data-input-selector-variable="true">Sorting step</div><input type="text" value="1"></div></div></div>
+                </div>
+                <div><button type="button">提供反馈</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="deep-struct-asym" data-chatgpt-search-message-ids="deep-st-2">
+          <div data-chatgpt-selection-message-id="deep-st-2">
+            <div data-markdown-text-style="assistant-message">
+              <div class="pair-wrap">
+                <div class="w1"><div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort A" style="width:360px;height:80px;background:#fff;"><div style="width:36px;height:40px;border:1px solid rgb(2,133,255);">1</div></div></div>
+                <div class="w2"><div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort B" style="width:360px;height:80px;background:#fff;"><div style="width:36px;height:40px;border:1px solid rgb(2,133,255);">9</div></div><div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Only B caption</span></div></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <article id="deep-conv-turn" data-testid="conversation-turn-77">
+          <div data-conversation-component="learning">
+            <div id="inner-lb" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:440px;background:#fff;">
+              <div class="learning-block-wide-playback" style="width:420px;height:90px;padding:12px;background:#fff;"><div style="width:40px;height:50px;border:2px solid rgb(2,133,255);">7</div></div>
+            </div>
+            <div><button type="button">提供反馈</button></div>
+          </div>
+        </article>`;
+      const structRecs = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" });
+      const singleBox = parseHtml(structRecs[0].html);
+      const asymBox = parseHtml(structRecs[1].html);
+      const convBox = parseHtml(structRecs[2]?.html || "");
+      const convOpen = CGQAChatGPTDom.openInteractiveWidget(document.getElementById("deep-conv-turn"), { widgetIndex: 0 });
+      const spotlightedInnerBlock = document.getElementById("inner-lb").classList.contains("cgqa-widget-spotlight-target");
+      CGQAChatGPTDom.closeInteractiveWidgetSpotlight();
+
+      // 3. SVG fidelity + inline SVG var/currentColor/transform/display:none + multi-line collapsed spaces + hidden caption panel + citation exclusion
+      document.querySelector("#fixture").innerHTML = `
+        <style>:root { --cgqa-test-accent: rgb(2, 133, 255); }</style>
+        <div id="deep-svg-turn" data-chatgpt-search-message-ids="deep-svg-1">
+          <div data-chatgpt-selection-message-id="deep-svg-1">
+            <div data-markdown-text-style="assistant-message">
+              <div data-client-defined-widget="learning_block">
+                <div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;">
+                  <button type="button" aria-label="分享"><svg viewBox="0 0 16 16" width="16" height="16"><rect width="16" height="16" fill="rgb(255,0,0)"/></svg></button>
+                  <div class="learning-block-wide-playback" style="width:440px;padding:0 16px 16px;background:#fff;position:relative;">
+                    <div style="position:absolute;left:16px;top:-22px;height:16px;font-size:12px;color:rgb(13,13,13);">TopOverflowLabel</div>
+                    <div style="width:120px;font-size:12px;line-height:16px;color:rgb(13,13,13);">First line text   and   second   wrapped   line</div>
+                    <div style="width:40px;height:60px;box-shadow:rgb(2, 133, 255) 0px 0px 0px 2px;border-radius:6px 6px 0 0;background:#fff;">2</div>
+                    <div style="width:40px;height:80px;border:1px solid rgba(0,0,0,0.15);box-shadow:rgb(2, 133, 255) 0px 0px 0px 2px;border-radius:6px;background:#fff;">5</div>
+                    <div style="width:40px;height:50px;outline:2px solid rgb(16, 163, 127);background:#fff;">7</div>
+                    <div style="position:relative;width:0;height:0;overflow:visible;"><div style="position:absolute;left:10px;top:0;width:30px;height:18px;color:rgb(2,133,255);font-size:12px;">↑ L</div></div>
+                    <div style="color:transparent;font-size:12px;">TRANSPARENT_SECRET</div>
+                    <svg viewBox="0 0 40 20" width="40" height="20" style="color:rgb(2,133,255);">
+                      <path d="M0 10 L30 10" stroke="var(--cgqa-test-accent)" stroke-width="2" fill="none" style="transform:translate(4px, 2px);"></path>
+                      <g style="display:none;"><rect x="0" y="0" width="40" height="20" fill="rgb(255,0,0)"></rect></g>
+                    </svg>
+                    <p>Fake widget cite <a data-testid="chatgpt-citation" href="https://widget.internal.invalid/bad">WidgetCite</a></p>
+                  </div>
+                  <div class="caption-panel" style="display:none;"><div class="caption-text"><span data-learning-block-caption-line="">HIDDEN_PANEL_CAPTION</span></div></div>
+                </div>
+              </div>
+              <p>Real citation: <a data-testid="chatgpt-citation" href="https://real.example.org/bubble">AlgoWiki</a></p>
+            </div>
+          </div>
+        </div>`;
+      const svgTurn = document.getElementById("deep-svg-turn");
+      const svgRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0];
+      const svgBox = parseHtml(svgRec.html);
+      const svgEl = svgBox.querySelector(".cgqa-rich-widget-stage svg");
+      const blueStrokes = [...svgEl.querySelectorAll("rect, path")].filter((el) => /rgb\(2,\s*133,\s*255\)/.test(el.getAttribute("stroke") || "")).length;
+      const greenStrokes = [...svgEl.querySelectorAll("rect, path")].filter((el) => /rgb\(16,\s*163,\s*127\)/.test(el.getAttribute("stroke") || "")).length;
+      const svgTexts = [...svgEl.querySelectorAll("text")].map((t) => ({ text: t.textContent, y: parseFloat(t.getAttribute("y") || "0") }));
+      const redShapes = [...svgEl.querySelectorAll("rect, path")].filter((el) => /rgb\(255,\s*0,\s*0\)/.test(el.getAttribute("fill") || "")).length;
+      const transformedPath = [...svgEl.querySelectorAll("path")].some((el) => /^matrix\(/.test(el.getAttribute("transform") || ""));
+      const topLabelNode = svgTexts.find((item) => item.text === "TopOverflowLabel");
+      const wrappedLines = svgTexts.filter((item) => /First line|second|wrapped/.test(item.text));
+      const citationRes = await CGQAChatGPTDom.resolveCitationLinks(svgTurn, { citationIndex: 0 });
+
+      // 4. Spotlight inside contain:layout paint overflow:hidden virtualizer + Radix portal click
+      document.querySelector("#fixture").innerHTML = `
+        <div id="virt-row" style="position:relative;contain:layout paint;width:300px;height:120px;overflow:hidden;margin-top:400px;">
+          <div id="virt-turn" class="cgqa-main-turn-hidden" data-chatgpt-search-message-ids="virt-1">
+            <div data-chatgpt-selection-message-id="virt-1">
+              <div data-client-defined-widget="learning_block">
+                <div id="virt-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;height:300px;background:#fff;">Spotlight Widget</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="radix-dropdown" data-radix-popper-content-wrapper=""><button id="radix-opt" type="button">Option</button></div>`;
+      const virtRow = document.getElementById("virt-row");
+      const virtTurn = document.getElementById("virt-turn");
+      const virtWidget = document.getElementById("virt-widget");
+      CGQAChatGPTDom.openInteractiveWidget(virtTurn, { widgetIndex: 0 });
+      const vr = virtWidget.getBoundingClientRect();
+      const centerHit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+      document.getElementById("radix-opt").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const stayedOpenAfterPortalClick = virtWidget.classList.contains("cgqa-widget-spotlight-target");
+      CGQAChatGPTDom.closeInteractiveWidgetSpotlight();
+
+      return {
+        ro: {
+          beforeHadPlaceholder: beforeRoRec.html.includes("cgqa-rich-placeholder"),
+          didHydrate,
+          roHydrateCount,
+          afterHasSvg: afterRoRec.html.includes("<svg"),
+          restoredHidden: roTurn.classList.contains("cgqa-main-turn-hidden") && !roTurn.classList.contains("cgqa-offscreen-measure-host")
+        },
+        structSingle: {
+          widgetCount: singleBox.querySelectorAll(".cgqa-rich-widget").length,
+          svgCount: singleBox.querySelectorAll(".cgqa-rich-widget-stage svg").length,
+          hasCaption: Boolean(singleBox.querySelector(".cgqa-rich-widget-caption")),
+          summary: singleBox.querySelector(".cgqa-rich-widget-summary")?.textContent || "",
+          leaksSwapOutside: [...singleBox.children].some((el) => !el.classList.contains("cgqa-rich-widget") && el.textContent.includes("Swap"))
+        },
+        structAsym: {
+          widgetCount: asymBox.querySelectorAll(".cgqa-rich-widget").length
+        },
+        convTurn: {
+          captured: convBox.querySelectorAll(".cgqa-rich-widget-stage svg").length === 1,
+          opened: convOpen.ok,
+          spotlightedInnerBlock
+        },
+        svgFidelity: {
+          blueStrokes,
+          greenStrokes,
+          hasPointerL: svgTexts.some((t) => t.text === "↑ L"),
+          leaksTransparent: svgTexts.some((t) => t.text.includes("TRANSPARENT_SECRET")),
+          redShapes,
+          transformedPath,
+          topLabelVisibleInViewBox: Boolean(topLabelNode && topLabelNode.y >= 4),
+          wrappedLineCount: wrappedLines.length,
+          leaksHiddenCaptionPanel: svgBox.textContent.includes("HIDDEN_PANEL_CAPTION"),
+          citationHref: citationRes.links?.[0]?.href || ""
+        },
+        virtSpotlight: {
+          centered: Math.abs((vr.left + vr.right) / 2 - window.innerWidth / 2) < 10 && Math.abs((vr.top + vr.bottom) / 2 - window.innerHeight / 2) < 10,
+          clickableAtCenter: Boolean(centerHit && (centerHit === virtWidget || virtWidget.contains(centerHit))),
+          stayedOpenAfterPortalClick,
+          rowClassesCleared: virtRow.className === ""
+        }
+      };
+    });
+
+    assert.equal(deepWidgetCases.ro.beforeHadPlaceholder, true);
+    assert.equal(deepWidgetCases.ro.didHydrate, true);
+    assert.equal(deepWidgetCases.ro.roHydrateCount, 1);
+    assert.equal(deepWidgetCases.ro.afterHasSvg, true, "ResizeObserver-driven hidden Bubble Sort must hydrate and capture crisp SVG even when React unmounts on width<100");
+    assert.equal(deepWidgetCases.ro.restoredHidden, true);
+
+    assert.equal(deepWidgetCases.structSingle.widgetCount, 1, "sibling wide+narrow structural markers inside one widget must collapse into a single widget card");
+    assert.equal(deepWidgetCases.structSingle.svgCount, 1);
+    assert.equal(deepWidgetCases.structSingle.hasCaption, true);
+    assert.equal(deepWidgetCases.structSingle.summary, "Sorting step: 1");
+    assert.equal(deepWidgetCases.structSingle.leaksSwapOutside, false);
+    assert.equal(deepWidgetCases.structAsym.widgetCount, 2, "two distinct structural widgets where only one owns a caption panel must never merge");
+    assert.equal(deepWidgetCases.convTurn.captured, true, "pure learning_block conversation-turn without legacy role markers must be captured");
+    assert.equal(deepWidgetCases.convTurn.opened, true);
+    assert.equal(deepWidgetCases.convTurn.spotlightedInnerBlock, true, "outer data-conversation-component=learning wrapper must target inner data-learning-block for spotlight");
+
+    assert.equal(deepWidgetCases.svgFidelity.blueStrokes, 3, "Tailwind non-inset ring-2, border+ring combo, and inline SVG var(--accent) stroke must all render");
+    assert.equal(deepWidgetCases.svgFidelity.greenStrokes, 1, "CSS outline must render cleanly in SVG");
+    assert.equal(deepWidgetCases.svgFidelity.hasPointerL, true, "0x0 overflow:visible anchor must still walk visible child labels");
+    assert.equal(deepWidgetCases.svgFidelity.leaksTransparent, false, "color:transparent text must never become visible currentColor text");
+    assert.equal(deepWidgetCases.svgFidelity.redShapes, 0, "Chinese share button and display:none SVG descendants must not paint");
+    assert.equal(deepWidgetCases.svgFidelity.transformedPath, true, "CSS transform on inline SVG child must survive as SVG matrix(...) transform");
+    assert.equal(deepWidgetCases.svgFidelity.topLabelVisibleInViewBox, true, "negative-offset overflowing label must expand SVG viewBox padding");
+    assert.ok(deepWidgetCases.svgFidelity.wrappedLineCount >= 2, "multi-line text with collapsed spaces must split cleanly into separate lines");
+    assert.equal(deepWidgetCases.svgFidelity.leaksHiddenCaptionPanel, false, "display:none .caption-panel must not leak captions");
+    assert.equal(deepWidgetCases.svgFidelity.citationHref, "https://real.example.org/bubble", "getTurnCitationEntries must exclude learning blocks so citationIndex stays aligned");
+
+    assert.equal(deepWidgetCases.virtSpotlight.centered, true, "spotlight inside contain:layout paint virtualizer must center in viewport");
+    assert.equal(deepWidgetCases.virtSpotlight.clickableAtCenter, true, "spotlight inside contain:layout paint overflow:hidden virtualizer must be unclipped and clickable");
+    assert.equal(deepWidgetCases.virtSpotlight.stayedOpenAfterPortalClick, true, "clicking Radix dropdown portal inside spotlight must not close spotlight");
+    assert.equal(deepWidgetCases.virtSpotlight.rowClassesCleared, true, "all temporary spotlight uncontain/elevated classes must be removed on close");
+    console.log("PASS deep Bubble Sort / learning_block regressions: ResizeObserver hydration, structural sibling markers, SVG ring/outline/var/0x0/multiline fidelity, virtualizer spotlight, and citation index alignment");
+
+    // Continuous-hold hydration capture (zero offscreen-host drop gap + throw cleanup)
+    // and @container CSS parity between format="text" and format="html" in hidden turns.
+    const continuousHoldAndContainerCases = await page.evaluate(async () => {
+      // 1. Continuous-hold hydrateInteractiveWidgets(turn, onReady)
+      document.querySelector("#fixture").innerHTML = `
+        <div id="hold-ro-turn" class="cgqa-main-turn-hidden" data-chatgpt-search-message-ids="hold-ro-1">
+          <div data-chatgpt-selection-message-id="hold-ro-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>冒泡排序连续测量</h2>
+              <div data-client-defined-widget="learning_block">
+                <div id="hold-ro-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;">
+                  <div id="hold-ro-stage" class="learning-block-wide-playback" style="width:100%;background:#fff;"></div>
+                  <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Continuous hold caption</span></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      const holdTurn = document.getElementById("hold-ro-turn");
+      const holdWidget = document.getElementById("hold-ro-widget");
+      const holdStage = document.getElementById("hold-ro-stage");
+      const ro = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          if (!holdStage.children.length) {
+            holdStage.innerHTML = `<div role="img" data-sort-bar-visualization="true" aria-label="Bubble sort continuous hold" style="width:${Math.floor(w - 32)}px;height:120px;padding:12px;"><div style="width:44px;height:68px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;">5</div></div>`;
+          }
+        } else if (holdStage.children.length) {
+          holdStage.innerHTML = "";
+        }
+      });
+      ro.observe(holdWidget);
+      await new Promise((r) => setTimeout(r, 40));
+
+      const transitions = [];
+      let prevHeld = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+      const classObserver = new MutationObserver(() => {
+        const nowHeld = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+        if (nowHeld !== prevHeld) {
+          transitions.push(nowHeld ? "enter" : "leave");
+          prevHeld = nowHeld;
+        }
+      });
+      classObserver.observe(holdTurn, { attributes: true, attributeFilter: ["class"] });
+
+      let heldBeforeCapture = false;
+      let heldAfterCapture = false;
+      let callbackHydratedFlag = false;
+      let capturedRecord = null;
+      const didHydrate = await CGQAChatGPTDom.hydrateInteractiveWidgets(holdTurn, (hydrated) => {
+        callbackHydratedFlag = hydrated;
+        heldBeforeCapture = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+        capturedRecord = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0] || null;
+        heldAfterCapture = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+      });
+      classObserver.takeRecords().forEach(() => {
+        const nowHeld = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+        if (nowHeld !== prevHeld) {
+          transitions.push(nowHeld ? "enter" : "leave");
+          prevHeld = nowHeld;
+        }
+      });
+      classObserver.disconnect();
+      const releasedAfterHold = !holdTurn.classList.contains("cgqa-offscreen-measure-host")
+        && holdTurn.classList.contains("cgqa-main-turn-hidden");
+
+      // Wait for ResizeObserver to unmount the hidden stage again, then verify a 2nd refresh hydration
+      // (already in hydratedLearningBlocks) ALSO holds continuously with strictly ["enter", "leave"]
+      await new Promise((r) => setTimeout(r, 40));
+      const secondTransitions = [];
+      let prevHeld2 = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+      const classObserver2 = new MutationObserver(() => {
+        const nowHeld = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+        if (nowHeld !== prevHeld2) {
+          secondTransitions.push(nowHeld ? "enter" : "leave");
+          prevHeld2 = nowHeld;
+        }
+      });
+      classObserver2.observe(holdTurn, { attributes: true, attributeFilter: ["class"] });
+      let secondCapturedHasSvg = false;
+      const didRehydrate = await CGQAChatGPTDom.hydrateInteractiveWidgets(holdTurn, () => {
+        const rec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0];
+        secondCapturedHasSvg = Boolean(rec && rec.html.includes("<svg"));
+      });
+      classObserver2.takeRecords().forEach(() => {
+        const nowHeld = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+        if (nowHeld !== prevHeld2) {
+          secondTransitions.push(nowHeld ? "enter" : "leave");
+          prevHeld2 = nowHeld;
+        }
+      });
+      classObserver2.disconnect();
+
+      // Verify onReady throwing still cleans up offscreen-measure-host in finally
+      let caughtCallbackError = false;
+      try {
+        await CGQAChatGPTDom.hydrateInteractiveWidgets(holdTurn, () => {
+          throw new Error("Simulated capture failure");
+        });
+      } catch (_err) {
+        caughtCallbackError = true;
+      }
+      const releasedAfterError = !holdTurn.classList.contains("cgqa-offscreen-measure-host")
+        && holdTurn.classList.contains("cgqa-main-turn-hidden");
+
+      // Verify lease isolation across Spotlight clearOffscreenMeasureHost:
+      // Call A enters -> Spotlight opens (clears) & closes -> Call B enters -> Call A exits -> Call B must KEEP its lease!
+      let releaseCallA = null;
+      let callAEntered = null;
+      const callAEnteredPromise = new Promise((resolve) => { callAEntered = resolve; });
+      const callAPromise = CGQAChatGPTDom.hydrateInteractiveWidgets(holdTurn, async () => {
+        callAEntered();
+        await new Promise((resolve) => { releaseCallA = resolve; });
+      });
+      await callAEnteredPromise;
+      CGQAChatGPTDom.openInteractiveWidget(holdTurn, { widgetIndex: 0 });
+      CGQAChatGPTDom.closeInteractiveWidgetSpotlight();
+      let releaseCallB = null;
+      let callBEntered = null;
+      const callBEnteredPromise = new Promise((resolve) => { callBEntered = resolve; });
+      let callBStillHeldAfterCallAExits = false;
+      const callBPromise = CGQAChatGPTDom.hydrateInteractiveWidgets(holdTurn, async () => {
+        callBEntered();
+        await new Promise((resolve) => { releaseCallB = resolve; });
+        callBStillHeldAfterCallAExits = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+      });
+      await callBEnteredPromise;
+      releaseCallA();
+      await callAPromise;
+      const callBHeldWhileActive = holdTurn.classList.contains("cgqa-offscreen-measure-host");
+      releaseCallB();
+      await callBPromise;
+      const leaseReleasedAfterBoth = !holdTurn.classList.contains("cgqa-offscreen-measure-host")
+        && holdTurn.classList.contains("cgqa-main-turn-hidden");
+      ro.disconnect();
+
+      // Verify Pattern 2 ResizeObserver widgets:
+      // (a) collapsed 0x0/display:none [data-sort-bar-visualization] inside padded text-bearing stage -> detected by hasHydratedWidgetStage
+      // (b) narrow-width (80px) RO widget that stays mounted & measurable -> re-hydrated to wide SVG via { force: true }
+      // (c) ancestor .cgqa-main-turn-hidden host resolved when targetTurn is an inner child wrapper
+      document.querySelector("#fixture").innerHTML = `
+        <div id="p2-hidden-ancestor" class="cgqa-main-turn-hidden">
+          <div id="p2-inner-turn" data-chatgpt-search-message-ids="p2-ro-1">
+            <div data-chatgpt-selection-message-id="p2-ro-1">
+              <div data-markdown-text-style="assistant-message">
+                <div data-client-defined-widget="learning_block">
+                  <div id="p2-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:100%;background:#fff;">
+                    <div id="p2-stage" class="learning-block-wide-playback" style="width:100%;padding:12px;background:#fff;">
+                      <div style="font-size:12px;color:#111;">Pass 1</div>
+                      <div id="p2-vis" role="img" data-sort-bar-visualization="true" style="display:none;width:0px;height:0px;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      const p2Ancestor = document.getElementById("p2-hidden-ancestor");
+      const p2InnerTurn = document.getElementById("p2-inner-turn");
+      const p2Widget = document.getElementById("p2-widget");
+      const p2Vis = document.getElementById("p2-vis");
+      let p2Mode = "collapse";
+      const p2Ro = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || 0;
+        if (w >= 300) {
+          p2Vis.style.display = "block";
+          p2Vis.style.width = `${Math.floor(w - 40)}px`;
+          p2Vis.style.height = "90px";
+          p2Vis.innerHTML = `<div style="width:${Math.floor(w - 60)}px;height:54px;border:2px solid rgb(2,133,255);">WIDE_${Math.floor(w)}</div>`;
+        } else if (p2Mode === "collapse") {
+          p2Vis.style.display = "none";
+          p2Vis.style.width = "0px";
+          p2Vis.style.height = "0px";
+          p2Vis.innerHTML = "";
+        } else {
+          p2Vis.style.display = "block";
+          p2Vis.style.width = "80px";
+          p2Vis.style.height = "40px";
+          p2Vis.innerHTML = `<div style="width:60px;height:30px;border:2px solid rgb(2,133,255);">NARROW</div>`;
+        }
+      });
+      p2Ro.observe(p2Widget);
+      await new Promise((r) => setTimeout(r, 40));
+
+      let p2FirstSvg = "";
+      await CGQAChatGPTDom.hydrateInteractiveWidgets(p2InnerTurn, () => {
+        p2FirstSvg = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0]?.html || "";
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      let p2CollapsedRehydrated = false;
+      let p2CollapsedSvg = "";
+      p2CollapsedRehydrated = await CGQAChatGPTDom.hydrateInteractiveWidgets(p2InnerTurn, () => {
+        p2CollapsedSvg = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0]?.html || "";
+      });
+      // Switch RO to narrow-but-measurable mode, let it shrink while hidden, then verify { force: true } restores wide layout!
+      p2Mode = "narrow";
+      await new Promise((r) => setTimeout(r, 40));
+      let p2ForcedHydrated = false;
+      let p2ForcedSvg = "";
+      p2ForcedHydrated = await CGQAChatGPTDom.hydrateInteractiveWidgets(p2InnerTurn, () => {
+        p2ForcedSvg = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0]?.html || "";
+      }, { force: true });
+      const p2ReleasedClean = !p2Ancestor.classList.contains("cgqa-offscreen-measure-host")
+        && p2Ancestor.classList.contains("cgqa-main-turn-hidden");
+      p2Ro.disconnect();
+
+      // 2. @container CSS parity for normalizeLearningBlocks(format="text" vs "html") in hidden turn
+      document.querySelector("#fixture").innerHTML = `
+        <style>
+          #cq-hidden-widget { container-type: inline-size; width: 100%; }
+          #cq-hidden-widget .cq-wide-caption { display: none; }
+          #cq-hidden-widget .cq-narrow-caption { display: block; }
+          #cq-hidden-widget .cq-radio-wide { background-color: transparent; }
+          @container (min-width: 300px) {
+            #cq-hidden-widget .cq-wide-caption { display: block; }
+            #cq-hidden-widget .cq-narrow-caption { display: none; }
+            #cq-hidden-widget .cq-radio-wide { background-color: rgb(252, 252, 252); }
+          }
+        </style>
+        <div id="cq-hidden-turn" class="cgqa-main-turn-hidden" data-chatgpt-search-message-ids="cq-hidden-1">
+          <div data-chatgpt-selection-message-id="cq-hidden-1">
+            <div data-markdown-text-style="assistant-message">
+              <p>容器查询一致性前文说明段落，用于验证正文提取与控件摘要同步。</p>
+              <div data-client-defined-widget="learning_block">
+                <div id="cq-hidden-widget" data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="background:#fff;">
+                  <div class="learning-block-wide-playback" style="width:420px;padding:12px;background:#fff;">
+                    <div role="img" data-sort-bar-visualization="true" style="width:380px;height:80px;">
+                      <div style="width:40px;height:50px;border:2px solid rgb(2,133,255);">3</div>
+                    </div>
+                  </div>
+                  <div class="caption-panel">
+                    <div class="caption-text cq-wide-caption"><span data-learning-block-caption-line="">Wide container caption</span></div>
+                    <div class="caption-text cq-narrow-caption"><span data-learning-block-caption-line="">Narrow container caption</span></div>
+                  </div>
+                  <div class="control-panel">
+                    <div data-input-selector-group="true">
+                      <div>
+                        <div data-input-selector-variable="true">Input</div>
+                        <div role="radiogroup">
+                          <button type="button" role="radio" class="cq-radio-wide"><span>Mixed</span></button>
+                          <button type="button" role="radio"><span>Sorted</span></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p>容器查询一致性后文总结段落，用于验证 omitLearningBlocks 路径。</p>
+            </div>
+          </div>
+        </div>`;
+
+      const cqRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0];
+      const cqTurn = document.getElementById("cq-hidden-turn");
+      return {
+        continuousHold: {
+          didHydrate,
+          callbackHydratedFlag,
+          heldBeforeCapture,
+          heldAfterCapture,
+          capturedHasSvg: Boolean(capturedRecord && capturedRecord.html.includes("<svg")),
+          transitions,
+          releasedAfterHold,
+          didRehydrate,
+          secondCapturedHasSvg,
+          secondTransitions,
+          caughtCallbackError,
+          releasedAfterError,
+          callBHeldWhileActive,
+          callBStillHeldAfterCallAExits,
+          leaseReleasedAfterBoth,
+          p2FirstHasWide: p2FirstSvg.includes("WIDE_"),
+          p2CollapsedRehydrated,
+          p2CollapsedHasWide: p2CollapsedSvg.includes("WIDE_"),
+          p2ForcedHydrated,
+          p2ForcedHasWide: p2ForcedSvg.includes("WIDE_") && !p2ForcedSvg.includes("NARROW"),
+          p2ReleasedClean
+        },
+        containerQuery: {
+          text: cqRec?.text || "",
+          html: CGQASanitize.sanitizeMessageHtml(cqRec?.html || ""),
+          proseOutsideWidgets: cqRec?.proseOutsideWidgets || "",
+          hiddenRestored: cqTurn.classList.contains("cgqa-main-turn-hidden") && !cqTurn.classList.contains("cgqa-offscreen-measure-host")
+        }
+      };
+    });
+
+    assert.equal(continuousHoldAndContainerCases.continuousHold.didHydrate, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.callbackHydratedFlag, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.heldBeforeCapture, true, "offscreen host must be held before final capture inside onReady");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.heldAfterCapture, true, "offscreen host must stay held after final capture inside onReady");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.capturedHasSvg, true, "continuous-hold capture must produce hydrated SVG");
+    assert.deepEqual(continuousHoldAndContainerCases.continuousHold.transitions, ["enter", "leave"], "offscreen host must enter once and leave once with zero gap between hydration and capture");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.releasedAfterHold, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.didRehydrate, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.secondCapturedHasSvg, true, "re-hydration capture on previously hydrated RO widget must produce SVG");
+    assert.deepEqual(continuousHoldAndContainerCases.continuousHold.secondTransitions, ["enter", "leave"], "re-hydration must also enter once and leave once with zero pre-check toggle");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.caughtCallbackError, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.releasedAfterError, true, "offscreen host must release cleanly even when onReady throws");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.callBHeldWhileActive, true, "stale hydration finally after Spotlight clearOffscreenMeasureHost must NEVER revoke a newer hydration lease");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.callBStillHeldAfterCallAExits, true, "newer hydration callback must keep offscreen host held after stale caller exits");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.leaseReleasedAfterBoth, true);
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2FirstHasWide, true, "ancestor hidden host + Pattern 2 RO widget must hydrate to wide SVG");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2CollapsedRehydrated, true, "0x0 display:none visualization inside text-bearing stage must be detected as unhydrated");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2CollapsedHasWide, true, "collapsed Pattern 2 RO widget must re-hydrate to wide SVG");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2ForcedHydrated, true, "force:true must re-hydrate narrow-mounted RO widget");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2ForcedHasWide, true, "force:true capture must render wide SVG instead of stale narrow layout");
+    assert.equal(continuousHoldAndContainerCases.continuousHold.p2ReleasedClean, true);
+
+    assert.ok(continuousHoldAndContainerCases.containerQuery.text.includes("Wide container caption"), "format=text must evaluate @container rules inside withMeasuredLearningBlock");
+    assert.equal(continuousHoldAndContainerCases.containerQuery.text.includes("Narrow container caption"), false, "format=text must not evaluate hidden width-0 @container narrow fallback");
+    assert.ok(continuousHoldAndContainerCases.containerQuery.text.includes("Input: Mixed"), "format=text control summary must see measured @container radio highlight");
+    assert.ok(continuousHoldAndContainerCases.containerQuery.html.includes("Wide container caption") && continuousHoldAndContainerCases.containerQuery.html.includes("Input: Mixed"));
+    assert.equal(continuousHoldAndContainerCases.containerQuery.html.includes("Narrow container caption"), false);
+    assert.equal(continuousHoldAndContainerCases.containerQuery.proseOutsideWidgets.includes("Wide container caption"), false, "omitLearningBlocks fast path must still omit learning block content");
+    assert.equal(continuousHoldAndContainerCases.containerQuery.hiddenRestored, true);
+    console.log("PASS continuous-hold hydrateInteractiveWidgets(turn, onReady) zero-gap capture, lease isolation, Pattern 2 RO hydration, and @container hidden-turn text/html parity");
+
+    // Verify KaTeX .katex-mathml / <annotation>\text{了解更多}</annotation> and tiny unhydrated stubs
+    // NEVER produce giant SVG banners, AND IntersectionObserver-mounted hidden Bubble Sort widgets
+    // hydrate cleanly because .cgqa-offscreen-measure-host intersects the viewport at left:0; top:0.
+    const katexAndIoCase = await page.evaluate(async () => {
+      const fixtureRoot = document.querySelector("#fixture");
+      fixtureRoot.innerHTML = `
+        <div id="turn-katex-stub" data-chatgpt-search-message-ids="katex-stub-1" class="cgqa-main-turn-hidden">
+          <div data-chatgpt-selection-message-id="katex-stub-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>排序过程演示</h2>
+              <div id="katex-stub-shell" data-client-defined-widget="learning_block">
+                <div style="width:92px;height:24px;">
+                  <span class="katex">
+                    <span class="katex-mathml" style="position:absolute;clip:rect(1px, 1px, 1px, 1px);width:1px;height:1px;overflow:hidden;"><math><semantics><mrow><mtext>了解更多</mtext></mrow><annotation encoding="application/x-tex">\\text{了解更多}</annotation></semantics></math></span>
+                    <span class="katex-html">了解更多</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="turn-io-bubble" data-chatgpt-search-message-ids="io-bubble-1" class="cgqa-main-turn-hidden">
+          <div data-chatgpt-selection-message-id="io-bubble-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>排序过程演示</h2>
+              <div id="io-bubble-shell" data-client-defined-widget="learning_block">
+                <div style="width:92px;height:24px;"><span>了解更多</span></div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+      const stubRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })
+        .find((r) => r.turn?.id === "turn-katex-stub");
+      const stubHtml = CGQASanitize.sanitizeMessageHtml(stubRec?.html || "");
+
+      const ioTurn = document.getElementById("turn-io-bubble");
+      const ioShell = document.getElementById("io-bubble-shell");
+      let ioFired = 0;
+      const io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            ioFired += 1;
+            ioShell.innerHTML = `
+              <div data-learning-block="true" data-conversation-learning-type="BUBBLE_SORT" style="width:460px;background:#fff;">
+                <div class="learning-block-wide-playback" style="width:440px;padding:16px;background:rgb(255,255,255);">
+                  <div role="img" data-sort-bar-visualization="true" style="width:400px;height:120px;">
+                    <div style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Compare 5 and 2 → swap</div>
+                    <span class="katex-mathml" style="position:absolute;clip:rect(1px, 1px, 1px, 1px);width:1px;height:1px;overflow:hidden;"><math><semantics><annotation>\\text{了解更多}</annotation></semantics></math></span>
+                    <div style="width:48px;height:64px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;background:color(srgb 0.00784314 0.521569 1 / 0.18);">5</div>
+                  </div>
+                </div>
+                <div class="caption-panel"><div class="caption-text"><span data-learning-block-caption-line="">Swap</span></div></div>
+              </div>`;
+          }
+        }
+      });
+      io.observe(ioShell);
+
+      let hydratedHtml = "";
+      let svgWidthAttr = "";
+      await CGQAChatGPTDom.hydrateInteractiveWidgets(ioTurn, () => {
+        const rec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })
+          .find((r) => r.turn?.id === "turn-io-bubble");
+        hydratedHtml = CGQASanitize.sanitizeMessageHtml(rec?.html || "");
+        const box = document.createElement("div");
+        box.innerHTML = hydratedHtml;
+        svgWidthAttr = box.querySelector(".cgqa-rich-widget-stage svg")?.getAttribute("width") || "";
+      }, { force: true });
+      io.disconnect();
+
+      return {
+        stubHasSvg: stubHtml.includes("<svg"),
+        stubHasPlaceholder: stubHtml.includes("cgqa-rich-placeholder"),
+        stubLeaksLatex: stubHtml.includes("\\text{"),
+        ioFired,
+        hydratedHasSvg: hydratedHtml.includes("<svg"),
+        hydratedHasType: hydratedHtml.includes('data-cgqa-widget-type="BUBBLE_SORT"'),
+        hydratedHasSwap: hydratedHtml.includes("Compare 5 and 2"),
+        hydratedLeaksLatex: hydratedHtml.includes("\\text{"),
+        svgWidthAttr
+      };
+    });
+
+    assert.equal(katexAndIoCase.stubHasSvg, false, "tiny unhydrated '了解更多' stub must NOT become an upscaled SVG");
+    assert.equal(katexAndIoCase.stubHasPlaceholder, true, "unhydrated stub must cleanly fall back to placeholder");
+    assert.equal(katexAndIoCase.stubLeaksLatex, false, "KaTeX <annotation>\\text{了解更多}</annotation> must never leak into SVG");
+    assert.ok(katexAndIoCase.ioFired >= 1, "viewport-intersecting offscreen host must trigger IntersectionObserver");
+    assert.equal(katexAndIoCase.hydratedHasSvg, true, "IntersectionObserver-mounted Bubble Sort must produce crisp SVG");
+    assert.equal(katexAndIoCase.hydratedHasType, true);
+    assert.equal(katexAndIoCase.hydratedHasSwap, true);
+    assert.equal(katexAndIoCase.hydratedLeaksLatex, false, "KaTeX .katex-mathml inside active stage must be skipped");
+    assert.ok(Number(katexAndIoCase.svgWidthAttr) >= 400, "emitted SVG must carry explicit natural width to prevent upscaling");
+    console.log("PASS KaTeX annotation/tiny-stub rejection, natural SVG width, and IntersectionObserver hidden-turn Bubble Sort hydration");
   } finally {
     await browser.close();
   }
