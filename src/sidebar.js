@@ -283,25 +283,400 @@
     return pretty ? `交互演示 · ${pretty}` : "交互演示";
   }
 
-  function enhanceInteractiveWidget(card, interactiveWidgets) {
-    if (!card || card.querySelector(":scope > .cgqa-rich-widget-header")) {
+  function parseWidgetFiniteNumber(value) {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    const raw = String(value).trim();
+    if (!raw) {
+      return null;
+    }
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function formatWidgetSliderValue(num, step) {
+    if (!Number.isFinite(num)) {
+      return "";
+    }
+    const stepStr = String(step ?? "");
+    const decMatch = stepStr.match(/\.(\d+)/);
+    const decimals = decMatch ? Math.min(4, decMatch[1].length) : 0;
+    if (decimals > 0) {
+      return String(Number(num.toFixed(decimals)));
+    }
+    return String(Math.round(num * 10000) / 10000);
+  }
+
+  function computeRangePercent(value, min, max) {
+    if (!Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+      return 0;
+    }
+    return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+  }
+
+  function readWidgetControlsFromCard(card) {
+    const controlsWrap = card && card.querySelector(":scope > .cgqa-rich-widget-controls");
+    if (!controlsWrap) {
+      return [];
+    }
+    const controls = [];
+    Array.from(controlsWrap.querySelectorAll(":scope > .cgqa-rich-widget-control")).forEach((node) => {
+      const kind = String(node.getAttribute("data-cgqa-control-kind") || "").trim().toLowerCase();
+      if (kind !== "slider" && kind !== "radiogroup" && kind !== "actions") {
+        return;
+      }
+      const controlIndex = Number(node.getAttribute("data-cgqa-control-index"));
+      const label = String(node.getAttribute("data-cgqa-control-label") || "").trim();
+      const disabled = node.getAttribute("data-cgqa-control-disabled") === "true";
+      if (kind === "slider") {
+        const value = String(node.getAttribute("data-cgqa-control-value") || "").trim();
+        const min = parseWidgetFiniteNumber(node.getAttribute("data-cgqa-control-min"));
+        const max = parseWidgetFiniteNumber(node.getAttribute("data-cgqa-control-max"));
+        const parsedStep = parseWidgetFiniteNumber(node.getAttribute("data-cgqa-control-step"));
+        const step = parsedStep !== null && parsedStep > 0 ? parsedStep : 1;
+        controls.push({
+          kind,
+          controlIndex: Number.isInteger(controlIndex) && controlIndex >= 0 ? controlIndex : 0,
+          label,
+          value,
+          min,
+          max,
+          step,
+          disabled
+        });
+        return;
+      }
+      const options = [];
+      Array.from(node.querySelectorAll(":scope > .cgqa-rich-widget-option")).forEach((optEl) => {
+        const optionLabel = String(optEl.getAttribute("data-cgqa-option-label") || "").trim();
+        if (!optionLabel) {
+          return;
+        }
+        const optIdx = Number(optEl.getAttribute("data-cgqa-option-index"));
+        options.push({
+          index: Number.isInteger(optIdx) && optIdx >= 0 ? optIdx : options.length,
+          label: optionLabel,
+          selected: optEl.getAttribute("data-cgqa-option-selected") === "true",
+          disabled: optEl.getAttribute("data-cgqa-option-disabled") === "true",
+          playing: optEl.getAttribute("data-cgqa-option-playing") === "true"
+        });
+      });
+      if (options.length) {
+        controls.push({
+          kind,
+          controlIndex: Number.isInteger(controlIndex) && controlIndex >= 0 ? controlIndex : 0,
+          label,
+          disabled,
+          options
+        });
+      }
+    });
+    return controls;
+  }
+
+  function getWidgetControlsStructureSignature(controls) {
+    return controls.map((ctrl) => {
+      if (ctrl.kind === "slider") {
+        const hasRange = Number.isFinite(ctrl.min) && Number.isFinite(ctrl.max) && ctrl.max > ctrl.min ? 1 : 0;
+        return `slider:${ctrl.controlIndex}:${hasRange}:${ctrl.label ? 1 : 0}`;
+      }
+      return `${ctrl.kind}:${ctrl.controlIndex}:${(ctrl.options || []).length}:${ctrl.label ? 1 : 0}`;
+    }).join("|");
+  }
+
+  function buildLiveWidgetControlsElement(controls) {
+    const container = createElement("div", "cgqa-widget-live-controls");
+    container.dataset.cgqaControlSignature = getWidgetControlsStructureSignature(controls);
+
+    controls.forEach((ctrl) => {
+      if (ctrl.kind === "slider") {
+        const hasRange = Number.isFinite(ctrl.min) && Number.isFinite(ctrl.max) && ctrl.max > ctrl.min;
+        const row = createElement("div", `cgqa-widget-control-row cgqa-widget-slider-row${hasRange ? " has-range" : " is-stepper-only"}`);
+        row.dataset.cgqaControlKind = "slider";
+        row.dataset.cgqaControlIndex = String(ctrl.controlIndex);
+        row.dataset.cgqaControlLabel = ctrl.label || "";
+        row.dataset.cgqaControlStep = String(ctrl.step);
+        if (Number.isFinite(ctrl.min)) {
+          row.dataset.cgqaControlMin = String(ctrl.min);
+        }
+        if (Number.isFinite(ctrl.max)) {
+          row.dataset.cgqaControlMax = String(ctrl.max);
+        }
+        row.dataset.cgqaLastValue = ctrl.value || "";
+
+        if (ctrl.label) {
+          row.append(createElement("span", "cgqa-widget-control-label", ctrl.label));
+        }
+
+        const valueBox = createElement("div", "cgqa-widget-slider-value-box");
+        const numVal = parseWidgetFiniteNumber(ctrl.value);
+        const rangeVal = numVal !== null ? numVal : (Number.isFinite(ctrl.min) ? ctrl.min : 0);
+
+        if (!hasRange) {
+          const decBtn = createElement("button", "cgqa-widget-stepper-btn", "−");
+          decBtn.type = "button";
+          decBtn.dataset.cgqaStepDir = "-1";
+          decBtn.setAttribute("aria-label", `${ctrl.label || "数值"} 减少`);
+          decBtn.disabled = Boolean(ctrl.disabled || (Number.isFinite(ctrl.min) && numVal !== null && numVal <= ctrl.min));
+          valueBox.append(decBtn);
+        }
+
+        const numInput = document.createElement("input");
+        numInput.type = "text";
+        numInput.inputMode = "decimal";
+        numInput.className = "cgqa-widget-number-input";
+        numInput.value = ctrl.value || "";
+        numInput.disabled = Boolean(ctrl.disabled);
+        numInput.setAttribute("aria-label", ctrl.label || "数值");
+        valueBox.append(numInput);
+
+        if (!hasRange) {
+          const incBtn = createElement("button", "cgqa-widget-stepper-btn", "+");
+          incBtn.type = "button";
+          incBtn.dataset.cgqaStepDir = "1";
+          incBtn.setAttribute("aria-label", `${ctrl.label || "数值"} 增加`);
+          incBtn.disabled = Boolean(ctrl.disabled || (Number.isFinite(ctrl.max) && numVal !== null && numVal >= ctrl.max));
+          valueBox.append(incBtn);
+        }
+
+        row.append(valueBox);
+
+        if (hasRange) {
+          const rangeWrap = createElement("div", "cgqa-widget-range-wrap");
+          const rangeInput = document.createElement("input");
+          rangeInput.type = "range";
+          rangeInput.className = "cgqa-widget-range";
+          rangeInput.min = String(ctrl.min);
+          rangeInput.max = String(ctrl.max);
+          rangeInput.step = String(ctrl.step);
+          rangeInput.value = String(rangeVal);
+          rangeInput.disabled = Boolean(ctrl.disabled);
+          rangeInput.setAttribute("aria-label", ctrl.label || "滑动调节");
+          rangeInput.style.setProperty("--cgqa-range-pct", `${computeRangePercent(rangeVal, ctrl.min, ctrl.max)}%`);
+          rangeWrap.append(rangeInput);
+          row.append(rangeWrap);
+        }
+
+        container.append(row);
+        return;
+      }
+
+      if (ctrl.kind === "radiogroup") {
+        const row = createElement("div", "cgqa-widget-control-row cgqa-widget-radio-row");
+        row.dataset.cgqaControlKind = "radiogroup";
+        row.dataset.cgqaControlIndex = String(ctrl.controlIndex);
+        row.dataset.cgqaControlLabel = ctrl.label || "";
+        if (ctrl.label) {
+          row.append(createElement("span", "cgqa-widget-control-label", ctrl.label));
+        }
+        const group = createElement("div", "cgqa-widget-radio-group");
+        group.setAttribute("role", "radiogroup");
+        if (ctrl.label) {
+          group.setAttribute("aria-label", ctrl.label);
+        }
+        ctrl.options.forEach((opt) => {
+          const btn = createElement("button", `cgqa-widget-radio-btn${opt.selected ? " is-active" : ""}`, opt.label);
+          btn.type = "button";
+          btn.setAttribute("role", "radio");
+          btn.setAttribute("aria-checked", opt.selected ? "true" : "false");
+          btn.disabled = Boolean(ctrl.disabled || opt.disabled);
+          btn.dataset.cgqaOptionIndex = String(opt.index);
+          btn.dataset.cgqaOptionLabel = opt.label;
+          group.append(btn);
+        });
+        row.append(group);
+        container.append(row);
+        return;
+      }
+
+      if (ctrl.kind === "actions") {
+        const grid = createElement("div", "cgqa-widget-control-row cgqa-widget-action-grid");
+        grid.setAttribute("role", "group");
+        if (ctrl.label) {
+          grid.setAttribute("aria-label", ctrl.label);
+        }
+        grid.dataset.cgqaControlKind = "actions";
+        grid.dataset.cgqaControlIndex = String(ctrl.controlIndex);
+        grid.dataset.cgqaControlLabel = ctrl.label || "";
+        ctrl.options.forEach((opt) => {
+          const cls = `cgqa-widget-action-btn${opt.selected ? " is-active" : ""}${opt.playing ? " is-playing" : ""}`;
+          const btn = createElement("button", cls, opt.label);
+          btn.type = "button";
+          btn.disabled = Boolean(ctrl.disabled || opt.disabled);
+          btn.dataset.cgqaOptionIndex = String(opt.index);
+          btn.dataset.cgqaOptionLabel = opt.label;
+          if (opt.selected || opt.playing) {
+            btn.setAttribute("aria-pressed", "true");
+          }
+          grid.append(btn);
+        });
+        container.append(grid);
+      }
+    });
+
+    return container;
+  }
+
+  function reconcileLiveWidgetControls(card, controls, enabled, options = {}) {
+    if (!card) {
       return;
     }
-    const widgetType = card.getAttribute("data-cgqa-widget-type") || "";
-    const header = createElement("div", "cgqa-rich-widget-header");
-    const badge = createElement("span", "cgqa-rich-widget-badge", formatWidgetTypeLabel(widgetType));
-    header.append(badge);
-    if (interactiveWidgets) {
-      const openBtn = createElement("button", "cgqa-widget-open-btn");
-      openBtn.type = "button";
-      openBtn.title = "在主页面打开原生可交互演示";
-      openBtn.append(
-        createSvgIcon("play", "cgqa-svg-icon cgqa-widget-open-icon"),
-        createElement("span", "", "交互演示")
-      );
-      header.append(openBtn);
+    const forcedPlaying = options && options.forcedPlayingControl && typeof options.forcedPlayingControl === "object"
+      ? options.forcedPlayingControl
+      : null;
+    const effectiveControls = forcedPlaying
+      ? controls.map((ctrl) => {
+        if (ctrl.kind !== "actions" || ctrl.controlIndex !== forcedPlaying.controlIndex) {
+          return ctrl;
+        }
+        return {
+          ...ctrl,
+          options: (ctrl.options || []).map((opt) => (
+            opt.index === forcedPlaying.optionIndex
+              ? { ...opt, label: forcedPlaying.label || "Pause", playing: true, selected: true }
+              : opt
+          ))
+        };
+      })
+      : controls;
+    const existing = card.querySelector(":scope > .cgqa-widget-live-controls");
+    if (!enabled || !Array.isArray(effectiveControls) || !effectiveControls.length) {
+      if (existing) {
+        existing.remove();
+      }
+      card.classList.remove("has-live-controls");
+      return;
     }
-    card.prepend(header);
+    const nextSignature = getWidgetControlsStructureSignature(effectiveControls);
+    if (!existing || existing.dataset.cgqaControlSignature !== nextSignature) {
+      const fresh = buildLiveWidgetControlsElement(effectiveControls);
+      if (existing) {
+        existing.replaceWith(fresh);
+      } else {
+        card.append(fresh);
+      }
+      card.classList.add("has-live-controls");
+      return;
+    }
+
+    const rows = Array.from(existing.querySelectorAll(":scope > .cgqa-widget-control-row"));
+    effectiveControls.forEach((ctrl, index) => {
+      const row = rows[index];
+      if (!row) {
+        return;
+      }
+      if (ctrl.kind === "slider") {
+        row.dataset.cgqaControlStep = String(ctrl.step);
+        if (Number.isFinite(ctrl.min)) {
+          row.dataset.cgqaControlMin = String(ctrl.min);
+        } else {
+          delete row.dataset.cgqaControlMin;
+        }
+        if (Number.isFinite(ctrl.max)) {
+          row.dataset.cgqaControlMax = String(ctrl.max);
+        } else {
+          delete row.dataset.cgqaControlMax;
+        }
+        row.dataset.cgqaLastValue = ctrl.value || "";
+        delete row.dataset.cgqaLastSentValue;
+        const numVal = parseWidgetFiniteNumber(ctrl.value);
+        const rangeInput = row.querySelector(".cgqa-widget-range");
+        const isDragging = Boolean(rangeInput && rangeInput.dataset.cgqaDragging === "true");
+        if (rangeInput) {
+          rangeInput.min = String(ctrl.min);
+          rangeInput.max = String(ctrl.max);
+          rangeInput.step = String(ctrl.step);
+          rangeInput.disabled = Boolean(ctrl.disabled);
+          if (!isDragging && numVal !== null) {
+            rangeInput.value = String(numVal);
+            rangeInput.style.setProperty("--cgqa-range-pct", `${computeRangePercent(numVal, ctrl.min, ctrl.max)}%`);
+          }
+        }
+        const numInput = row.querySelector(".cgqa-widget-number-input");
+        if (numInput) {
+          numInput.disabled = Boolean(ctrl.disabled);
+          if (!isDragging && document.activeElement !== numInput) {
+            numInput.value = ctrl.value || "";
+          }
+        }
+        const decBtn = row.querySelector(".cgqa-widget-stepper-btn[data-cgqa-step-dir='-1']");
+        if (decBtn) {
+          decBtn.disabled = Boolean(ctrl.disabled || (Number.isFinite(ctrl.min) && numVal !== null && numVal <= ctrl.min));
+        }
+        const incBtn = row.querySelector(".cgqa-widget-stepper-btn[data-cgqa-step-dir='1']");
+        if (incBtn) {
+          incBtn.disabled = Boolean(ctrl.disabled || (Number.isFinite(ctrl.max) && numVal !== null && numVal >= ctrl.max));
+        }
+        return;
+      }
+
+      if (ctrl.kind === "radiogroup") {
+        const buttons = Array.from(row.querySelectorAll(".cgqa-widget-radio-btn"));
+        ctrl.options.forEach((opt, optIdx) => {
+          const btn = buttons[optIdx];
+          if (!btn) {
+            return;
+          }
+          btn.textContent = opt.label;
+          btn.dataset.cgqaOptionIndex = String(opt.index);
+          btn.dataset.cgqaOptionLabel = opt.label;
+          btn.classList.toggle("is-active", Boolean(opt.selected));
+          btn.setAttribute("aria-checked", opt.selected ? "true" : "false");
+          btn.disabled = Boolean(ctrl.disabled || opt.disabled);
+        });
+        return;
+      }
+
+      if (ctrl.kind === "actions") {
+        const buttons = Array.from(row.querySelectorAll(".cgqa-widget-action-btn"));
+        ctrl.options.forEach((opt, optIdx) => {
+          const btn = buttons[optIdx];
+          if (!btn) {
+            return;
+          }
+          btn.textContent = opt.label;
+          btn.dataset.cgqaOptionIndex = String(opt.index);
+          btn.dataset.cgqaOptionLabel = opt.label;
+          btn.classList.toggle("is-active", Boolean(opt.selected));
+          btn.classList.toggle("is-playing", Boolean(opt.playing));
+          btn.disabled = Boolean(ctrl.disabled || opt.disabled);
+          if (opt.selected || opt.playing) {
+            btn.setAttribute("aria-pressed", "true");
+          } else {
+            btn.removeAttribute("aria-pressed");
+          }
+        });
+      }
+    });
+    card.classList.add("has-live-controls");
+  }
+
+  function enhanceInteractiveWidget(card, options = {}) {
+    if (!card) {
+      return;
+    }
+    const interactiveWidgets = typeof options === "boolean" ? options : Boolean(options.interactiveWidgets);
+    const interactiveWidgetControls = typeof options === "boolean" ? false : Boolean(options.interactiveWidgetControls);
+    if (!card.querySelector(":scope > .cgqa-rich-widget-header")) {
+      const widgetType = card.getAttribute("data-cgqa-widget-type") || "";
+      const header = createElement("div", "cgqa-rich-widget-header");
+      const badge = createElement("span", "cgqa-rich-widget-badge", formatWidgetTypeLabel(widgetType));
+      header.append(badge);
+      if (interactiveWidgets) {
+        const openBtn = createElement("button", "cgqa-widget-open-btn");
+        openBtn.type = "button";
+        openBtn.title = "在主页面大屏打开原生可交互演示";
+        openBtn.append(
+          createSvgIcon("play", "cgqa-svg-icon cgqa-widget-open-icon"),
+          createElement("span", "", "交互演示")
+        );
+        header.append(openBtn);
+      }
+      card.prepend(header);
+    }
+    const controls = readWidgetControlsFromCard(card);
+    reconcileLiveWidgetControls(card, controls, interactiveWidgetControls);
   }
 
   function enhanceRenderedRichHtml(container, options = {}) {
@@ -310,6 +685,7 @@
     }
     const resolvableCitations = Boolean(options.resolvableCitations);
     const interactiveWidgets = Boolean(options.interactiveWidgets);
+    const interactiveWidgetControls = Boolean(options.interactiveWidgetControls);
     container.querySelectorAll(".cgqa-rich-citation").forEach((pill) => {
       if (resolvableCitations && pill.tagName === "SPAN") {
         pill.classList.add("is-resolvable");
@@ -330,7 +706,9 @@
       last.nodeValue = `${match[1]}${match[2]}`;
       pill.append(createElement("span", "cgqa-citation-count", match[3]));
     });
-    Array.from(container.querySelectorAll(".cgqa-rich-widget")).forEach((card) => enhanceInteractiveWidget(card, interactiveWidgets));
+    Array.from(container.querySelectorAll(".cgqa-rich-widget")).forEach((card) => {
+      enhanceInteractiveWidget(card, { interactiveWidgets, interactiveWidgetControls });
+    });
     Array.from(container.querySelectorAll("pre")).forEach(enhanceCodeBlock);
   }
 
@@ -382,8 +760,10 @@
     let quoteState = createQuoteViewState();
     let replySourcePicker = null;
     let citationPopover = null;
+    let widgetInteractionCleanups = [];
     const resolvableCitations = Boolean(callbacks && typeof callbacks.onOpenCitation === "function");
     const interactiveWidgets = Boolean(callbacks && typeof callbacks.onOpenInteractiveWidget === "function");
+    const interactiveWidgetControls = Boolean(callbacks && typeof callbacks.onInteractWidget === "function");
 
     function removeOwnedPanel() {
       if (embedded) {
@@ -623,6 +1003,13 @@
         panelInteractions.destroy();
         panelInteractions = null;
       }
+      widgetInteractionCleanups.splice(0).forEach((cleanup) => {
+        try {
+          cleanup();
+        } catch (_error) {
+          // Ignore widget interaction cleanup errors.
+        }
+      });
     }
 
     function syncQuoteView() {
@@ -869,41 +1256,400 @@
       });
     }
 
+    function resolveWidgetContextFromElement(targetEl) {
+      const widgetEl = targetEl && targetEl.closest ? targetEl.closest(".cgqa-rich-widget") : null;
+      const messageEl = targetEl && targetEl.closest ? targetEl.closest(".cgqa-message[data-message-index]") : null;
+      const htmlBody = targetEl && targetEl.closest ? targetEl.closest(".cgqa-message-html") : null;
+      if (!widgetEl || !messageEl || !htmlBody) {
+        return null;
+      }
+      const messageIndex = Number(messageEl.dataset.messageIndex);
+      if (!Number.isInteger(messageIndex)) {
+        return null;
+      }
+      const attrIndex = Number(widgetEl.getAttribute("data-cgqa-widget-index"));
+      const allWidgets = [...htmlBody.querySelectorAll(".cgqa-rich-widget")];
+      const widgetIndex = Number.isInteger(attrIndex) && attrIndex >= 0 ? attrIndex : allWidgets.indexOf(widgetEl);
+      const widgetType = widgetEl.getAttribute("data-cgqa-widget-type") || "";
+      return {
+        widgetEl,
+        messageEl,
+        htmlBody,
+        messageIndex,
+        widgetInfo: { widgetIndex, widgetType }
+      };
+    }
+
+    function updateInteractiveWidget(threadId, messageIndex, widgetIndex, nextWidgetHtml, options = {}) {
+      if (!root || !root.isConnected || threadId !== activeThreadId || !Number.isInteger(messageIndex)) {
+        return false;
+      }
+      const messages = root.querySelector(".cgqa-messages");
+      const body = getMessageBodyByIndex(messages, messageIndex);
+      const htmlBody = body && body.querySelector(".cgqa-message-html");
+      if (!htmlBody) {
+        return false;
+      }
+      const allWidgets = [...htmlBody.querySelectorAll(".cgqa-rich-widget")];
+      let targetCard = allWidgets.find((card) => Number(card.getAttribute("data-cgqa-widget-index")) === widgetIndex) || null;
+      if (!targetCard && Number.isInteger(widgetIndex) && widgetIndex >= 0 && widgetIndex < allWidgets.length) {
+        targetCard = allWidgets[widgetIndex];
+      }
+      if (!targetCard) {
+        return false;
+      }
+      const safeHtml = options.sanitized
+        ? String(nextWidgetHtml || "")
+        : (globalThis.CGQASanitize && typeof CGQASanitize.sanitizeMessageHtml === "function"
+          ? CGQASanitize.sanitizeMessageHtml(nextWidgetHtml)
+          : "");
+      if (!safeHtml) {
+        return false;
+      }
+      const temp = document.createElement("div");
+      temp.innerHTML = safeHtml;
+      const incomingCard = temp.querySelector(".cgqa-rich-widget");
+      if (!incomingCard) {
+        return false;
+      }
+
+      const incomingType = incomingCard.getAttribute("data-cgqa-widget-type");
+      if (incomingType) {
+        targetCard.setAttribute("data-cgqa-widget-type", incomingType);
+      }
+      const header = targetCard.querySelector(":scope > .cgqa-rich-widget-header");
+      const badge = header && header.querySelector(".cgqa-rich-widget-badge");
+      if (badge && incomingType) {
+        badge.textContent = formatWidgetTypeLabel(incomingType);
+      }
+
+      const nextStage = incomingCard.querySelector(":scope > .cgqa-rich-widget-stage, :scope > .cgqa-rich-placeholder");
+      const currentStage = targetCard.querySelector(":scope > .cgqa-rich-widget-stage, :scope > .cgqa-rich-placeholder");
+      if (nextStage) {
+        if (currentStage) {
+          currentStage.replaceWith(nextStage);
+        } else if (header) {
+          header.after(nextStage);
+        } else {
+          targetCard.prepend(nextStage);
+        }
+      }
+
+      const syncOptionalSection = (selector, anchorAfter) => {
+        const nextNode = incomingCard.querySelector(`:scope > ${selector}`);
+        const currentNode = targetCard.querySelector(`:scope > ${selector}`);
+        if (nextNode) {
+          if (currentNode) {
+            currentNode.replaceWith(nextNode);
+          } else if (anchorAfter && anchorAfter.parentNode === targetCard) {
+            anchorAfter.after(nextNode);
+          } else {
+            const liveControls = targetCard.querySelector(":scope > .cgqa-widget-live-controls");
+            if (liveControls) {
+              targetCard.insertBefore(nextNode, liveControls);
+            } else {
+              targetCard.append(nextNode);
+            }
+          }
+          return nextNode;
+        }
+        if (currentNode) {
+          currentNode.remove();
+        }
+        return anchorAfter;
+      };
+
+      let anchor = targetCard.querySelector(":scope > .cgqa-rich-widget-stage, :scope > .cgqa-rich-placeholder") || header;
+      anchor = syncOptionalSection(".cgqa-rich-widget-caption", anchor);
+      anchor = syncOptionalSection(".cgqa-rich-widget-controls", anchor);
+      syncOptionalSection(".cgqa-rich-widget-meta", anchor);
+
+      const nextControls = readWidgetControlsFromCard(targetCard);
+      const isGeneratingMessage = Boolean(body && body.classList.contains("is-generating"));
+      reconcileLiveWidgetControls(targetCard, nextControls, interactiveWidgetControls && !isGeneratingMessage, {
+        forcedPlayingControl: options.forcedPlayingControl || null
+      });
+      if (typeof options.playing === "boolean") {
+        targetCard.dataset.cgqaWidgetPlaying = options.playing ? "true" : "false";
+      }
+      syncCurrentMessageScrollStatus();
+      return true;
+    }
+
     function bindWidgetInteractions(messages, threadId) {
-      if (!messages || !interactiveWidgets) {
+      if (!messages || (!interactiveWidgets && !interactiveWidgetControls)) {
         return;
       }
-      messages.addEventListener("click", (event) => {
-        const button = event.target && event.target.closest ? event.target.closest(".cgqa-widget-open-btn") : null;
-        if (!button || !messages.contains(button) || button.disabled) {
+
+      const sliderStates = new WeakMap();
+      const activeTimers = new Set();
+
+      const clearSliderStateTimer = (sliderState) => {
+        if (sliderState && sliderState.timer) {
+          clearTimeout(sliderState.timer);
+          activeTimers.delete(sliderState.timer);
+          sliderState.timer = 0;
+        }
+      };
+
+      const dispatchSliderValue = (row, rawValue, immediate = false) => {
+        if (!interactiveWidgetControls || !row) {
           return;
         }
-        const widgetEl = button.closest(".cgqa-rich-widget");
-        const messageEl = button.closest(".cgqa-message[data-message-index]");
-        const htmlBody = button.closest(".cgqa-message-html");
-        if (!widgetEl || !messageEl || !htmlBody) {
+        const ctx = resolveWidgetContextFromElement(row);
+        if (!ctx) {
           return;
         }
-        const messageIndex = Number(messageEl.dataset.messageIndex);
-        if (!Number.isInteger(messageIndex)) {
+        const controlIndex = Number(row.dataset.cgqaControlIndex);
+        const controlLabel = row.dataset.cgqaControlLabel || "";
+        const valueStr = String(rawValue ?? "").trim();
+        if (!valueStr) {
           return;
         }
-        const attrIndex = Number(widgetEl.getAttribute("data-cgqa-widget-index"));
-        const allWidgets = [...htmlBody.querySelectorAll(".cgqa-rich-widget")];
-        const widgetIndex = Number.isInteger(attrIndex) && attrIndex >= 0 ? attrIndex : allWidgets.indexOf(widgetEl);
-        const widgetType = widgetEl.getAttribute("data-cgqa-widget-type") || "";
-        event.preventDefault();
-        event.stopPropagation();
-        callbacks.onOpenInteractiveWidget(threadId, messageIndex, {
-          widgetIndex,
-          widgetType
+        let sliderState = sliderStates.get(row);
+        if (!sliderState) {
+          sliderState = { timer: 0, pendingValue: "" };
+          sliderStates.set(row, sliderState);
+        }
+        const sendNow = (val) => {
+          if (val === row.dataset.cgqaLastSentValue && val === row.dataset.cgqaLastValue) {
+            return;
+          }
+          if (!immediate && val === row.dataset.cgqaLastSentValue) {
+            return;
+          }
+          row.dataset.cgqaLastSentValue = val;
+          callbacks.onInteractWidget(threadId, ctx.messageIndex, ctx.widgetInfo, {
+            kind: "slider",
+            controlIndex: Number.isInteger(controlIndex) ? controlIndex : 0,
+            controlLabel,
+            value: val
+          });
+        };
+        if (immediate) {
+          clearSliderStateTimer(sliderState);
+          sliderState.pendingValue = "";
+          sendNow(valueStr);
+          return;
+        }
+        sliderState.pendingValue = valueStr;
+        if (sliderState.timer) {
+          return;
+        }
+        const timerId = setTimeout(() => {
+          activeTimers.delete(timerId);
+          sliderState.timer = 0;
+          if (!row.isConnected) {
+            return;
+          }
+          const nextVal = sliderState.pendingValue;
+          sliderState.pendingValue = "";
+          if (nextVal) {
+            sendNow(nextVal);
+          }
+        }, 40);
+        sliderState.timer = timerId;
+        activeTimers.add(timerId);
+      };
+
+      const commitNumericRowValue = (row, rawText, immediate = true) => {
+        const parsed = parseWidgetFiniteNumber(rawText);
+        const numInput = row.querySelector(".cgqa-widget-number-input");
+        const rangeInput = row.querySelector(".cgqa-widget-range");
+        if (parsed === null) {
+          if (numInput) {
+            numInput.value = row.dataset.cgqaLastValue || "";
+          }
+          return;
+        }
+        const min = parseWidgetFiniteNumber(row.dataset.cgqaControlMin);
+        const max = parseWidgetFiniteNumber(row.dataset.cgqaControlMax);
+        const step = parseWidgetFiniteNumber(row.dataset.cgqaControlStep) || 1;
+        let clamped = parsed;
+        if (min !== null && clamped < min) {
+          clamped = min;
+        }
+        if (max !== null && clamped > max) {
+          clamped = max;
+        }
+        const formatted = formatWidgetSliderValue(clamped, step);
+        if (numInput) {
+          numInput.value = formatted;
+        }
+        if (rangeInput) {
+          rangeInput.value = formatted;
+          rangeInput.style.setProperty("--cgqa-range-pct", `${computeRangePercent(clamped, min, max)}%`);
+        }
+        dispatchSliderValue(row, formatted, immediate);
+      };
+
+      const onWindowPointerRelease = () => {
+        messages.querySelectorAll(".cgqa-widget-range[data-cgqa-dragging='true']").forEach((range) => {
+          delete range.dataset.cgqaDragging;
         });
+      };
+      window.addEventListener("pointerup", onWindowPointerRelease, true);
+      window.addEventListener("pointercancel", onWindowPointerRelease, true);
+      widgetInteractionCleanups.push(() => {
+        window.removeEventListener("pointerup", onWindowPointerRelease, true);
+        window.removeEventListener("pointercancel", onWindowPointerRelease, true);
+        activeTimers.forEach((timerId) => clearTimeout(timerId));
+        activeTimers.clear();
+      });
+
+      messages.addEventListener("click", (event) => {
+        const openButton = interactiveWidgets && event.target && event.target.closest
+          ? event.target.closest(".cgqa-widget-open-btn")
+          : null;
+        if (openButton && messages.contains(openButton) && !openButton.disabled) {
+          const ctx = resolveWidgetContextFromElement(openButton);
+          if (!ctx) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          callbacks.onOpenInteractiveWidget(threadId, ctx.messageIndex, ctx.widgetInfo);
+          return;
+        }
+
+        if (!interactiveWidgetControls) {
+          return;
+        }
+
+        const actionBtn = event.target && event.target.closest ? event.target.closest(".cgqa-widget-action-btn") : null;
+        if (actionBtn && messages.contains(actionBtn) && !actionBtn.disabled) {
+          const row = actionBtn.closest(".cgqa-widget-action-grid");
+          const ctx = resolveWidgetContextFromElement(actionBtn);
+          if (!row || !ctx) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          callbacks.onInteractWidget(threadId, ctx.messageIndex, ctx.widgetInfo, {
+            kind: "action",
+            controlIndex: Number(row.dataset.cgqaControlIndex) || 0,
+            controlLabel: row.dataset.cgqaControlLabel || "",
+            optionIndex: Number(actionBtn.dataset.cgqaOptionIndex) || 0,
+            optionLabel: actionBtn.dataset.cgqaOptionLabel || ""
+          });
+          return;
+        }
+
+        const radioBtn = event.target && event.target.closest ? event.target.closest(".cgqa-widget-radio-btn") : null;
+        if (radioBtn && messages.contains(radioBtn) && !radioBtn.disabled) {
+          const row = radioBtn.closest(".cgqa-widget-radio-row");
+          const ctx = resolveWidgetContextFromElement(radioBtn);
+          if (!row || !ctx) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          row.querySelectorAll(".cgqa-widget-radio-btn").forEach((btn) => {
+            const active = btn === radioBtn;
+            btn.classList.toggle("is-active", active);
+            btn.setAttribute("aria-checked", active ? "true" : "false");
+          });
+          callbacks.onInteractWidget(threadId, ctx.messageIndex, ctx.widgetInfo, {
+            kind: "radio",
+            controlIndex: Number(row.dataset.cgqaControlIndex) || 0,
+            controlLabel: row.dataset.cgqaControlLabel || "",
+            optionIndex: Number(radioBtn.dataset.cgqaOptionIndex) || 0,
+            optionLabel: radioBtn.dataset.cgqaOptionLabel || ""
+          });
+          return;
+        }
+
+        const stepperBtn = event.target && event.target.closest ? event.target.closest(".cgqa-widget-stepper-btn") : null;
+        if (stepperBtn && messages.contains(stepperBtn) && !stepperBtn.disabled) {
+          const row = stepperBtn.closest(".cgqa-widget-slider-row");
+          if (!row) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          const numInput = row.querySelector(".cgqa-widget-number-input");
+          const current = parseWidgetFiniteNumber(numInput ? numInput.value : row.dataset.cgqaLastValue) ?? 0;
+          const step = parseWidgetFiniteNumber(row.dataset.cgqaControlStep) || 1;
+          const dir = Number(stepperBtn.dataset.cgqaStepDir) < 0 ? -1 : 1;
+          commitNumericRowValue(row, current + dir * step, true);
+        }
+      });
+
+      if (!interactiveWidgetControls) {
+        return;
+      }
+
+      messages.addEventListener("pointerdown", (event) => {
+        const range = event.target && event.target.closest ? event.target.closest(".cgqa-widget-range") : null;
+        if (range && messages.contains(range) && !range.disabled) {
+          range.dataset.cgqaDragging = "true";
+        }
+      });
+
+      messages.addEventListener("input", (event) => {
+        const range = event.target && event.target.closest ? event.target.closest(".cgqa-widget-range") : null;
+        if (!range || !messages.contains(range) || range.disabled) {
+          return;
+        }
+        const row = range.closest(".cgqa-widget-slider-row");
+        if (!row) {
+          return;
+        }
+        const val = parseWidgetFiniteNumber(range.value);
+        const min = parseWidgetFiniteNumber(range.min);
+        const max = parseWidgetFiniteNumber(range.max);
+        const step = parseWidgetFiniteNumber(row.dataset.cgqaControlStep) || 1;
+        const formatted = val !== null ? formatWidgetSliderValue(val, step) : range.value;
+        range.style.setProperty("--cgqa-range-pct", `${computeRangePercent(val, min, max)}%`);
+        const numInput = row.querySelector(".cgqa-widget-number-input");
+        if (numInput) {
+          numInput.value = formatted;
+        }
+        dispatchSliderValue(row, formatted, false);
+      });
+
+      messages.addEventListener("change", (event) => {
+        const range = event.target && event.target.closest ? event.target.closest(".cgqa-widget-range") : null;
+        if (range && messages.contains(range) && !range.disabled) {
+          delete range.dataset.cgqaDragging;
+          const row = range.closest(".cgqa-widget-slider-row");
+          if (row) {
+            const val = parseWidgetFiniteNumber(range.value);
+            const step = parseWidgetFiniteNumber(row.dataset.cgqaControlStep) || 1;
+            const formatted = val !== null ? formatWidgetSliderValue(val, step) : range.value;
+            dispatchSliderValue(row, formatted, true);
+          }
+          return;
+        }
+        const numInput = event.target && event.target.closest ? event.target.closest(".cgqa-widget-number-input") : null;
+        if (numInput && messages.contains(numInput) && !numInput.disabled) {
+          const row = numInput.closest(".cgqa-widget-slider-row");
+          if (row) {
+            commitNumericRowValue(row, numInput.value, true);
+          }
+        }
+      });
+
+      messages.addEventListener("keydown", (event) => {
+        const liveCtrl = event.target && event.target.closest ? event.target.closest(".cgqa-widget-live-controls") : null;
+        if (!liveCtrl || !messages.contains(liveCtrl)) {
+          return;
+        }
+        event.stopPropagation();
+        if (event.key === "Enter" && event.target.classList && event.target.classList.contains("cgqa-widget-number-input")) {
+          const row = event.target.closest(".cgqa-widget-slider-row");
+          if (row) {
+            event.preventDefault();
+            commitNumericRowValue(row, event.target.value, true);
+            event.target.blur();
+          }
+        }
       });
     }
 
     window.addEventListener("resize", handleResize);
 
-    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, showReplySourcePicker, showCitationSourcesPopover, setColorScheme, destroy };
+    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, updateInteractiveWidget, showReplySourcePicker, showCitationSourcesPopover, setColorScheme, destroy };
 
     function bindMessageScrollState(messages) {
       if (!messages) {
@@ -1629,7 +2375,8 @@
     htmlBody.innerHTML = nextHtml;
     enhanceRenderedRichHtml(htmlBody, {
       resolvableCitations: Boolean(options.resolvableCitations),
-      interactiveWidgets: Boolean(options.interactiveWidgets)
+      interactiveWidgets: Boolean(options.interactiveWidgets),
+      interactiveWidgetControls: Boolean(options.interactiveWidgetControls)
     });
     restoreDisclosureStates(htmlBody, disclosureStates);
     body.classList.add("is-html");
@@ -1681,7 +2428,8 @@
     htmlBody.innerHTML = CGQASanitize.renderStreamingMarkdown(text);
     enhanceRenderedRichHtml(htmlBody, {
       resolvableCitations: Boolean(options.resolvableCitations),
-      interactiveWidgets: Boolean(options.interactiveWidgets)
+      interactiveWidgets: Boolean(options.interactiveWidgets),
+      interactiveWidgetControls: Boolean(options.interactiveWidgetControls)
     });
     return true;
   }
@@ -2291,7 +3039,13 @@
     }
     renderMessageBody(body, message, {
       resolvableCitations: Boolean(callbacks && typeof callbacks.onOpenCitation === "function"),
-      interactiveWidgets: Boolean(callbacks && typeof callbacks.onOpenInteractiveWidget === "function")
+      interactiveWidgets: Boolean(callbacks && typeof callbacks.onOpenInteractiveWidget === "function"),
+      interactiveWidgetControls: Boolean(
+        callbacks
+        && typeof callbacks.onInteractWidget === "function"
+        && message
+        && message.status !== "generating"
+      )
     });
     labelRow.append(meta);
     content.append(labelRow, body);
@@ -2345,7 +3099,7 @@
   function getCopyableMessageText(message, messageBody) {
     const htmlBody = messageBody && messageBody.querySelector(".cgqa-message-html");
     if (htmlBody && htmlBody.isConnected) {
-      const headers = [...htmlBody.querySelectorAll(".cgqa-code-header, .cgqa-rich-widget-header")];
+      const headers = [...htmlBody.querySelectorAll(".cgqa-code-header, .cgqa-rich-widget-header, .cgqa-widget-live-controls")];
       const citations = [...htmlBody.querySelectorAll(".cgqa-rich-citation")];
       const previousHidden = headers.map((header) => header.hidden);
       const previousDisplay = citations.map((pill) => pill.style.display);
@@ -2443,7 +3197,8 @@
       htmlBody.innerHTML = html;
       enhanceRenderedRichHtml(htmlBody, {
         resolvableCitations: Boolean(options.resolvableCitations),
-        interactiveWidgets: Boolean(options.interactiveWidgets)
+        interactiveWidgets: Boolean(options.interactiveWidgets),
+        interactiveWidgetControls: Boolean(options.interactiveWidgetControls)
       });
       body.classList.add("is-html");
       body.append(htmlBody);

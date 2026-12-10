@@ -24,7 +24,8 @@
     "cgqa-rich-card", "cgqa-rich-row", "cgqa-rich-grid", "cgqa-rich-list", "cgqa-rich-title",
     "cgqa-rich-text", "cgqa-rich-media", "cgqa-rich-placeholder", "cgqa-rich-math",
     "cgqa-rich-widget", "cgqa-rich-widget-stage", "cgqa-rich-widget-caption",
-    "cgqa-rich-widget-meta", "cgqa-rich-widget-summary"
+    "cgqa-rich-widget-meta", "cgqa-rich-widget-summary",
+    "cgqa-rich-widget-controls", "cgqa-rich-widget-control", "cgqa-rich-widget-option"
   ]);
   const NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?";
   const NUMBER_RE = new RegExp(`^${NUMBER}$`, "i");
@@ -159,6 +160,23 @@
       copyIntegerAttribute(source, target, "data-cgqa-widget-index", 0, 99);
       copyValidatedAttribute(source, target, "data-cgqa-widget-type", (value) => /^[A-Z0-9_-]{1,64}$/i.test(value));
     }
+    if (tagName === "div" && source.classList && source.classList.contains("cgqa-rich-widget-control")) {
+      copyEnumAttribute(source, target, "data-cgqa-control-kind", ["slider", "radiogroup", "actions"]);
+      copyIntegerAttribute(source, target, "data-cgqa-control-index", 0, 49);
+      copyShortTextAttribute(source, target, "data-cgqa-control-label", 120);
+      copyShortTextAttribute(source, target, "data-cgqa-control-value", 64);
+      copyValidatedAttribute(source, target, "data-cgqa-control-min", (value) => isSafeNumber(value));
+      copyValidatedAttribute(source, target, "data-cgqa-control-max", (value) => isSafeNumber(value));
+      copyValidatedAttribute(source, target, "data-cgqa-control-step", (value) => isSafeNumber(value) && Number(value) > 0);
+      copyEnumAttribute(source, target, "data-cgqa-control-disabled", ["true"]);
+    }
+    if (tagName === "span" && source.classList && source.classList.contains("cgqa-rich-widget-option")) {
+      copyIntegerAttribute(source, target, "data-cgqa-option-index", 0, 49);
+      copyShortTextAttribute(source, target, "data-cgqa-option-label", 120);
+      copyEnumAttribute(source, target, "data-cgqa-option-selected", ["true"]);
+      copyEnumAttribute(source, target, "data-cgqa-option-disabled", ["true"]);
+      copyEnumAttribute(source, target, "data-cgqa-option-playing", ["true"]);
+    }
   }
 
   function isSafeLinkHref(href) {
@@ -189,6 +207,17 @@
     const value = source.getAttribute(name);
     if (value) {
       target.setAttribute(name, value.slice(0, 4096));
+    }
+  }
+
+  function copyShortTextAttribute(source, target, name, maxLength = 120) {
+    const raw = source.getAttribute(name);
+    if (raw === null) {
+      return;
+    }
+    const cleaned = String(raw).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+    if (cleaned) {
+      target.setAttribute(name, cleaned);
     }
   }
 

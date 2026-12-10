@@ -1575,12 +1575,261 @@ async function run() {
     assert.equal(healedHtml.includes("\\text{"), false, "degenerate saved \\text{了解更多} widget snapshot must self-heal on open");
     assert.ok(healedHtml.includes("交互演示 · 冒泡排序"), "healed card must display real Bubble Sort badge");
 
+    // 10f. End-to-end Option 1: In-panel interactive sorting controls + live Play streaming in BOTH Side Panel & Floating Panel!
+    await tab1.page.evaluate(async () => {
+      const chatRoot = document.querySelector("#chat .transcriptContent-l_FOQD");
+      const turn = document.createElement("div");
+      turn.id = "e2e-interactive-sort-turn";
+      turn.className = "cgqa-main-turn-hidden";
+      turn.setAttribute("data-chatgpt-search-message-ids", "e2e-interactive-sort-msg");
+      turn.innerHTML = `
+        <div data-chatgpt-selection-message-id="e2e-interactive-sort-msg">
+          <div data-markdown-text-style="assistant-message">
+            <h2>冒泡排序原地交互测试</h2>
+            <div data-client-defined-widget="learning_block">
+              <div data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="BUBBLE_SORT" style="width:474px;background:#fff;border-radius:24px;">
+                <div class="learning-block-wide-playback" style="position:relative;width:460px;padding:18px;box-sizing:border-box;background:rgb(255,255,255);">
+                  <div role="img" data-sort-bar-visualization="true" style="width:420px;height:130px;">
+                    <div id="e2e-sort-head" style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Interactive Step 1</div>
+                    <div id="e2e-sort-bar" style="width:48px;height:48px;margin-top:10px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;background:color(srgb 0.00784314 0.521569 1 / 0.18);">1</div>
+                  </div>
+                </div>
+                <div class="caption-panel">
+                  <div class="caption-text"><span id="e2e-sort-cap" data-learning-block-caption-line="">Caption step 1</span></div>
+                </div>
+                <div class="control-panel">
+                  <div data-input-selector-group="true">
+                    <div>
+                      <div data-input-selector-variable="true">Sorting step</div>
+                      <div><input id="e2e-sort-input" type="text" aria-label="Sorting step" value="1"></div>
+                      <div>
+                        <span data-input-selector-slider="true" style="display:block;width:200px;height:20px;position:relative;">
+                          <span id="e2e-sort-slider" role="slider" aria-label="Sorting step" aria-valuemin="1" aria-valuemax="8" aria-valuenow="1" style="display:block;width:20px;height:20px;"></span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div role="group" aria-label="Bubble sort actions">
+                    <button id="e2e-sort-shuffle" type="button">Shuffle</button>
+                    <button id="e2e-sort-play" type="button">Play</button>
+                    <button id="e2e-sort-step" type="button">Step</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      chatRoot.append(turn);
+
+      const head = turn.querySelector("#e2e-sort-head");
+      const bar = turn.querySelector("#e2e-sort-bar");
+      const cap = turn.querySelector("#e2e-sort-cap");
+      const inp = turn.querySelector("#e2e-sort-input");
+      const slider = turn.querySelector("#e2e-sort-slider");
+      const btnShuffle = turn.querySelector("#e2e-sort-shuffle");
+      const btnPlay = turn.querySelector("#e2e-sort-play");
+      const btnStep = turn.querySelector("#e2e-sort-step");
+      let step = 1;
+      let playTimer = 0;
+      let nativePlayDisabled = false;
+      let autoPausedByDisplayNone = false;
+
+      const renderHost = () => {
+        head.textContent = `Interactive Step ${step}`;
+        bar.textContent = String(step);
+        bar.style.height = `${30 + step * 10}px`;
+        cap.textContent = `Caption step ${step}`;
+        inp.value = String(step);
+        slider.setAttribute("aria-valuenow", String(step));
+        btnPlay.textContent = playTimer ? "Pause" : "Play";
+      };
+      const stopPlay = () => {
+        if (playTimer) {
+          clearInterval(playTimer);
+          playTimer = 0;
+        }
+        renderHost();
+      };
+      // Simulate real ChatGPT auto-pausing Play immediately if the turn ever drops back to display:none!
+      const classWatcher = new MutationObserver(() => {
+        if (playTimer && turn.classList.contains("cgqa-main-turn-hidden") && !turn.classList.contains("cgqa-offscreen-measure-host")) {
+          autoPausedByDisplayNone = true;
+          stopPlay();
+        }
+      });
+      classWatcher.observe(turn, { attributes: true, attributeFilter: ["class"] });
+      window.__cgqaE2eRos = window.__cgqaE2eRos || [];
+      window.__cgqaE2eRos.push(classWatcher);
+      window.__e2eSetNativePlayDisabled = (disabled) => { nativePlayDisabled = Boolean(disabled); };
+      window.__e2eInteractiveSortState = () => ({ step, playing: Boolean(playTimer), autoPausedByDisplayNone, hostMeasuring: turn.classList.contains("cgqa-offscreen-measure-host") });
+      btnShuffle.addEventListener("click", () => { stopPlay(); step = 1; renderHost(); });
+      btnStep.addEventListener("click", () => { stopPlay(); step = Math.min(8, step + 1); renderHost(); });
+      btnPlay.addEventListener("click", () => {
+        if (nativePlayDisabled) {
+          return;
+        }
+        if (playTimer) {
+          stopPlay();
+          return;
+        }
+        playTimer = setInterval(() => {
+          step = Math.min(8, step + 1);
+          if (step >= 8) {
+            stopPlay();
+          } else {
+            renderHost();
+          }
+        }, 120);
+        renderHost();
+      });
+      inp.addEventListener("change", () => {
+        const v = Number(inp.value);
+        if (Number.isFinite(v)) {
+          stopPlay();
+          step = Math.max(1, Math.min(8, Math.round(v)));
+          renderHost();
+        }
+      });
+
+      // Save legacy snapshot WITHOUT .cgqa-rich-widget-controls to verify auto-upgrade adds live controls on open!
+      const now = Date.now();
+      await CGQAStorage.saveThread({
+        threadId: "e2e-interactive-sort-thread",
+        threadType: "quick",
+        quoteId: "",
+        quoteText: "",
+        anchor: null,
+        sourceProviderId: "chatgpt",
+        sourceProviderLabel: "ChatGPT",
+        sourceConversationId: "sp-conv-1",
+        displayIndex: 17,
+        mainChatItems: [{ promptToken: "CGQA_PROMPT:e2e-sort", assistantSignature: "message:e2e-interactive-sort-msg", createdAt: now - 2000, assistantMessageIndex: 1 }],
+        messages: [
+          { role: "user", content: "原地交互排序测试", createdAt: now - 2000, status: "completed" },
+          { role: "assistant", content: "冒泡排序原地交互测试", html: `<h2>冒泡排序原地交互测试</h2><div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT"><div class="cgqa-rich-widget-stage"><svg viewBox="0 0 420 130" width="420" height="130" role="img"><rect x="0" y="0" width="420" height="130" fill="rgb(255,255,255)"></rect><text x="210" y="65" font-size="12px" fill="rgb(13,13,13)">Interactive Step 1</text></svg></div><div class="cgqa-rich-widget-meta"><span class="cgqa-rich-widget-summary">Sorting step: 1</span></div></div>`, contentFormat: "html", createdAt: now - 1000, status: "completed" }
+        ],
+        createdAt: now - 2000,
+        updatedAt: now - 1000
+      }, { title: "Architecture Discussion" });
+      await CGQAStorage.saveSettings({ panelMode: "sidepanel" });
+      CGQAApp.destroy();
+    });
+    await tab1.page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await tab1.page.locator(".cgqa-quick-ask-dock").waitFor();
+
+    hub.activateTab(101, 1);
+    const sp3 = await openExtensionPage(browser, hub, "sidepanel.html", "sidepanel");
+    allErrors.push(sp3.errors);
+    await sp3.page.locator("#sp-list-view .cgqa-thread-list-item", { hasText: "隐藏提问 17" }).click();
+    await sp3.page.locator("#sp-thread-view .cgqa-widget-live-controls .cgqa-widget-range").waitFor({ timeout: 4000 });
+
+    // Stamp the range input node to prove subsequent Step / Slider / Play updates patch IN-PLACE without replacing it!
+    await sp3.page.evaluate(() => {
+      window.__spRangeRef = document.querySelector("#sp-thread-view .cgqa-widget-range");
+    });
+    // Click Step in Side Panel -> hidden host advances to Step 2 -> Side Panel SVG & slider patch in-place
+    await sp3.page.locator("#sp-thread-view .cgqa-widget-action-btn", { hasText: "Step" }).click();
+    await sp3.page.waitForFunction(() => (document.querySelector("#sp-thread-view .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 2"), { timeout: 3000 });
+    const afterSpStep = await sp3.page.evaluate(() => ({
+      sameRangeNode: window.__spRangeRef === document.querySelector("#sp-thread-view .cgqa-widget-range"),
+      rangeVal: document.querySelector("#sp-thread-view .cgqa-widget-range")?.value,
+      listVisible: !document.getElementById("sp-list-view").hidden
+    }));
+    assert.equal(afterSpStep.sameRangeNode, true, "Side Panel widgetUpdate must patch in-place without recreating range input");
+    assert.equal(afterSpStep.rangeVal, "2");
+    assert.equal(afterSpStep.listVisible, false, "widgetUpdate must never flash back to list view");
+
+    // Drag slider in Side Panel to Step 5
+    await sp3.page.evaluate(() => {
+      const range = document.querySelector("#sp-thread-view .cgqa-widget-range");
+      range.value = "5";
+      range.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await sp3.page.waitForFunction(() => (document.querySelector("#sp-thread-view .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 5"), { timeout: 3000 });
+
+    // Click Play in Side Panel -> starts live frame stream, advances through steps, flips Play -> Pause -> Play!
+    await sp3.page.locator("#sp-thread-view .cgqa-widget-action-btn", { hasText: "Play" }).click();
+    await sp3.page.waitForFunction(() => {
+      const btn = [...document.querySelectorAll("#sp-thread-view .cgqa-widget-action-btn")][1];
+      return btn && btn.textContent === "Pause" && btn.classList.contains("is-playing");
+    }, { timeout: 2000 });
+    // Wait until playback streams at least one live frame forward (e.g. step >= 6) with ZERO display:none auto-pause!
+    await sp3.page.waitForFunction(() => Number(document.querySelector("#sp-thread-view .cgqa-widget-range")?.value || 0) >= 6, { timeout: 3000 });
+    const nativePlayCheck = await tab1.page.evaluate(() => window.__e2eInteractiveSortState());
+    assert.equal(nativePlayCheck.autoPausedByDisplayNone, false, "zero-gap warm lease must keep offscreen measure host alive across Play click without display:none drop");
+
+    // Closing Side Panel while playing must pause the hidden host widget and release offscreen measure host!
+    await sp3.page.evaluate(() => {
+      const btn = [...document.querySelectorAll("#sp-thread-view .cgqa-widget-action-btn")][0]; // Shuffle back to 1
+      btn.click();
+    });
+    await sp3.page.waitForFunction(() => (document.querySelector("#sp-thread-view .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 1"), { timeout: 3000 });
+    await sp3.page.locator("#sp-thread-view .cgqa-widget-action-btn", { hasText: "Play" }).click();
+    await sp3.page.waitForFunction(() => [...document.querySelectorAll("#sp-thread-view .cgqa-widget-action-btn")][1]?.textContent === "Pause", { timeout: 2000 });
+    await sp3.page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await sp3.page.close();
+    await tab1.page.waitForFunction(() => {
+      const st = window.__e2eInteractiveSortState();
+      return !st.playing && !st.hostMeasuring;
+    }, { timeout: 3000 });
+
+    // Also test Floating Panel mode: in-panel interaction, coalesced slider drag, step-driver fallback Play/Pause, & missing-turn fallback
+    await tab1.page.evaluate(async () => {
+      await CGQAStorage.saveSettings({ panelMode: "floating" });
+      CGQAApp.openThread("e2e-interactive-sort-thread");
+    });
+    await tab1.page.locator(".cgqa-root .cgqa-widget-live-controls .cgqa-widget-action-btn", { hasText: "Shuffle" }).click();
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 1"), { timeout: 3000 });
+    await tab1.page.locator(".cgqa-root .cgqa-widget-live-controls .cgqa-widget-action-btn", { hasText: "Step" }).click();
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 2"), { timeout: 3000 });
+
+    // Rapid coalesced slider drag: fire 3 -> 5 -> 7 rapidly and verify latest step 7 commits smoothly
+    await tab1.page.evaluate(() => {
+      const range = document.querySelector(".cgqa-root .cgqa-widget-range");
+      for (const v of ["3", "5", "7"]) {
+        range.value = v;
+        range.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 7"), { timeout: 3000 });
+
+    // Step-driver auto-play on hidden turn (including rewind when starting Play at final step 8/8!)
+    await tab1.page.evaluate(() => window.__e2eSetNativePlayDisabled(true));
+    await tab1.page.evaluate(() => {
+      const range = document.querySelector(".cgqa-root .cgqa-widget-range");
+      range.value = "8";
+      range.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-root .cgqa-rich-widget-stage svg")?.textContent || "").includes("Interactive Step 8"), { timeout: 3000 });
+    await tab1.page.locator(".cgqa-root .cgqa-widget-live-controls .cgqa-widget-action-btn", { hasText: "Play" }).click();
+    await tab1.page.waitForFunction(() => {
+      const btn = [...document.querySelectorAll(".cgqa-root .cgqa-widget-action-btn")][1];
+      return btn && btn.textContent === "Pause" && btn.classList.contains("is-playing");
+    }, { timeout: 2000 });
+    await tab1.page.waitForFunction(() => {
+      const v = Number(document.querySelector(".cgqa-root .cgqa-widget-range")?.value || 0);
+      return v >= 1 && v <= 3;
+    }, { timeout: 3500 });
+    await tab1.page.waitForFunction(() => Number(document.querySelector(".cgqa-root .cgqa-widget-range")?.value || 0) >= 2, { timeout: 3500 });
+    await tab1.page.locator(".cgqa-root .cgqa-widget-live-controls .cgqa-widget-action-btn", { hasText: "Pause" }).click();
+    await tab1.page.waitForFunction(() => {
+      const btn = [...document.querySelectorAll(".cgqa-root .cgqa-widget-action-btn")][1];
+      return btn && btn.textContent === "Play" && !btn.classList.contains("is-playing");
+    }, { timeout: 2000 });
+
+    // Remove host turn to verify graceful missing-turn toast & state reconciliation
+    await tab1.page.evaluate(() => {
+      document.getElementById("e2e-interactive-sort-turn")?.remove();
+    });
+    await tab1.page.locator(".cgqa-root .cgqa-widget-live-controls .cgqa-widget-action-btn", { hasText: "Step" }).click();
+    await tab1.page.waitForFunction(() => (document.querySelector(".cgqa-toast")?.textContent || "").includes("未在当前主页面找到对应的原始交互演示"), { timeout: 3000 });
+
     await tab1.page.evaluate(() => {
       window.__cgqaFloatSpRo && window.__cgqaFloatSpRo.disconnect();
       window.__cgqaFloatSwRo && window.__cgqaFloatSwRo.disconnect();
       (window.__cgqaE2eRos || []).forEach((ro) => ro.disconnect());
     });
-    console.log("PASS floating-mode manual Side Panel + SW-reconnect no-pop upgrade, no-mainChatItems refresh/spotlight sync, multi-source citation error/save, live hidden RO capture/refresh/stop, and broken \\text{了解更多} auto-heal");
+    console.log("PASS floating-mode manual Side Panel + SW-reconnect no-pop upgrade, no-mainChatItems refresh/spotlight sync, multi-source citation error/save, live hidden RO capture/refresh/stop, broken \\text{了解更多} auto-heal, and in-panel interactive widget remote controls (Side Panel + Floating Panel + live Play stream + teardown pause)");
 
     for (const tab of [tab1, tab2, tab3, tab4]) {
       await tab.page.evaluate(() => globalThis.CGQAApp && CGQAApp.destroy()).catch(() => {});

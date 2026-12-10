@@ -100,7 +100,7 @@
 
 - **显式白名单**：侧栏渲染 Markdown 派生的助手回复时保留安全 HTML 结构，并在 `src/sanitize.js` 中显式维护标签/属性白名单。
 - **便携语义契约**：Provider 驱动须在消毒前将宿主富内容归一化为便携语义 HTML 与显式 `cgqa-rich-*` 类名集合（`cgqa-rich-card`、`cgqa-rich-row`、`cgqa-rich-grid`、`cgqa-rich-list`、`cgqa-rich-title`、`cgqa-rich-text`、`cgqa-rich-media`、`cgqa-rich-placeholder`、`cgqa-rich-math`、`cgqa-rich-citation`、`cgqa-rich-widget*`）。保留普通折叠块（`details`/`summary`）、内容卡片、图片与原生 MathML，区分真实推理/控制区与普通交互内容；严禁透传宿主 class、内联 style、脚本或 SVG 外部引用。
-- **交互式演示组件（`learning_block`）**：ChatGPT 的 `[data-client-defined-widget='learning_block']` / `[data-learning-block='true']`（如排序过程演示等动态可视化）在消毒前须先经离屏布局测量（支持 `.cgqa-main-turn-hidden` 隐藏回合）与 CSS Color 4 颜色归一转为便携矢量 `<svg>` 卡片（`.cgqa-rich-widget`，保留说明文字与控制状态摘要，排除共享/反馈/测量/无障碍辅助节点）；侧栏与浏览器侧边栏通过「交互演示」按钮以纯 CSS 聚光灯模式原地展开宿主实时 React 组件（禁止跨容器移动 React 节点），支持同步当前画面到提问与 `Esc`/外部点击无残留关闭。
+- **交互式演示组件（`learning_block`）**：ChatGPT 的 `[data-client-defined-widget='learning_block']` / `[data-learning-block='true']`（如排序过程演示等动态可视化）在消毒前须先经离屏布局测量（支持 `.cgqa-main-turn-hidden` 隐藏回合）与 CSS Color 4 颜色归一转为便携矢量 `<svg>` 卡片（`.cgqa-rich-widget`，保留说明文字、控制状态摘要与无文本节点的声明式控件描述 `.cgqa-rich-widget-controls`/`.cgqa-rich-widget-control`/`.cgqa-rich-widget-option`，排除共享/反馈/测量/无障碍辅助节点；严禁向消毒白名单开放 `<input>`/`<button>`）。悬浮窗与浏览器侧边栏统一由 `CGQASidebar` 在卡片底部将声明式描述升级为真实可交互控件（滑块/数值步进、分段单选、双列操作按钮，复制正文时自动排除；离线管理页保持静态状态胶囊），并通过 `interactWidget` / `widgetUpdate` 双向桥接遥控主页面实时 React 组件（滑块支持受控输入框 → Radix 键盘 → `setPointerCapture` 保护指针轨道三段式驱动，`Play` 播放态启动有界帧同步流并在暂停/结束/切线程/关面板/销毁时自动暂停宿主并释放离屏测量租约），同时保留顶栏「交互演示」纯 CSS 聚光灯大屏展开模式（禁止跨容器移动 React 节点）。
 - **网页引用芯片**：在通用卡片与媒体提取之前，先将宿主原生网页引用归一化为内联来源芯片（`cgqa-rich-citation`），保留来源名称与计数，且仅采纳引用本身或其显式关联来源浮层中的真实 HTTP(S) 链接。
 - **代码块归一**：在剥离宿主样式前先解析 Provider 代码块，将原生代码与编辑器渲染代码统一归一为 `pre > code`，完整保留逻辑行、缩进、空行与 Tab，并排除头部栏、行号槽与操作按钮。仅当原生代码工具栏紧邻且唯一对应单个代码载荷时，才允许借其识别未识别的代码外壳，严禁吞并周围正文或相邻编辑器。捕获与块级引用栏必须共用同一代码块边界，同时锚点偏移继续留在原始 DOM 文本坐标系中；普通行内代码必须保持行内形态。
 
@@ -149,7 +149,7 @@ node tools/sidepanel-regression.cjs
 | --- | --- |
 | `tools/chatgpt-dom-regression.cjs` | ChatGPT 新/旧消息边界、DIL/`MarkdownRoot-*` 选区与正文解析、隐藏旧工作区排除、选区工具栏附着、非侵入式高亮运行时生命周期、图片/流式/刷新/上下文失效等核心回归。 |
 | `tools/chatgpt-code-block-regression.cjs` | 原生 `pre`、块级 `code`、CodeMirror/DIL 行容器、带工具栏的未识别外壳代码块捕获与空行/缩进/Tab 保留及块级引用栏边界。 |
-| `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、ChatGPT `learning_block` 交互演示矢量捕获与聚光灯交互、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
+| `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、ChatGPT `learning_block` 交互演示矢量捕获/控件提取/三段式滑块遥控驱动与聚光灯交互、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
 | `tools/rich-rendering-regression.cjs` | `src/sanitize.js` 白名单消毒、恶意脚本/危险协议/SVG 外部引用拦截、流式 Markdown 渲染以及侧栏与管理页富内容排版。 |
 | `tools/quote-highlights-regression.cjs` | ChatGPT DIL / Gemini / DeepSeek（含完整公式只读高亮）零 DOM 侵入高亮、5 套主题浅/深色 `::highlight(...)` 对比度与重叠分层、点击命中与拖拽/多击防误触、滚动裁剪清理及 `CSS.highlights` 缺失时的优雅降级。 |
 | `tools/sidepanel-regression.cjs` | 弹窗与悬浮球快捷设置面板模式切换持久化、同步用户手势 `chrome.sidePanel.open({ tabId })` 及失败降级、嵌入式 `sidepanel.html` 全流程（草稿/隐藏提问/流式富内容/停止/刷新/重生成/回复风格/删除/拒绝发送草稿保留/深色同步/主输入框保持可见并在生成时启用遮罩）、多标签页严格隔离与非支持/禁用页面空态，以及关闭侧边栏释放草稿与滚动锁。 |
@@ -196,6 +196,7 @@ node tools/sidepanel-regression.cjs
 - 无正文纯图像生成超过 2 分钟：原生图像停止控件或当前回复生图状态维持捕获存活；完成后面板显示图像且不含编辑/分享浮层；临时对象 URL 固化为可保存快照；同一原生节点替换图像后支持刷新，撤销原 URL 后重开历史仍可正常显示；完成与销毁释放捕获资源。
 - 捕获按钮标注为 `已生成图像 1` 且缺少助手正文/selection 标记的纯图搜索消息单元：保留原生消息 ID 与安全像素，绝不误捕用户气泡内的同类图片；提示被虚拟化后仍可刷新保留图像；旧失败记录无已确认回复身份时，刷新展示图片预览且仅在用户选定后保存，Escape、外部点击、拖拽/缩放、面板重建/切换/关闭与销毁须清理选择器监听并拒绝已脱离回调。
 - 短富文本流式输出后若仅更新图片或 SVG 属性，即使不再有新文本，最后一次节流更新仍能送达面板；同一线程流式/终态更新保留折叠面板展开状态；面板重建/关闭/销毁须清理延迟渲染定时器。
+- ChatGPT `learning_block` 交互演示（冒泡排序、快速排序等）：捕获产物包含无文本泄漏的声明式控件描述（滑块/单选/操作按钮），旧版无控件描述或退化 `\text{...}` 卡片打开时自动静默升级；在页内悬浮窗与浏览器侧边栏中可直接拖动滑块、切换单选、点击 `Step`/`Shuffle`/`Play`/`Pause` 原地遥控隐藏或可见主页面回合，且通过零间隙预热离屏测量租约（4 秒空闲释放）、单飞最新优先队列、缓存有效滑块驱动策略与延迟全量消毒保证拖动顺滑不丢帧、不重建滑块 DOM、不闪回侧边栏列表且复制正文不混入按钮文案；`Play` 播放支持原生 `MutationObserver` 高频采样并在宿主于隐藏/失焦标签页拒播或停滞时无缝切入步进自动播放（按钮切为 `Pause`），关闭侧边栏/悬浮窗、切换线程或销毁运行时须自动暂停宿主演示并释放 `.cgqa-offscreen-measure-host`；离线管理页不渲染失效按钮并保留状态摘要胶囊。
 
 ### 9.4 生成控制、超时、刷新与上下文失效
 

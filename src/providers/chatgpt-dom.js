@@ -3156,17 +3156,35 @@
       return null;
     }
 
-    // Measure content bounds so stages with 0 top/bottom padding or negative-offset
-    // labels still get clean breathing room without clipping.
+    // Measure content bounds while caching computed style & layout rects for the
+    // subsequent SVG walk so interactive drags / Play frames don't query twice.
     let minContentTop = stageRect.bottom;
     let maxContentBottom = stageRect.top;
+    const styleCache = new Map();
+    const rectCache = new Map();
+    const getCachedStyle = (el) => {
+      let cached = styleCache.get(el);
+      if (!cached) {
+        cached = getComputedStyle(el);
+        styleCache.set(el, cached);
+      }
+      return cached;
+    };
+    const getCachedRect = (el) => {
+      let cached = rectCache.get(el);
+      if (!cached) {
+        cached = el.getBoundingClientRect();
+        rectCache.set(el, cached);
+      }
+      return cached;
+    };
     const probeNodes = queryElements(stage, "*");
     for (const el of probeNodes) {
-      const cs = getComputedStyle(el);
+      const cs = getCachedStyle(el);
       if (isSkippableWidgetStageElement(el, cs) || cs.display === "contents" || cs.pointerEvents === "none") {
         continue;
       }
-      const r = el.getBoundingClientRect();
+      const r = getCachedRect(el);
       if (isClippedInvisibleWidgetRect(r, cs) || (r.width < 0.5 && r.height < 0.5)) {
         continue;
       }
@@ -3235,7 +3253,7 @@
       if (!element || shapeCount >= MAX_WIDGET_SVG_SHAPES) {
         return;
       }
-      const cs = getComputedStyle(element);
+      const cs = getCachedStyle(element);
       if (isSkippableWidgetStageElement(element, cs)) {
         return;
       }
@@ -3253,7 +3271,7 @@
         return;
       }
 
-      const rect = element.getBoundingClientRect();
+      const rect = getCachedRect(element);
       if (isClippedInvisibleWidgetRect(rect, cs)) {
         return;
       }
@@ -3599,6 +3617,411 @@
       current = current.parentElement;
     }
     return variable.parentElement;
+  }
+
+  const LEARNING_CONTROL_IGNORE_SELECTOR = [
+    "[data-input-selector-label-measure]",
+    "[data-input-selector-overflow-measure]",
+    "[data-input-selector-discrete-width-measure]",
+    "[data-widget-share-button]",
+    ".sr-only",
+    "[hidden]"
+  ].join(", ");
+  const LEARNING_CONTROL_EXCLUDED_ACTION_RE = /^(?:提供反馈|反馈|give feedback|feedback|share|共享|分享|copy|复制|close|关闭)$/i;
+  const LEARNING_CONTROL_PLAYING_LABEL_RE = /^(?:pause|stop|暂停|停止)(?:\s+.*)?$/i;
+  const LEARNING_CONTROL_PLAY_TRIGGER_RE = /^(?:play|resume|auto\s*play|播放|继续播放|自动播放)(?:\s+.*)?$/i;
+  const LEARNING_CONTROL_STEP_LABEL_RE = /^(?:step|next(?:\s+step)?|single\s*step|单步|下一步)$/i;
+  const MAX_WIDGET_CONTROLS = 12;
+  const MAX_WIDGET_CONTROL_OPTIONS = 16;
+  const preferredSliderTierByBlock = new WeakMap();
+
+  function isLearningControlIgnored(node, controlPanel) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return true;
+    }
+    if (node.closest(LEARNING_CONTROL_IGNORE_SELECTOR) || node.closest(PLUGIN_UI_SELECTOR)) {
+      return true;
+    }
+    if (controlPanel && isHiddenWithinScope(node, controlPanel)) {
+      return true;
+    }
+    if (node.isConnected) {
+      const cs = getComputedStyle(node);
+      if (cs.display === "none" || cs.visibility === "collapse" || parseFloat(cs.opacity) <= 0.01) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isLearningControlDisabled(element) {
+    if (!element) {
+      return false;
+    }
+    return Boolean(
+      element.disabled
+      || element.getAttribute("aria-disabled") === "true"
+      || element.hasAttribute("data-disabled")
+    );
+  }
+
+  function parseFiniteControlNumber(value) {
+    if (value === null || value === undefined) {
+      return null;
+    }
+    const raw = String(value).trim();
+    if (!raw) {
+      return null;
+    }
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function countDecimalDigits(value) {
+    const raw = String(value ?? "").trim();
+    const match = raw.match(/\.(\d+)/);
+    return match ? Math.min(4, match[1].length) : 0;
+  }
+
+  function inferLearningSliderStep(input, slider, valueStr, minNum, maxNum) {
+    const explicitCandidates = [
+      input?.getAttribute("step"),
+      slider?.getAttribute("data-step"),
+      slider?.getAttribute("aria-valuestep")
+    ];
+    for (const candidate of explicitCandidates) {
+      const parsed = parseFiniteControlNumber(candidate);
+      if (parsed !== null && parsed > 0) {
+        return parsed;
+      }
+    }
+    const maxDecimals = Math.max(
+      countDecimalDigits(valueStr),
+      countDecimalDigits(minNum),
+      countDecimalDigits(maxNum)
+    );
+    if (maxDecimals > 0) {
+      return Number(Math.pow(10, -maxDecimals).toFixed(maxDecimals));
+    }
+    return 1;
+  }
+
+  function formatLearningSliderNumber(num, step) {
+    if (!Number.isFinite(num)) {
+      return "";
+    }
+    const decimals = countDecimalDigits(step);
+    if (decimals > 0) {
+      return String(Number(num.toFixed(decimals)));
+    }
+    return String(Math.round(num * 10000) / 10000);
+  }
+
+  function isActiveRadioControlButton(btn, radios) {
+    const hasExplicitSelection = radios.some((node) => node.getAttribute("aria-checked") === "true" || node.getAttribute("data-state") === "checked");
+    if (hasExplicitSelection) {
+      return btn.getAttribute("aria-checked") === "true" || btn.getAttribute("data-state") === "checked";
+    }
+    return Boolean(btn.isConnected && normalizeComputedColor(getComputedStyle(btn).backgroundColor));
+  }
+
+  function isPlayingActionButton(btn, label) {
+    if (LEARNING_CONTROL_PLAYING_LABEL_RE.test(label)) {
+      return true;
+    }
+    const ariaOrTitle = normalizeText(btn?.getAttribute?.("aria-label") || btn?.getAttribute?.("title") || "").replace(/\s+/g, " ").trim();
+    if (ariaOrTitle && LEARNING_CONTROL_PLAYING_LABEL_RE.test(ariaOrTitle)) {
+      return true;
+    }
+    if ((LEARNING_CONTROL_PLAY_TRIGGER_RE.test(label) || LEARNING_CONTROL_PLAY_TRIGGER_RE.test(ariaOrTitle))
+      && (btn.getAttribute("aria-pressed") === "true" || btn.getAttribute("data-state") === "playing" || btn.getAttribute("data-state") === "on")) {
+      return true;
+    }
+    return false;
+  }
+
+  function isPlayTriggerLabel(label) {
+    return LEARNING_CONTROL_PLAY_TRIGGER_RE.test(String(label || "").trim());
+  }
+
+  function readLearningControlButtonLabel(btn) {
+    if (!btn) {
+      return "";
+    }
+    const cloned = btn.cloneNode(true);
+    cloned.querySelectorAll("script, style, svg, .sr-only, [hidden]").forEach((el) => el.remove());
+    const text = normalizeText(cloned.textContent || "").replace(/\s+/g, " ").trim();
+    if (text) {
+      return text;
+    }
+    return normalizeText(btn.getAttribute("aria-label") || btn.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+  }
+
+  function queryLearningBlockControlsDom(block) {
+    const controlPanel = block?.querySelector?.(".control-panel");
+    if (!controlPanel || isLearningControlIgnored(controlPanel, block)) {
+      return [];
+    }
+    const controls = [];
+    const handledElements = new Set();
+    let sliderIndex = 0;
+    let radioIndex = 0;
+    let actionsIndex = 0;
+
+    const addRadioGroupControl = (radioGroup, label) => {
+      if (!radioGroup || handledElements.has(radioGroup) || isLearningControlIgnored(radioGroup, controlPanel) || controls.length >= MAX_WIDGET_CONTROLS) {
+        return false;
+      }
+      const radios = [...radioGroup.querySelectorAll("[role='radio'], button")]
+        .filter((btn) => !isLearningControlIgnored(btn, controlPanel))
+        .slice(0, MAX_WIDGET_CONTROL_OPTIONS);
+      if (!radios.length) {
+        return false;
+      }
+      handledElements.add(radioGroup);
+      const options = [];
+      radios.forEach((btn) => {
+        handledElements.add(btn);
+        const optionLabel = readLearningControlButtonLabel(btn);
+        if (!optionLabel) {
+          return;
+        }
+        options.push({
+          index: options.length,
+          label: optionLabel,
+          selected: isActiveRadioControlButton(btn, radios),
+          disabled: isLearningControlDisabled(btn),
+          element: btn
+        });
+      });
+      if (!options.length) {
+        return false;
+      }
+      controls.push({
+        kind: "radiogroup",
+        controlIndex: radioIndex++,
+        label: label || normalizeText(radioGroup.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim(),
+        disabled: isLearningControlDisabled(radioGroup),
+        element: radioGroup,
+        options
+      });
+      return true;
+    };
+
+    const addSliderControl = (row, label) => {
+      if (!row || controls.length >= MAX_WIDGET_CONTROLS) {
+        return false;
+      }
+      const slider = [...row.querySelectorAll("[role='slider']")]
+        .find((node) => !handledElements.has(node) && !isLearningControlIgnored(node, controlPanel)) || null;
+      const track = [...row.querySelectorAll("[data-input-selector-slider]")]
+        .find((node) => !handledElements.has(node) && !isLearningControlIgnored(node, controlPanel))
+        || (slider ? slider.closest("[data-input-selector-slider]") || slider.parentElement : null);
+      const input = [...row.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])")]
+        .find((node) => !handledElements.has(node) && !isLearningControlIgnored(node, controlPanel)) || null;
+      if (!slider && !input) {
+        return false;
+      }
+      if (slider) {
+        handledElements.add(slider);
+      }
+      if (track) {
+        handledElements.add(track);
+      }
+      if (input) {
+        handledElements.add(input);
+      }
+      const rawValue = (input && String(input.value || "").trim())
+        || (slider && (slider.getAttribute("aria-valuenow") || slider.getAttribute("aria-valuetext") || "").trim())
+        || "";
+      const min = parseFiniteControlNumber(slider?.getAttribute("aria-valuemin"))
+        ?? parseFiniteControlNumber(input?.getAttribute("min"));
+      const max = parseFiniteControlNumber(slider?.getAttribute("aria-valuemax"))
+        ?? parseFiniteControlNumber(input?.getAttribute("max"));
+      const step = inferLearningSliderStep(input, slider, rawValue, min, max);
+      const disabled = Boolean(
+        (input && slider && isLearningControlDisabled(input) && isLearningControlDisabled(slider))
+        || (input && !slider && isLearningControlDisabled(input))
+        || (!input && slider && isLearningControlDisabled(slider))
+      );
+      const fallbackLabel = normalizeText(
+        (input && input.getAttribute("aria-label"))
+        || (slider && slider.getAttribute("aria-label"))
+        || ""
+      ).replace(/\s+/g, " ").trim();
+      controls.push({
+        kind: "slider",
+        controlIndex: sliderIndex++,
+        label: label || fallbackLabel,
+        value: rawValue,
+        min,
+        max,
+        step,
+        disabled,
+        input,
+        slider,
+        track,
+        element: row
+      });
+      return true;
+    };
+
+    const seenLabels = new Set();
+    const variables = [...controlPanel.querySelectorAll("[data-input-selector-variable]")]
+      .filter((node) => !isLearningControlIgnored(node, controlPanel));
+    for (const variable of variables) {
+      const label = normalizeText(variable.textContent || "").replace(/\s+/g, " ").trim();
+      if (!label || seenLabels.has(label)) {
+        continue;
+      }
+      seenLabels.add(label);
+      const row = findControlVariableRow(variable, controlPanel);
+      if (!row) {
+        continue;
+      }
+      const radioGroup = row.querySelector("[role='radiogroup']");
+      if (radioGroup && addRadioGroupControl(radioGroup, label)) {
+        continue;
+      }
+      addSliderControl(row, label);
+    }
+
+    for (const radioGroup of controlPanel.querySelectorAll("[role='radiogroup']")) {
+      addRadioGroupControl(radioGroup, "");
+    }
+    for (const sliderOrRange of controlPanel.querySelectorAll("[role='slider'], input[type='range']")) {
+      if (handledElements.has(sliderOrRange) || isLearningControlIgnored(sliderOrRange, controlPanel)) {
+        continue;
+      }
+      const row = sliderOrRange.closest("[data-input-selector-slider]")?.parentElement || sliderOrRange.parentElement || controlPanel;
+      addSliderControl(row, "");
+    }
+
+    const collectActionGroup = (groupElement, buttons, label) => {
+      if (controls.length >= MAX_WIDGET_CONTROLS) {
+        return;
+      }
+      const options = [];
+      for (const btn of buttons) {
+        if (options.length >= MAX_WIDGET_CONTROL_OPTIONS) {
+          break;
+        }
+        if (handledElements.has(btn) || btn.getAttribute("role") === "radio" || isLearningControlIgnored(btn, controlPanel)) {
+          continue;
+        }
+        const btnLabel = readLearningControlButtonLabel(btn);
+        if (!btnLabel || LEARNING_CONTROL_EXCLUDED_ACTION_RE.test(btnLabel)) {
+          continue;
+        }
+        handledElements.add(btn);
+        options.push({
+          index: options.length,
+          label: btnLabel,
+          disabled: isLearningControlDisabled(btn),
+          selected: btn.getAttribute("aria-pressed") === "true" || btn.getAttribute("data-state") === "on" || btn.getAttribute("data-state") === "active",
+          playing: isPlayingActionButton(btn, btnLabel),
+          element: btn
+        });
+      }
+      if (!options.length) {
+        return;
+      }
+      controls.push({
+        kind: "actions",
+        controlIndex: actionsIndex++,
+        label: label || "",
+        element: groupElement || controlPanel,
+        options
+      });
+    };
+
+    const actionGroups = [...controlPanel.querySelectorAll("[role='group']")]
+      .filter((group) => !isLearningControlIgnored(group, controlPanel));
+    for (const group of actionGroups) {
+      const groupButtons = [...group.querySelectorAll("button")];
+      const groupLabel = normalizeText(group.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+      collectActionGroup(group, groupButtons, groupLabel);
+    }
+
+    const leftoverButtons = [...controlPanel.querySelectorAll("button")]
+      .filter((btn) => !handledElements.has(btn));
+    if (leftoverButtons.length) {
+      collectActionGroup(controlPanel, leftoverButtons, "");
+    }
+
+    return controls;
+  }
+
+  function isLearningBlockPlayingFromControls(controls) {
+    return Array.isArray(controls) && controls.some((ctrl) => {
+      return ctrl.kind === "actions" && Array.isArray(ctrl.options) && ctrl.options.some((opt) => opt.playing);
+    });
+  }
+
+  function getLearningBlockControlsFingerprint(controls) {
+    if (!Array.isArray(controls) || !controls.length) {
+      return "";
+    }
+    return controls.map((ctrl) => {
+      if (ctrl.kind === "slider") {
+        return `s:${ctrl.controlIndex}:${ctrl.label}:${ctrl.value}:${ctrl.min ?? ""}:${ctrl.max ?? ""}:${ctrl.step ?? ""}:${ctrl.disabled ? 1 : 0}`;
+      }
+      const opts = (ctrl.options || []).map((opt) => `${opt.index}:${opt.label}:${opt.selected ? 1 : 0}:${opt.disabled ? 1 : 0}:${opt.playing ? 1 : 0}`).join(",");
+      return `${ctrl.kind[0]}:${ctrl.controlIndex}:${ctrl.label}:${ctrl.disabled ? 1 : 0}:[${opts}]`;
+    }).join("|");
+  }
+
+  function buildLearningBlockControlsElement(controls) {
+    if (!Array.isArray(controls) || !controls.length) {
+      return null;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "cgqa-rich-widget-controls";
+    for (const ctrl of controls) {
+      const node = document.createElement("div");
+      node.className = "cgqa-rich-widget-control";
+      node.setAttribute("data-cgqa-control-kind", ctrl.kind);
+      node.setAttribute("data-cgqa-control-index", String(ctrl.controlIndex));
+      if (ctrl.label) {
+        node.setAttribute("data-cgqa-control-label", ctrl.label.slice(0, 120));
+      }
+      if (ctrl.disabled) {
+        node.setAttribute("data-cgqa-control-disabled", "true");
+      }
+      if (ctrl.kind === "slider") {
+        if (ctrl.value !== "" && ctrl.value !== null && ctrl.value !== undefined) {
+          node.setAttribute("data-cgqa-control-value", String(ctrl.value).slice(0, 64));
+        }
+        if (Number.isFinite(ctrl.min)) {
+          node.setAttribute("data-cgqa-control-min", String(ctrl.min));
+        }
+        if (Number.isFinite(ctrl.max)) {
+          node.setAttribute("data-cgqa-control-max", String(ctrl.max));
+        }
+        if (Number.isFinite(ctrl.step) && ctrl.step > 0) {
+          node.setAttribute("data-cgqa-control-step", String(ctrl.step));
+        }
+      } else if (Array.isArray(ctrl.options)) {
+        for (const opt of ctrl.options) {
+          const optEl = document.createElement("span");
+          optEl.className = "cgqa-rich-widget-option";
+          optEl.setAttribute("data-cgqa-option-index", String(opt.index));
+          optEl.setAttribute("data-cgqa-option-label", String(opt.label || "").slice(0, 120));
+          if (opt.selected) {
+            optEl.setAttribute("data-cgqa-option-selected", "true");
+          }
+          if (opt.disabled) {
+            optEl.setAttribute("data-cgqa-option-disabled", "true");
+          }
+          if (opt.playing) {
+            optEl.setAttribute("data-cgqa-option-playing", "true");
+          }
+          node.append(optEl);
+        }
+      }
+      wrap.append(node);
+    }
+    return wrap;
   }
 
   function extractLearningBlockControlSummary(block) {
@@ -3994,6 +4417,130 @@
     return renderLearningStageToSvg(stage, ariaLabel);
   }
 
+  function resolveTurnLearningBlock(turn, widgetInfo = {}) {
+    if (!turn || !turn.isConnected) {
+      return null;
+    }
+    const entries = getTurnLearningBlocks(turn);
+    if (!entries.length) {
+      return null;
+    }
+    const requestedIndex = Number(widgetInfo.widgetIndex);
+    const requestedType = String(widgetInfo.widgetType || "").trim().toUpperCase();
+    let matchedIndex = Number.isInteger(requestedIndex) && requestedIndex >= 0 && requestedIndex < entries.length
+      ? requestedIndex
+      : -1;
+    if (matchedIndex < 0 && requestedType) {
+      matchedIndex = entries.findIndex((item) => inferLearningBlockType(item.shell, item.block).toUpperCase() === requestedType);
+    }
+    if (matchedIndex < 0) {
+      matchedIndex = 0;
+    }
+    const matched = entries[matchedIndex];
+    return {
+      shell: matched.shell,
+      block: matched.block,
+      widgetIndex: matchedIndex,
+      learningType: inferLearningBlockType(matched.shell, matched.block) || String(widgetInfo.widgetType || "").trim()
+    };
+  }
+
+  function buildLearningBlockCardElement(entry, options = {}) {
+    const { block, widgetIndex, learningType } = entry;
+    const label = formatLearningBlockLabel(learningType);
+    const hostScheme = options.hostScheme ?? (
+      globalThis.CGQATheme && typeof CGQATheme.detectHostColorScheme === "function"
+        ? CGQATheme.detectHostColorScheme()
+        : ""
+    );
+    const allowSnapshotCache = Boolean(options.allowCache);
+
+    const measured = withMeasuredLearningBlock(block, () => {
+      const captions = extractLearningBlockCaptions(block);
+      const controlSummary = extractLearningBlockControlSummary(block);
+      const controls = queryLearningBlockControlsDom(block);
+      const controlFingerprint = getLearningBlockControlsFingerprint(controls);
+      const playing = isLearningBlockPlayingFromControls(controls);
+      const stage = findLearningBlockStage(block);
+      const stageRect = stage ? stage.getBoundingClientRect() : null;
+      const sizeKey = stageRect ? `${Math.round(stageRect.width / 2)}x${Math.round(stageRect.height / 2)}` : "0x0";
+      const stageHash = stage ? hashStringFnv1a(stage.innerHTML) : "";
+      const cacheKey = `${hostScheme}|${learningType}|${sizeKey}|${stageHash}|${captions.map((c) => c.text).join("|")}|${controlSummary}|${controlFingerprint}`;
+      const cached = allowSnapshotCache ? learningBlockSnapshots.get(block) : null;
+      let stageMarkup = "";
+      if (cached && cached.key === cacheKey && cached.stageMarkup) {
+        stageMarkup = cached.stageMarkup;
+      } else {
+        const stageMedia = buildLearningBlockStageMedia(block, stage, learningType);
+        stageMarkup = stageMedia ? stageMedia.outerHTML : "";
+        if (stageMarkup) {
+          learningBlockSnapshots.set(block, { key: cacheKey, stageMarkup });
+        } else {
+          learningBlockSnapshots.delete(block);
+        }
+      }
+      return { captions, controlSummary, controls, controlFingerprint, playing, stageHash, stageMarkup };
+    });
+
+    const { captions, controlSummary, controls, controlFingerprint, playing, stageHash, stageMarkup } = measured;
+    const card = document.createElement("div");
+    card.className = "cgqa-rich-card cgqa-rich-widget";
+    card.setAttribute("data-cgqa-widget-index", String(widgetIndex));
+    if (learningType) {
+      card.setAttribute("data-cgqa-widget-type", learningType);
+    }
+
+    if (stageMarkup) {
+      const stageWrap = document.createElement("div");
+      stageWrap.className = "cgqa-rich-widget-stage";
+      stageWrap.innerHTML = stageMarkup;
+      card.append(stageWrap);
+    } else {
+      const placeholder = document.createElement("span");
+      placeholder.className = "cgqa-rich-placeholder";
+      placeholder.textContent = `[交互演示：${label}]`;
+      card.append(placeholder);
+    }
+
+    if (captions.length) {
+      const captionWrap = document.createElement("div");
+      captionWrap.className = "cgqa-rich-widget-caption";
+      for (const item of captions) {
+        const p = document.createElement("p");
+        p.className = "cgqa-rich-text";
+        while (item.node.firstChild) {
+          p.append(item.node.firstChild);
+        }
+        captionWrap.append(p);
+      }
+      card.append(captionWrap);
+    }
+
+    const controlsEl = buildLearningBlockControlsElement(controls);
+    if (controlsEl) {
+      card.append(controlsEl);
+    }
+
+    if (controlSummary) {
+      const meta = document.createElement("div");
+      meta.className = "cgqa-rich-widget-meta";
+      const summary = document.createElement("span");
+      summary.className = "cgqa-rich-widget-summary";
+      summary.textContent = controlSummary;
+      meta.append(summary);
+      card.append(meta);
+    }
+
+    return {
+      card,
+      html: card.outerHTML,
+      stageHash,
+      controlSummary,
+      controlFingerprint,
+      playing
+    };
+  }
+
   function normalizeLearningBlocks(snapshot, learningBlocks, clones, format, options = {}) {
     if (!learningBlocks.length || options.skipLearningBlocks) {
       return;
@@ -4007,7 +4554,7 @@
       if (!clone || !snapshot.contains(clone)) {
         continue;
       }
-      const { block, widgetIndex, learningType } = entry;
+      const { block, learningType } = entry;
       const label = formatLearningBlockLabel(learningType);
 
       if (format === "text") {
@@ -4030,76 +4577,769 @@
         continue;
       }
 
-      const measured = withMeasuredLearningBlock(block, () => {
-        const captions = extractLearningBlockCaptions(block);
-        const controlSummary = extractLearningBlockControlSummary(block);
-        const stage = findLearningBlockStage(block);
-        const stageRect = stage ? stage.getBoundingClientRect() : null;
-        const sizeKey = stageRect ? `${Math.round(stageRect.width / 2)}x${Math.round(stageRect.height / 2)}` : "0x0";
-        const stageHash = stage ? hashStringFnv1a(stage.innerHTML) : "";
-        const cacheKey = `${hostScheme}|${learningType}|${sizeKey}|${stageHash}|${captions.map((c) => c.text).join("|")}|${controlSummary}`;
-        const cached = allowSnapshotCache ? learningBlockSnapshots.get(block) : null;
-        let stageMarkup = "";
-        if (cached && cached.key === cacheKey && cached.stageMarkup) {
-          stageMarkup = cached.stageMarkup;
-        } else {
-          const stageMedia = buildLearningBlockStageMedia(block, stage, learningType);
-          stageMarkup = stageMedia ? stageMedia.outerHTML : "";
-          if (stageMarkup) {
-            learningBlockSnapshots.set(block, { key: cacheKey, stageMarkup });
-          } else {
-            learningBlockSnapshots.delete(block);
-          }
-        }
-        return { captions, controlSummary, stageMarkup };
+      const built = buildLearningBlockCardElement(entry, {
+        hostScheme,
+        allowCache: allowSnapshotCache
       });
-      const { captions, controlSummary, stageMarkup } = measured;
-
-      const card = document.createElement("div");
-      card.className = "cgqa-rich-card cgqa-rich-widget";
-      card.setAttribute("data-cgqa-widget-index", String(widgetIndex));
-      if (learningType) {
-        card.setAttribute("data-cgqa-widget-type", learningType);
-      }
-
-      if (stageMarkup) {
-        const stageWrap = document.createElement("div");
-        stageWrap.className = "cgqa-rich-widget-stage";
-        stageWrap.innerHTML = stageMarkup;
-        card.append(stageWrap);
-      } else {
-        const placeholder = document.createElement("span");
-        placeholder.className = "cgqa-rich-placeholder";
-        placeholder.textContent = `[交互演示：${label}]`;
-        card.append(placeholder);
-      }
-
-      if (captions.length) {
-        const captionWrap = document.createElement("div");
-        captionWrap.className = "cgqa-rich-widget-caption";
-        for (const item of captions) {
-          const p = document.createElement("p");
-          p.className = "cgqa-rich-text";
-          while (item.node.firstChild) {
-            p.append(item.node.firstChild);
-          }
-          captionWrap.append(p);
-        }
-        card.append(captionWrap);
-      }
-
-      if (controlSummary) {
-        const meta = document.createElement("div");
-        meta.className = "cgqa-rich-widget-meta";
-        const summary = document.createElement("span");
-        summary.className = "cgqa-rich-widget-summary";
-        summary.textContent = controlSummary;
-        meta.append(summary);
-        card.append(meta);
-      }
-
-      clone.replaceWith(card);
+      clone.replaceWith(built.card);
     }
+  }
+
+  function dispatchLearningKeyEvent(target, key) {
+    const keyCodes = {
+      Enter: 13,
+      Home: 36,
+      End: 35,
+      PageUp: 33,
+      PageDown: 34,
+      ArrowLeft: 37,
+      ArrowUp: 38,
+      ArrowRight: 39,
+      ArrowDown: 40
+    };
+    const keyCode = keyCodes[key] || 0;
+    const init = {
+      key,
+      code: key,
+      keyCode,
+      which: keyCode,
+      bubbles: true,
+      cancelable: true
+    };
+    target.dispatchEvent(new KeyboardEvent("keydown", init));
+    target.dispatchEvent(new KeyboardEvent("keyup", init));
+  }
+
+  function withGuardedPointerCapture(elements, callback) {
+    const saved = [];
+    for (const el of elements) {
+      if (!el) {
+        continue;
+      }
+      for (const method of ["setPointerCapture", "releasePointerCapture"]) {
+        const hadOwn = Object.prototype.hasOwnProperty.call(el, method);
+        const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(el, method) : null;
+        saved.push({ el, method, hadOwn, descriptor });
+        try {
+          Object.defineProperty(el, method, {
+            configurable: true,
+            writable: true,
+            value: () => {}
+          });
+        } catch (_error) {
+          // Ignore non-configurable property.
+        }
+      }
+    }
+    try {
+      return callback();
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i -= 1) {
+        const { el, method, hadOwn, descriptor } = saved[i];
+        try {
+          if (hadOwn && descriptor) {
+            Object.defineProperty(el, method, descriptor);
+          } else {
+            delete el[method];
+          }
+        } catch (_error) {
+          // Ignore restore errors.
+        }
+      }
+    }
+  }
+
+  function waitForLearningBlockUpdate(block, checkChanged, options = {}) {
+    const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(40, options.timeoutMs) : 450;
+    const settleFrame = options.settleFrame !== false;
+    if (!block || !block.isConnected || typeof checkChanged !== "function") {
+      return Promise.resolve(false);
+    }
+    try {
+      if (checkChanged()) {
+        return settleFrame ? waitLayoutFrame().then(() => true) : Promise.resolve(true);
+      }
+    } catch (_error) {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let observer = null;
+      let pollId = 0;
+      let timeoutId = 0;
+
+      const finish = (didChange) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (observer) {
+          try {
+            observer.disconnect();
+          } catch (_error) {
+            // Ignore observer disconnect errors.
+          }
+          observer = null;
+        }
+        if (pollId) {
+          clearInterval(pollId);
+          pollId = 0;
+        }
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = 0;
+        }
+        if (didChange && settleFrame) {
+          waitLayoutFrame().then(() => resolve(true));
+        } else {
+          resolve(Boolean(didChange));
+        }
+      };
+
+      const checkNow = () => {
+        if (settled) {
+          return;
+        }
+        if (!block.isConnected) {
+          finish(false);
+          return;
+        }
+        try {
+          if (checkChanged()) {
+            finish(true);
+          }
+        } catch (_error) {
+          finish(false);
+        }
+      };
+
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(checkNow);
+        observer.observe(block, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ["style", "class", "aria-valuenow", "aria-checked", "aria-pressed", "disabled", "data-state"]
+        });
+      }
+      pollId = setInterval(checkNow, 40);
+      timeoutId = setTimeout(() => {
+        let finalChanged = false;
+        try {
+          finalChanged = Boolean(block.isConnected && checkChanged());
+        } catch (_error) {
+          finalChanged = false;
+        }
+        finish(finalChanged);
+      }, timeoutMs);
+    });
+  }
+
+  async function driveLearningSliderControl(block, controlDom, rawTargetValue) {
+    const targetParsed = parseFiniteControlNumber(rawTargetValue);
+    if (targetParsed === null) {
+      return false;
+    }
+    const min = Number.isFinite(controlDom.min) ? controlDom.min : null;
+    const max = Number.isFinite(controlDom.max) ? controlDom.max : null;
+    const step = Number.isFinite(controlDom.step) && controlDom.step > 0 ? controlDom.step : 1;
+    let targetNum = targetParsed;
+    if (min !== null && targetNum < min) {
+      targetNum = min;
+    }
+    if (max !== null && targetNum > max) {
+      targetNum = max;
+    }
+    const targetStr = formatLearningSliderNumber(targetNum, step);
+    const tolerance = Math.max(1e-6, step * 0.25);
+
+    const hasSliderAriaNow = Boolean(controlDom.slider && parseFiniteControlNumber(controlDom.slider.getAttribute("aria-valuenow")) !== null);
+    const readCurrentSliderNum = () => {
+      const sliderVal = parseFiniteControlNumber(controlDom.slider?.getAttribute("aria-valuenow"));
+      if (sliderVal !== null) {
+        return sliderVal;
+      }
+      return parseFiniteControlNumber(controlDom.input?.value);
+    };
+    const isAtTarget = () => {
+      const current = readCurrentSliderNum();
+      return current !== null && Math.abs(current - targetNum) <= tolerance;
+    };
+
+    const stage = findLearningBlockStage(block);
+    const beforeStageHtml = stage ? stage.innerHTML : "";
+    let changed = false;
+
+    const runInputTier = async () => {
+      if (!controlDom.input || isLearningControlDisabled(controlDom.input)) {
+        return false;
+      }
+      const input = controlDom.input;
+      const beforeInputValue = String(input.value || "");
+      input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      input.dispatchEvent(new FocusEvent("focus", { bubbles: false }));
+      const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      if (valueSetter) {
+        valueSetter.call(input, targetStr);
+      } else {
+        input.value = targetStr;
+      }
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      dispatchLearningKeyEvent(input, "Enter");
+      input.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+
+      const didInputCommit = () => {
+        const stageChanged = Boolean(stage && stage.innerHTML !== beforeStageHtml);
+        const confirmedBySlider = hasSliderAriaNow && isAtTarget();
+        return Boolean(confirmedBySlider || stageChanged || (!controlDom.slider && String(input.value || "") !== beforeInputValue));
+      };
+      const matched = await waitForLearningBlockUpdate(block, didInputCommit, {
+        timeoutMs: controlDom.slider ? 200 : 320,
+        settleFrame: true
+      });
+      if (matched) {
+        changed = true;
+      }
+      return Boolean(matched || !controlDom.slider);
+    };
+
+    const runKeyboardTier = async () => {
+      if (!controlDom.slider || isLearningControlDisabled(controlDom.slider)) {
+        return false;
+      }
+      const slider = controlDom.slider;
+      if (min !== null && Math.abs(targetNum - min) <= tolerance) {
+        dispatchLearningKeyEvent(slider, "Home");
+        const movedHome = await waitForLearningBlockUpdate(block, isAtTarget, { timeoutMs: 220, settleFrame: false });
+        if (movedHome) {
+          changed = true;
+          return true;
+        }
+      } else if (max !== null && Math.abs(targetNum - max) <= tolerance) {
+        dispatchLearningKeyEvent(slider, "End");
+        const movedEnd = await waitForLearningBlockUpdate(block, isAtTarget, { timeoutMs: 220, settleFrame: false });
+        if (movedEnd) {
+          changed = true;
+          return true;
+        }
+      }
+      let pageSupported = true;
+      let dispatches = 0;
+      const maxDispatches = 80;
+      while (!isAtTarget() && dispatches < maxDispatches) {
+        const cur = readCurrentSliderNum();
+        if (cur === null) {
+          break;
+        }
+        const delta = targetNum - cur;
+        const usePage = pageSupported && Math.abs(delta) >= step * 10;
+        const key = usePage
+          ? (delta > 0 ? "PageUp" : "PageDown")
+          : (delta > 0 ? "ArrowRight" : "ArrowLeft");
+        dispatchLearningKeyEvent(slider, key);
+        dispatches += 1;
+        let next = readCurrentSliderNum();
+        if (next === cur) {
+          await waitForLearningBlockUpdate(block, () => readCurrentSliderNum() !== cur, {
+            timeoutMs: dispatches === 1 ? 180 : 120,
+            settleFrame: false
+          });
+          next = readCurrentSliderNum();
+        }
+        if (next === null || next === cur) {
+          if (usePage) {
+            pageSupported = false;
+            continue;
+          }
+          break;
+        }
+        changed = true;
+        if (usePage && Math.sign(targetNum - next) !== Math.sign(delta) && !isAtTarget()) {
+          pageSupported = false;
+        }
+      }
+      return isAtTarget();
+    };
+
+    const runPointerTier = async () => {
+      if (!controlDom.track || min === null || max === null || max <= min) {
+        return false;
+      }
+      const track = controlDom.track;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 4) {
+        return false;
+      }
+      const thumbRect = controlDom.slider ? controlDom.slider.getBoundingClientRect() : null;
+      const thumbRadius = thumbRect && thumbRect.width > 0 && thumbRect.width < rect.width * 0.5
+        ? thumbRect.width / 2
+        : 0;
+      const ratio = Math.max(0, Math.min(1, (targetNum - min) / (max - min)));
+      const clientX = rect.left + thumbRadius + ratio * Math.max(1, rect.width - thumbRadius * 2);
+      const clientY = rect.top + rect.height / 2;
+      withGuardedPointerCapture([track, controlDom.slider], () => {
+        const ptrInit = {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: 0,
+          buttons: 1,
+          clientX,
+          clientY
+        };
+        const mouseInit = {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          clientX,
+          clientY
+        };
+        if (typeof PointerEvent === "function") {
+          track.dispatchEvent(new PointerEvent("pointerdown", ptrInit));
+        }
+        track.dispatchEvent(new MouseEvent("mousedown", mouseInit));
+        if (typeof PointerEvent === "function") {
+          track.dispatchEvent(new PointerEvent("pointerup", { ...ptrInit, buttons: 0 }));
+        }
+        track.dispatchEvent(new MouseEvent("mouseup", { ...mouseInit, buttons: 0 }));
+        track.dispatchEvent(new MouseEvent("click", { ...mouseInit, buttons: 0 }));
+      });
+      const moved = await waitForLearningBlockUpdate(
+        block,
+        () => isAtTarget() || Boolean(stage && stage.innerHTML !== beforeStageHtml),
+        { timeoutMs: 220, settleFrame: true }
+      );
+      if (moved) {
+        changed = true;
+        return true;
+      }
+      return false;
+    };
+
+    const preferred = preferredSliderTierByBlock.get(block) || "";
+    const curBefore = readCurrentSliderNum();
+    const isLargeJump = curBefore !== null && Math.abs(targetNum - curBefore) > step * 3;
+    let order;
+    if (preferred === "pointer") {
+      order = ["pointer", "input", "keyboard"];
+    } else if (preferred === "keyboard") {
+      order = isLargeJump ? ["pointer", "keyboard", "input"] : ["keyboard", "pointer", "input"];
+    } else if (preferred === "input") {
+      order = ["input", "pointer", "keyboard"];
+    } else {
+      order = isLargeJump ? ["input", "pointer", "keyboard"] : ["input", "keyboard", "pointer"];
+    }
+    const runners = { input: runInputTier, keyboard: runKeyboardTier, pointer: runPointerTier };
+
+    for (const tier of order) {
+      const ok = await runners[tier]();
+      if (ok) {
+        preferredSliderTierByBlock.set(block, tier);
+        return true;
+      }
+    }
+
+    return changed;
+  }
+
+  function matchControlByIndexOrLabel(list, controlIndex, label) {
+    const idx = Number(controlIndex);
+    if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+      return list[idx];
+    }
+    const normalizedLabel = normalizeText(label || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (normalizedLabel) {
+      const byLabel = list.find((item) => normalizeText(item.label || "").replace(/\s+/g, " ").trim().toLowerCase() === normalizedLabel);
+      if (byLabel) {
+        return byLabel;
+      }
+    }
+    return list[0] || null;
+  }
+
+  function matchOptionByIndexOrLabel(options, optionIndex, label) {
+    const idx = Number(optionIndex);
+    if (Number.isInteger(idx) && idx >= 0 && idx < options.length) {
+      return options[idx];
+    }
+    const normalizedLabel = normalizeText(label || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (normalizedLabel) {
+      return options.find((opt) => normalizeText(opt.label || "").replace(/\s+/g, " ").trim().toLowerCase() === normalizedLabel) || null;
+    }
+    return null;
+  }
+
+  async function interactInteractiveWidget(turn, widgetInfo = {}, controlAction = {}, options = {}) {
+    if (!turn || !turn.isConnected) {
+      return { ok: false, reason: "missing-turn" };
+    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return { ok: false, reason: "missing-widget" };
+    }
+    const block = matched.block;
+    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const wasCold = Boolean(options && options.justWarmed) || Boolean(
+      hiddenHost
+      && !hiddenHost.classList.contains(OFFSCREEN_MEASURE_HOST_CLASS)
+      && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
+    );
+    const releaseHost = hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
+      ? acquireOffscreenMeasureHost(hiddenHost)
+      : null;
+
+    try {
+      if (releaseHost && wasCold) {
+        void block.offsetWidth;
+      }
+      const kind = String(controlAction.kind || "").trim().toLowerCase();
+      const isPlayAction = kind === "action" && isPlayTriggerLabel(controlAction.optionLabel);
+      if (wasCold && (isPlayAction || !hasHydratedWidgetStage(block))) {
+        // Give ResizeObserver / IntersectionObserver a frame to report visible bounds
+        // before triggering Play so ChatGPT doesn't ignore or auto-pause playback.
+        await waitLayoutFrame();
+        await waitLayoutFrame();
+      }
+      const controls = queryLearningBlockControlsDom(block);
+      const stageBefore = findLearningBlockStage(block);
+      const beforeStageHash = stageBefore ? hashStringFnv1a(stageBefore.innerHTML) : "";
+      const beforeControlFp = getLearningBlockControlsFingerprint(controls);
+      let triggered = false;
+      let playTriggered = false;
+      let playControlIndex = 0;
+      let playOptionIndex = -1;
+
+      if (kind === "action") {
+        const groups = controls.filter((c) => c.kind === "actions");
+        const group = matchControlByIndexOrLabel(groups, controlAction.controlIndex, controlAction.controlLabel);
+        const opt = group ? matchOptionByIndexOrLabel(group.options, controlAction.optionIndex, controlAction.optionLabel) : null;
+        if (!opt || !opt.element) {
+          return { ok: false, reason: "missing-control" };
+        }
+        if (opt.disabled || isLearningControlDisabled(opt.element)) {
+          return { ok: false, reason: "disabled" };
+        }
+        playTriggered = isPlayTriggerLabel(opt.label) && !opt.playing;
+        playControlIndex = group.controlIndex;
+        playOptionIndex = opt.index;
+        opt.element.click();
+        triggered = true;
+      } else if (kind === "radio") {
+        const groups = controls.filter((c) => c.kind === "radiogroup");
+        const group = matchControlByIndexOrLabel(groups, controlAction.controlIndex, controlAction.controlLabel);
+        const opt = group ? matchOptionByIndexOrLabel(group.options, controlAction.optionIndex, controlAction.optionLabel) : null;
+        if (!opt || !opt.element) {
+          return { ok: false, reason: "missing-control" };
+        }
+        if (opt.disabled || isLearningControlDisabled(opt.element)) {
+          return { ok: false, reason: "disabled" };
+        }
+        opt.element.click();
+        triggered = true;
+      } else if (kind === "slider") {
+        const sliders = controls.filter((c) => c.kind === "slider");
+        const sliderCtrl = matchControlByIndexOrLabel(sliders, controlAction.controlIndex, controlAction.controlLabel);
+        if (!sliderCtrl) {
+          return { ok: false, reason: "missing-control" };
+        }
+        if (sliderCtrl.disabled) {
+          return { ok: false, reason: "disabled" };
+        }
+        triggered = await driveLearningSliderControl(block, sliderCtrl, controlAction.value);
+      } else {
+        return { ok: false, reason: "unsupported-action" };
+      }
+
+      const hasDomChanged = () => {
+        const stageNow = findLearningBlockStage(block);
+        const nextStageHash = stageNow ? hashStringFnv1a(stageNow.innerHTML) : "";
+        if (nextStageHash !== beforeStageHash) {
+          return true;
+        }
+        const nextFp = getLearningBlockControlsFingerprint(queryLearningBlockControlsDom(block));
+        return nextFp !== beforeControlFp;
+      };
+      await waitForLearningBlockUpdate(block, hasDomChanged, {
+        timeoutMs: kind === "slider" ? 260 : 450,
+        settleFrame: true
+      });
+      learningBlockSnapshots.delete(block);
+      const built = buildLearningBlockCardElement(matched, { allowCache: false });
+      return {
+        ok: true,
+        triggered,
+        playTriggered,
+        playControlIndex,
+        playOptionIndex,
+        widgetIndex: matched.widgetIndex,
+        widgetType: matched.learningType,
+        widgetHtml: built.html,
+        stageHash: built.stageHash,
+        controlFingerprint: built.controlFingerprint,
+        controlSummary: built.controlSummary,
+        playing: built.playing
+      };
+    } finally {
+      if (releaseHost) {
+        releaseHost();
+      }
+    }
+  }
+
+  function getInteractiveWidgetPlayInfo(turn, widgetInfo = {}, controlAction = {}) {
+    if (!turn || !turn.isConnected) {
+      return { isHiddenTurn: false, isPlayTrigger: false, canStep: false, playControlIndex: 0, playOptionIndex: -1 };
+    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return { isHiddenTurn: false, isPlayTrigger: false, canStep: false, playControlIndex: 0, playOptionIndex: -1 };
+    }
+    const block = matched.block;
+    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const isHiddenTurn = Boolean(hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS));
+    const kind = String(controlAction.kind || "").trim().toLowerCase();
+    if (kind !== "action") {
+      return { isHiddenTurn, isPlayTrigger: false, canStep: false, playControlIndex: 0, playOptionIndex: -1 };
+    }
+    const measured = withMeasuredLearningBlock(block, () => {
+      const controls = queryLearningBlockControlsDom(block);
+      const actionGroups = controls.filter((c) => c.kind === "actions");
+      const group = matchControlByIndexOrLabel(actionGroups, controlAction.controlIndex, controlAction.controlLabel);
+      const opt = group ? matchOptionByIndexOrLabel(group.options, controlAction.optionIndex, controlAction.optionLabel) : null;
+      const isPlayTrigger = Boolean(opt && isPlayTriggerLabel(opt.label) && !opt.playing && !opt.disabled);
+      const hasStepBtn = actionGroups.some((g) => (g.options || []).some((o) => LEARNING_CONTROL_STEP_LABEL_RE.test(o.label) && !o.disabled));
+      const hasSlider = controls.some((c) => c.kind === "slider" && !c.disabled);
+      return {
+        isPlayTrigger,
+        canStep: Boolean(hasStepBtn || hasSlider),
+        playControlIndex: group ? group.controlIndex : 0,
+        playOptionIndex: opt ? opt.index : -1
+      };
+    });
+    return {
+      isHiddenTurn,
+      widgetIndex: matched.widgetIndex,
+      widgetType: matched.learningType,
+      ...measured
+    };
+  }
+
+  async function stepInteractiveWidget(turn, widgetInfo = {}, options = {}) {
+    if (!turn || !turn.isConnected) {
+      return { ok: false, reason: "missing-turn" };
+    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return { ok: false, reason: "missing-widget" };
+    }
+    const block = matched.block;
+    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const releaseHost = hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
+      ? acquireOffscreenMeasureHost(hiddenHost)
+      : null;
+    try {
+      if (!hasHydratedWidgetStage(block)) {
+        await waitLayoutFrame();
+        await waitLayoutFrame();
+      }
+      let controls = queryLearningBlockControlsDom(block);
+      if (isLearningBlockPlayingFromControls(controls)) {
+        pauseInteractiveWidget(turn, widgetInfo);
+        await waitForLearningBlockUpdate(
+          block,
+          () => !isLearningBlockPlayingFromControls(queryLearningBlockControlsDom(block)),
+          { timeoutMs: 360, settleFrame: true }
+        );
+        controls = queryLearningBlockControlsDom(block);
+      }
+      const stageBefore = findLearningBlockStage(block);
+      const beforeStageHash = stageBefore ? hashStringFnv1a(stageBefore.innerHTML) : "";
+      const beforeControlFp = getLearningBlockControlsFingerprint(controls);
+      const hasSteppedDomChange = () => {
+        const stageNow = findLearningBlockStage(block);
+        const nextStageHash = stageNow ? hashStringFnv1a(stageNow.innerHTML) : "";
+        if (nextStageHash !== beforeStageHash) {
+          return true;
+        }
+        const nextFp = getLearningBlockControlsFingerprint(queryLearningBlockControlsDom(block));
+        return nextFp !== beforeControlFp;
+      };
+
+      const initialSlider = controls.find((ctrl) => ctrl.kind === "slider" && !ctrl.disabled) || null;
+      const initialCur = initialSlider ? parseFiniteControlNumber(initialSlider.value) : null;
+      const initialMin = initialSlider && Number.isFinite(initialSlider.min) ? initialSlider.min : null;
+      const initialMax = initialSlider && Number.isFinite(initialSlider.max) ? initialSlider.max : null;
+      const atEndBeforeStep = Boolean(initialSlider && initialCur !== null && initialMax !== null && initialCur >= initialMax - 1e-6);
+
+      let stepped = false;
+      let didAdvance = false;
+
+      if (atEndBeforeStep && options && options.rewindIfAtEnd && initialMin !== null && initialCur > initialMin + 1e-6) {
+        stepped = await driveLearningSliderControl(block, initialSlider, initialMin);
+        if (stepped) {
+          didAdvance = await waitForLearningBlockUpdate(block, hasSteppedDomChange, { timeoutMs: 420, settleFrame: true });
+        }
+      } else {
+        for (const ctrl of controls) {
+          if (ctrl.kind !== "actions") {
+            continue;
+          }
+          const stepOpt = (ctrl.options || []).find((opt) => LEARNING_CONTROL_STEP_LABEL_RE.test(opt.label) && !opt.disabled && opt.element);
+          if (stepOpt) {
+            stepOpt.element.click();
+            stepped = true;
+            break;
+          }
+        }
+        if (stepped) {
+          didAdvance = await waitForLearningBlockUpdate(block, hasSteppedDomChange, { timeoutMs: 520, settleFrame: true });
+        }
+        if (!didAdvance && initialSlider) {
+          const step = Number.isFinite(initialSlider.step) && initialSlider.step > 0 ? initialSlider.step : 1;
+          if (initialCur !== null && (initialMax === null || initialCur < initialMax - 1e-6)) {
+            const nextVal = initialMax !== null ? Math.min(initialMax, initialCur + step) : initialCur + step;
+            const sliderStepped = await driveLearningSliderControl(block, initialSlider, nextVal);
+            if (sliderStepped) {
+              stepped = true;
+              didAdvance = await waitForLearningBlockUpdate(block, hasSteppedDomChange, { timeoutMs: 420, settleFrame: true });
+            }
+          }
+        }
+      }
+
+      learningBlockSnapshots.delete(block);
+      let built = buildLearningBlockCardElement(matched, { allowCache: false });
+      let advanced = Boolean(didAdvance || (stepped && (built.stageHash !== beforeStageHash || built.controlFingerprint !== beforeControlFp)));
+
+      // Fallback rewind if Step was disabled or didn't advance on the first Play tick at the last step.
+      if (!advanced && options && options.rewindIfAtEnd) {
+        const freshControls = queryLearningBlockControlsDom(block);
+        const sliderCtrl = freshControls.find((ctrl) => ctrl.kind === "slider" && !ctrl.disabled);
+        const cur = sliderCtrl ? parseFiniteControlNumber(sliderCtrl.value) : null;
+        const min = sliderCtrl && Number.isFinite(sliderCtrl.min) ? sliderCtrl.min : null;
+        if (sliderCtrl && cur !== null && min !== null && cur > min + 1e-6) {
+          const rewound = await driveLearningSliderControl(block, sliderCtrl, min);
+          if (rewound) {
+            await waitForLearningBlockUpdate(block, hasSteppedDomChange, { timeoutMs: 420, settleFrame: true });
+            learningBlockSnapshots.delete(block);
+            built = buildLearningBlockCardElement(matched, { allowCache: false });
+            advanced = built.stageHash !== beforeStageHash || built.controlFingerprint !== beforeControlFp;
+          }
+        }
+      }
+
+      const finalControls = queryLearningBlockControlsDom(block);
+      const finalSlider = finalControls.find((ctrl) => ctrl.kind === "slider") || null;
+      const finalCur = finalSlider ? parseFiniteControlNumber(finalSlider.value) : null;
+      const finalMax = finalSlider && Number.isFinite(finalSlider.max) ? finalSlider.max : null;
+      const atEnd = Boolean(finalSlider && finalCur !== null && finalMax !== null && finalCur >= finalMax - 1e-6);
+
+      return {
+        ok: true,
+        advanced,
+        atEnd,
+        reachedEnd: !advanced || (atEnd && !options?.rewindIfAtEnd && !advanced),
+        widgetIndex: matched.widgetIndex,
+        widgetType: matched.learningType,
+        widgetHtml: built.html,
+        stageHash: built.stageHash,
+        controlFingerprint: built.controlFingerprint,
+        controlSummary: built.controlSummary,
+        playing: built.playing
+      };
+    } finally {
+      if (releaseHost) {
+        releaseHost();
+      }
+    }
+  }
+
+  function observeInteractiveWidgetMutations(turn, widgetInfo = {}, onMutate = null) {
+    if (!turn || !turn.isConnected || typeof onMutate !== "function" || typeof MutationObserver !== "function") {
+      return () => {};
+    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return () => {};
+    }
+    const observer = new MutationObserver(() => {
+      onMutate();
+    });
+    observer.observe(matched.block, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["style", "class", "aria-valuenow", "aria-checked", "aria-pressed", "disabled", "data-state"]
+    });
+    return () => {
+      try {
+        observer.disconnect();
+      } catch (_error) {
+        // Ignore observer disconnect errors.
+      }
+    };
+  }
+
+  function captureInteractiveWidgetSnapshot(turn, widgetInfo = {}) {
+    if (!turn || !turn.isConnected) {
+      return { ok: false, reason: "missing-turn" };
+    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return { ok: false, reason: "missing-widget" };
+    }
+    learningBlockSnapshots.delete(matched.block);
+    const built = buildLearningBlockCardElement(matched, { allowCache: false });
+    return {
+      ok: true,
+      widgetIndex: matched.widgetIndex,
+      widgetType: matched.learningType,
+      widgetHtml: built.html,
+      stageHash: built.stageHash,
+      controlFingerprint: built.controlFingerprint,
+      controlSummary: built.controlSummary,
+      playing: built.playing
+    };
+  }
+
+  function holdInteractiveWidgetMeasureHost(turn) {
+    const hiddenHost = turn && turn.isConnected ? turn.closest(`.${HIDDEN_TURN_CLASS}`) : null;
+    if (!hiddenHost || hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
+      return () => {};
+    }
+    const release = acquireOffscreenMeasureHost(hiddenHost);
+    if (release) {
+      void hiddenHost.offsetWidth;
+      return release;
+    }
+    return () => {};
+  }
+
+  function pauseInteractiveWidget(turn, widgetInfo = {}) {
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
+    if (!matched || !matched.block || !matched.block.isConnected) {
+      return false;
+    }
+    const controls = queryLearningBlockControlsDom(matched.block);
+    for (const ctrl of controls) {
+      if (ctrl.kind !== "actions") {
+        continue;
+      }
+      const playingOption = (ctrl.options || []).find((opt) => opt.playing && !opt.disabled && opt.element);
+      if (playingOption) {
+        playingOption.element.click();
+        return true;
+      }
+    }
+    return false;
   }
 
   function closeInteractiveWidgetSpotlight() {
@@ -4152,20 +5392,9 @@
     if (!turn || !turn.isConnected) {
       return { ok: false, reason: "missing-turn" };
     }
-    const entries = getTurnLearningBlocks(turn);
-    if (!entries.length) {
-      return { ok: false, reason: "missing-widget" };
-    }
-    const requestedIndex = Number(widgetInfo.widgetIndex);
-    const requestedType = String(widgetInfo.widgetType || "").trim().toUpperCase();
-    let matched = Number.isInteger(requestedIndex) && requestedIndex >= 0 && requestedIndex < entries.length
-      ? entries[requestedIndex]
-      : null;
-    if (!matched && requestedType) {
-      matched = entries.find((item) => inferLearningBlockType(item.shell, item.block).toUpperCase() === requestedType) || null;
-    }
+    const matched = resolveTurnLearningBlock(turn, widgetInfo);
     if (!matched) {
-      matched = entries[0];
+      return { ok: false, reason: "missing-widget" };
     }
 
     closeInteractiveWidgetSpotlight();
@@ -4479,7 +5708,7 @@
       }
       const source = sources.get(node);
       const richClass = getSnapshotRichClass(source);
-      const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation|widget|widget-stage|widget-caption|widget-meta|widget-summary)$/.test(name)
+      const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation|widget|widget-stage|widget-caption|widget-meta|widget-summary|widget-controls|widget-control|widget-option)$/.test(name)
         || node.matches("code") && /^language-[\w-]+$/.test(name));
       if (richClass) {
         classes.push(richClass);
@@ -6506,6 +7735,13 @@
     hasInteractiveWidgets,
     hydrateInteractiveWidgets,
     openInteractiveWidget,
+    interactInteractiveWidget,
+    getInteractiveWidgetPlayInfo,
+    stepInteractiveWidget,
+    observeInteractiveWidgetMutations,
+    captureInteractiveWidgetSnapshot,
+    holdInteractiveWidgetMeasureHost,
+    pauseInteractiveWidget,
     closeInteractiveWidgetSpotlight,
     getScrollContainer,
     submitPrompt

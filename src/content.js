@@ -42,6 +42,15 @@
     deletedMainChatTargets: [],
     deletedThreadIds: new Set(),
     pendingAsyncWidgetUpgrades: new Set(),
+    attemptedWidgetControlUpgrades: new WeakSet(),
+    widgetMessageTurns: new WeakMap(),
+    widgetInteractInFlight: false,
+    queuedWidgetInteract: null,
+    activeWidgetWarmLease: null,
+    activeWidgetStream: null,
+    pendingWidgetHtmlCommits: new Map(),
+    pendingWidgetSaveTimer: 0,
+    pendingWidgetSaveThreadId: "",
     replyStyle: {
       mode: "default",
       customPrompt: ""
@@ -72,6 +81,14 @@
   const SIDE_PANEL_BRIDGE_RECONNECT_GRACE_MS = 2000;
   const SIDE_PANEL_INITIAL_ATTACH_FALLBACK_MS = 120;
   const STREAM_SAVE_DELAY_MS = 2000;
+  const WIDGET_WARM_LEASE_IDLE_MS = 4000;
+  const WIDGET_STREAM_FRAME_MIN_MS = 50;
+  const WIDGET_STREAM_HEARTBEAT_MS = 140;
+  const WIDGET_STREAM_NATIVE_STALL_MS = 1600;
+  const WIDGET_STREAM_STEP_INTERVAL_MS = 700;
+  const WIDGET_STREAM_MAX_DURATION_MS = 60000;
+  const WIDGET_STREAM_MAX_IDLE_MS = 3600;
+  const WIDGET_SAVE_DEBOUNCE_MS = 500;
   const RESTORE_DELAYS_MS = [250, 1000, 2500, 5000];
   const LOCATION_CHECK_DELAYS_MS = [0, 250, 1000];
   const PROMPT_TOKEN_PREFIX = "CGQA_PROMPT";
@@ -144,6 +161,7 @@
       onRegenerateAssistantMessage: regenerateAssistantMessage,
       onOpenCitation: openAssistantCitation,
       onOpenInteractiveWidget: openAssistantWidget,
+      onInteractWidget: interactAssistantWidget,
       onDeleteThread: deleteActiveThread,
       getAssistantLabel: () => state.providerLabel,
       getReplyStyle: () => state.replyStyle,
@@ -600,6 +618,7 @@
   }
 
   function buildSidePanelSnapshot(renderReason = "update") {
+    commitPendingWidgetHtmlChanges();
     const pageProvider = getPageProvider();
     const hostProvider = pageProvider || getHostProvider();
     const active = Boolean(state.active && provider);
@@ -797,6 +816,19 @@
           widgetIndex: action.widgetIndex,
           widgetType: action.widgetType
         }
+      );
+      return;
+    }
+    if (action.kind === "interactWidget") {
+      await interactAssistantWidget(
+        action.threadId,
+        action.messageIndex,
+        {
+          widgetIndex: action.widgetIndex,
+          widgetType: action.widgetType
+        },
+        action.controlAction || {},
+        { source: "sidepanel" }
       );
       return;
     }
@@ -1032,6 +1064,11 @@
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
     state.pendingAsyncWidgetUpgrades.clear();
+    state.queuedWidgetInteract = null;
+    stopActiveWidgetStream({ persist: false, pauseHost: true, skipWarm: true });
+    releaseActiveWidgetWarmLease();
+    clearPendingWidgetSaveTimer();
+    state.pendingWidgetHtmlCommits.clear();
     CGQASidebar.hideDockMenu();
     closeActiveWidgetSpotlight();
     resetTransientState();
@@ -1062,6 +1099,11 @@
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
     state.pendingAsyncWidgetUpgrades.clear();
+    state.queuedWidgetInteract = null;
+    stopActiveWidgetStream({ persist: false, pauseHost: true, skipWarm: true });
+    releaseActiveWidgetWarmLease();
+    clearPendingWidgetSaveTimer();
+    state.pendingWidgetHtmlCommits.clear();
     state.suspendedSidePanelThreadId = "";
     state.pendingReplySourceAction = null;
     state.pointerDownOrigin = null;
@@ -1344,6 +1386,9 @@
       return;
     }
     if (state.activeThreadId && state.activeThreadId !== threadId) {
+      state.queuedWidgetInteract = null;
+      stopActiveWidgetStream({ persist: true, pauseHost: true, skipWarm: true });
+      releaseActiveWidgetWarmLease();
       discardEmptyActiveThread();
     }
 
@@ -1448,6 +1493,10 @@
   }
 
   function closeSidebar() {
+    state.queuedWidgetInteract = null;
+    stopActiveWidgetStream({ persist: true, pauseHost: true, skipWarm: true });
+    releaseActiveWidgetWarmLease();
+    flushPendingWidgetThreadSave();
     closeActiveWidgetSpotlight();
     discardEmptyActiveThread();
     state.activeThreadId = "";
@@ -3240,7 +3289,10 @@
       return false;
     }
     const html = String(message.html || "");
-    return !html.includes("cgqa-rich-widget") || isWidgetPlaceholderOnlyHtml(html) || isDegenerateWidgetStageHtml(html);
+    if (!html.includes("cgqa-rich-widget") || isWidgetPlaceholderOnlyHtml(html) || isDegenerateWidgetStageHtml(html)) {
+      return true;
+    }
+    return !html.includes("cgqa-rich-widget-controls") && !state.attemptedWidgetControlUpgrades.has(message);
   }
 
   async function runWithHydratedWidgets(targetTurn, callback, options = {}) {
@@ -3282,12 +3334,22 @@
         const item = getMainChatItemForAssistantMessage(thread, messageIndex);
         const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
           || findUniqueRefreshRecordBySavedProse(thread, message, item);
-        const existingHasWidget = String(message.html || "").includes("cgqa-rich-widget");
+        const existingHtml = String(message.html || "");
+        const existingHasWidget = existingHtml.includes("cgqa-rich-widget");
+        const existingHasControls = existingHtml.includes("cgqa-rich-widget-controls");
         const nextHtml = String(record && record.html || "");
+        const nextHasControls = nextHtml.includes("cgqa-rich-widget-controls");
         const improves = existingHasWidget
-          ? hasRenderedWidgetStageHtml(nextHtml)
+          ? hasRenderedWidgetStageHtml(nextHtml) && (
+            isWidgetPlaceholderOnlyHtml(existingHtml)
+            || isDegenerateWidgetStageHtml(existingHtml)
+            || (!existingHasControls && nextHasControls)
+          )
           : nextHtml.includes("cgqa-rich-widget");
         if (!record || !record.text || !improves) {
+          if (record && existingHasWidget && hasRenderedWidgetStageHtml(existingHtml) && !existingHasControls && !nextHasControls) {
+            state.attemptedWidgetControlUpgrades.add(message);
+          }
           continue;
         }
         if (item) {
@@ -3625,6 +3687,786 @@
     }
   }
 
+  function releaseActiveWidgetWarmLease() {
+    const lease = state.activeWidgetWarmLease;
+    state.activeWidgetWarmLease = null;
+    if (!lease) {
+      return;
+    }
+    if (lease.timerId) {
+      clearTimeout(lease.timerId);
+      lease.timerId = 0;
+    }
+    if (typeof lease.releaseLease === "function") {
+      try {
+        lease.releaseLease();
+      } catch (_error) {
+        // Ignore warm lease release errors.
+      }
+    }
+  }
+
+  function touchActiveWidgetWarmLease(turn) {
+    if (!turn || !turn.isConnected || !provider || typeof provider.holdInteractiveWidgetMeasureHost !== "function") {
+      return false;
+    }
+    const existing = state.activeWidgetWarmLease;
+    if (existing && existing.turn === turn) {
+      if (existing.timerId) {
+        clearTimeout(existing.timerId);
+      }
+      existing.timerId = setTimeout(() => {
+        if (state.activeWidgetWarmLease === existing && !state.activeWidgetStream && !state.widgetInteractInFlight) {
+          releaseActiveWidgetWarmLease();
+        }
+      }, WIDGET_WARM_LEASE_IDLE_MS);
+      return false;
+    }
+    releaseActiveWidgetWarmLease();
+    const releaseLease = provider.holdInteractiveWidgetMeasureHost(turn);
+    const nextLease = {
+      turn,
+      releaseLease,
+      timerId: 0
+    };
+    nextLease.timerId = setTimeout(() => {
+      if (state.activeWidgetWarmLease === nextLease && !state.activeWidgetStream && !state.widgetInteractInFlight) {
+        releaseActiveWidgetWarmLease();
+      }
+    }, WIDGET_WARM_LEASE_IDLE_MS);
+    state.activeWidgetWarmLease = nextLease;
+    return true;
+  }
+
+  function commitPendingWidgetHtmlChanges() {
+    if (!state.pendingWidgetHtmlCommits.size) {
+      return false;
+    }
+    let committed = false;
+    const entries = [...state.pendingWidgetHtmlCommits.values()];
+    state.pendingWidgetHtmlCommits.clear();
+    for (const entry of entries) {
+      if (!entry || !entry.thread || !entry.message || !entry.safeWidgetHtml) {
+        continue;
+      }
+      if (getThread(entry.thread.threadId) !== entry.thread || entry.thread.messages[entry.messageIndex] !== entry.message) {
+        continue;
+      }
+      const nextMessageHtml = replaceWidgetInMessageHtml(entry.message.html || "", entry.widgetIndex, entry.safeWidgetHtml);
+      if (nextMessageHtml && nextMessageHtml !== entry.message.html) {
+        entry.message.html = nextMessageHtml;
+        entry.message.contentFormat = "html";
+        entry.thread.updatedAt = Date.now();
+        committed = true;
+      }
+    }
+    return committed;
+  }
+
+  function clearPendingWidgetSaveTimer() {
+    if (state.pendingWidgetSaveTimer) {
+      clearTimeout(state.pendingWidgetSaveTimer);
+      state.pendingWidgetSaveTimer = 0;
+    }
+    state.pendingWidgetSaveThreadId = "";
+  }
+
+  function flushPendingWidgetThreadSave() {
+    commitPendingWidgetHtmlChanges();
+    const threadId = state.pendingWidgetSaveThreadId;
+    clearPendingWidgetSaveTimer();
+    if (!threadId || !canRun()) {
+      return;
+    }
+    const thread = getThread(threadId);
+    if (!thread || !hasThreadStarted(thread)) {
+      return;
+    }
+    CGQAStorage.saveThread(thread, getConversationMeta(), { allowCreate: false }).catch((error) => {
+      reportRuntimeError("save interactive widget thread failed", error);
+    });
+  }
+
+  function scheduleWidgetThreadSave(thread) {
+    if (!thread || !thread.threadId || !hasThreadStarted(thread) || !canRun()) {
+      return;
+    }
+    if (state.pendingWidgetSaveThreadId && state.pendingWidgetSaveThreadId !== thread.threadId) {
+      flushPendingWidgetThreadSave();
+    }
+    clearPendingWidgetSaveTimer();
+    state.pendingWidgetSaveThreadId = thread.threadId;
+    state.pendingWidgetSaveTimer = setTimeout(() => {
+      flushPendingWidgetThreadSave();
+    }, WIDGET_SAVE_DEBOUNCE_MS);
+  }
+
+  function findWidgetElementInContainer(container, widgetIndex) {
+    const allWidgets = [...container.querySelectorAll(".cgqa-rich-widget")];
+    if (!allWidgets.length) {
+      return null;
+    }
+    const byAttr = allWidgets.find((card) => Number(card.getAttribute("data-cgqa-widget-index")) === widgetIndex);
+    if (byAttr) {
+      return byAttr;
+    }
+    return Number.isInteger(widgetIndex) && widgetIndex >= 0 && widgetIndex < allWidgets.length
+      ? allWidgets[widgetIndex]
+      : allWidgets[0];
+  }
+
+  function replaceWidgetInMessageHtml(messageHtml, widgetIndex, safeWidgetHtml) {
+    if (!messageHtml || !safeWidgetHtml) {
+      return String(messageHtml || "");
+    }
+    const container = document.createElement("div");
+    container.innerHTML = messageHtml;
+    const targetCard = findWidgetElementInContainer(container, widgetIndex);
+    if (!targetCard) {
+      return String(messageHtml || "");
+    }
+    const incoming = document.createElement("div");
+    incoming.innerHTML = safeWidgetHtml;
+    const incomingCard = incoming.querySelector(".cgqa-rich-widget");
+    if (!incomingCard) {
+      return String(messageHtml || "");
+    }
+    targetCard.replaceWith(incomingCard);
+    return container.innerHTML.trim();
+  }
+
+  function extractWidgetCardHtmlFromMessageHtml(messageHtml, widgetIndex) {
+    if (!messageHtml) {
+      return "";
+    }
+    const container = document.createElement("div");
+    container.innerHTML = messageHtml;
+    const targetCard = findWidgetElementInContainer(container, widgetIndex);
+    return targetCard ? targetCard.outerHTML : "";
+  }
+
+  function pushInteractiveWidgetUpdateToUi(threadId, messageIndex, widgetIndex, safeWidgetHtml, options = {}) {
+    if (state.activeThreadId !== threadId || !safeWidgetHtml) {
+      return;
+    }
+    if (isRenderedInSidePanel()) {
+      postSidePanelEvent({
+        kind: "widgetUpdate",
+        threadId,
+        messageIndex,
+        widgetIndex,
+        widgetHtml: safeWidgetHtml,
+        playing: Boolean(options.playing),
+        forcedPlayingControl: options.forcedPlayingControl || null
+      });
+      return;
+    }
+    if (sidebar && typeof sidebar.updateInteractiveWidget === "function") {
+      sidebar.updateInteractiveWidget(threadId, messageIndex, widgetIndex, safeWidgetHtml, {
+        sanitized: true,
+        playing: Boolean(options.playing),
+        forcedPlayingControl: options.forcedPlayingControl || null
+      });
+    }
+  }
+
+  function applyInteractiveWidgetUpdate(thread, message, messageIndex, widgetIndex, rawWidgetHtml, options = {}) {
+    if (!thread || !message || !rawWidgetHtml
+      || !globalThis.CGQASanitize || typeof CGQASanitize.sanitizeMessageHtml !== "function") {
+      return "";
+    }
+    const safeWidgetHtml = options.alreadySanitized
+      ? String(rawWidgetHtml)
+      : CGQASanitize.sanitizeMessageHtml(rawWidgetHtml);
+    if (!safeWidgetHtml) {
+      return "";
+    }
+    const commitKey = `${thread.threadId}:${messageIndex}:${widgetIndex}`;
+    state.pendingWidgetHtmlCommits.set(commitKey, {
+      thread,
+      message,
+      messageIndex,
+      widgetIndex,
+      safeWidgetHtml
+    });
+    scheduleWidgetThreadSave(thread);
+    pushInteractiveWidgetUpdateToUi(thread.threadId, messageIndex, widgetIndex, safeWidgetHtml, options);
+    return safeWidgetHtml;
+  }
+
+  function reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, widgetIndex) {
+    commitPendingWidgetHtmlChanges();
+    const savedWidgetHtml = extractWidgetCardHtmlFromMessageHtml(message && message.html || "", widgetIndex);
+    if (!savedWidgetHtml) {
+      return;
+    }
+    const safeWidgetHtml = globalThis.CGQASanitize && typeof CGQASanitize.sanitizeMessageHtml === "function"
+      ? CGQASanitize.sanitizeMessageHtml(savedWidgetHtml)
+      : savedWidgetHtml;
+    if (safeWidgetHtml) {
+      pushInteractiveWidgetUpdateToUi(thread.threadId, messageIndex, widgetIndex, safeWidgetHtml, {
+        playing: false,
+        forcedPlayingControl: null
+      });
+    }
+  }
+
+  function stopActiveWidgetStream(options = {}) {
+    const stream = state.activeWidgetStream;
+    state.activeWidgetStream = null;
+    if (stream) {
+      if (stream.timerId) {
+        clearInterval(stream.timerId);
+        stream.timerId = 0;
+      }
+      if (stream.stepTimerId) {
+        clearTimeout(stream.stepTimerId);
+        stream.stepTimerId = 0;
+      }
+      if (stream.sampleTimerId) {
+        clearTimeout(stream.sampleTimerId);
+        stream.sampleTimerId = 0;
+      }
+      if (stream.sampleRafId && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(stream.sampleRafId);
+        stream.sampleRafId = 0;
+      }
+      if (typeof stream.disconnectObserver === "function") {
+        try {
+          stream.disconnectObserver();
+        } catch (_error) {
+          // Ignore observer disconnect errors.
+        }
+      }
+      if (options.pauseHost && stream.mode === "native" && stream.turn && stream.turn.isConnected
+        && provider && typeof provider.pauseInteractiveWidget === "function") {
+        try {
+          provider.pauseInteractiveWidget(stream.turn, {
+            widgetIndex: stream.widgetIndex,
+            widgetType: stream.widgetType
+          });
+        } catch (_error) {
+          // Ignore host pause errors during stream teardown.
+        }
+      }
+      if (options.restoreButtonUi && stream.mode === "step-driver" && stream.lastSafeWidgetHtml) {
+        pushInteractiveWidgetUpdateToUi(stream.threadId, stream.messageIndex, stream.widgetIndex, stream.lastSafeWidgetHtml, {
+          playing: false,
+          forcedPlayingControl: null
+        });
+      }
+      if (typeof stream.releaseLease === "function") {
+        try {
+          stream.releaseLease();
+        } catch (_error) {
+          // Ignore offscreen lease release errors.
+        }
+      }
+      if (stream.turn && stream.turn.isConnected && state.activeThreadId === stream.threadId && !options.skipWarm) {
+        touchActiveWidgetWarmLease(stream.turn);
+      }
+    }
+    if (options.persist) {
+      flushPendingWidgetThreadSave();
+    }
+  }
+
+  function startActiveWidgetStream(thread, message, messageIndex, widgetInfo, turn, streamOptions = {}) {
+    if (!canRun() || !provider || typeof provider.captureInteractiveWidgetSnapshot !== "function"
+      || !turn || !turn.isConnected || state.activeThreadId !== thread.threadId) {
+      return;
+    }
+    stopActiveWidgetStream({ persist: false, pauseHost: false, skipWarm: true });
+    const releaseLease = typeof provider.holdInteractiveWidgetMeasureHost === "function"
+      ? provider.holdInteractiveWidgetMeasureHost(turn)
+      : () => {};
+    const mode = streamOptions.mode === "step-driver" ? "step-driver" : "native";
+    const now = Date.now();
+    const forcedPlayingControl = mode === "step-driver" && Number.isInteger(streamOptions.playOptionIndex) && streamOptions.playOptionIndex >= 0
+      ? {
+        controlIndex: Number.isInteger(streamOptions.playControlIndex) ? streamOptions.playControlIndex : 0,
+        optionIndex: streamOptions.playOptionIndex,
+        label: "Pause"
+      }
+      : null;
+
+    const stream = {
+      mode,
+      threadId: thread.threadId,
+      thread,
+      message,
+      messageIndex,
+      widgetIndex: Number.isInteger(widgetInfo.widgetIndex) ? widgetInfo.widgetIndex : 0,
+      widgetType: String(widgetInfo.widgetType || ""),
+      turn,
+      releaseLease,
+      disconnectObserver: null,
+      lastKey: String(streamOptions.initialKey || ""),
+      initialStageHash: String(streamOptions.initialStageHash || ""),
+      lastSafeWidgetHtml: String(streamOptions.initialSafeWidgetHtml || ""),
+      playControlIndex: Number.isInteger(streamOptions.playControlIndex) ? streamOptions.playControlIndex : 0,
+      playOptionIndex: Number.isInteger(streamOptions.playOptionIndex) ? streamOptions.playOptionIndex : -1,
+      forcedPlayingControl,
+      sawStageAdvance: false,
+      stepCount: 0,
+      consecutiveMisses: 0,
+      lastSampleAt: 0,
+      lastChangeAt: now,
+      startedAt: now,
+      timerId: 0,
+      stepTimerId: 0,
+      sampleTimerId: 0,
+      sampleRafId: 0,
+      stepping: false
+    };
+    state.activeWidgetStream = stream;
+
+    const isStreamStillValid = () => {
+      return state.activeWidgetStream === stream
+        && canRun()
+        && !state.pendingResponse
+        && state.activeThreadId === stream.threadId
+        && getThread(stream.threadId) === stream.thread
+        && stream.thread.messages[stream.messageIndex] === stream.message
+        && stream.turn.isConnected;
+    };
+
+    if (mode === "step-driver") {
+      if (stream.lastSafeWidgetHtml && stream.forcedPlayingControl) {
+        pushInteractiveWidgetUpdateToUi(stream.threadId, stream.messageIndex, stream.widgetIndex, stream.lastSafeWidgetHtml, {
+          playing: true,
+          forcedPlayingControl: stream.forcedPlayingControl
+        });
+      }
+      const scheduleStepTick = (delayMs) => {
+        if (state.activeWidgetStream !== stream) {
+          return;
+        }
+        stream.stepTimerId = setTimeout(async () => {
+          stream.stepTimerId = 0;
+          if (!isStreamStillValid()) {
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+            return;
+          }
+          if (Date.now() - stream.startedAt > WIDGET_STREAM_MAX_DURATION_MS
+            || typeof provider.stepInteractiveWidget !== "function") {
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+            return;
+          }
+          if (stream.stepping) {
+            scheduleStepTick(WIDGET_STREAM_STEP_INTERVAL_MS);
+            return;
+          }
+          stream.stepping = true;
+          let stepRes = null;
+          try {
+            stepRes = await provider.stepInteractiveWidget(stream.turn, {
+              widgetIndex: stream.widgetIndex,
+              widgetType: stream.widgetType
+            }, {
+              rewindIfAtEnd: stream.stepCount === 0
+            });
+          } catch (_error) {
+            stepRes = null;
+          } finally {
+            stream.stepping = false;
+          }
+          if (!isStreamStillValid()) {
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+            return;
+          }
+          if (!stepRes || !stepRes.ok || !stepRes.widgetHtml) {
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+            return;
+          }
+          if (!stepRes.advanced) {
+            if (!stepRes.atEnd && stream.consecutiveMisses < 1) {
+              stream.consecutiveMisses += 1;
+              scheduleStepTick(250);
+              return;
+            }
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+            return;
+          }
+          const nextKey = `${stepRes.stageHash || ""}|${stepRes.controlFingerprint || ""}`;
+          stream.lastKey = nextKey;
+          stream.lastChangeAt = Date.now();
+          stream.stepCount += 1;
+          stream.consecutiveMisses = 0;
+          const finishedAtEnd = Boolean(stepRes.atEnd);
+          const safeHtml = applyInteractiveWidgetUpdate(stream.thread, stream.message, stream.messageIndex, stepRes.widgetIndex, stepRes.widgetHtml, {
+            playing: !finishedAtEnd,
+            forcedPlayingControl: finishedAtEnd ? null : stream.forcedPlayingControl
+          });
+          if (safeHtml) {
+            stream.lastSafeWidgetHtml = safeHtml;
+          }
+          if (finishedAtEnd) {
+            stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: false });
+            return;
+          }
+          scheduleStepTick(WIDGET_STREAM_STEP_INTERVAL_MS);
+        }, delayMs);
+      };
+      scheduleStepTick(streamOptions.initialStepDelayMs ?? 120);
+      return;
+    }
+
+    const sampleNativeFrame = () => {
+      if (!isStreamStillValid()) {
+        stopActiveWidgetStream({ persist: true, pauseHost: true });
+        return;
+      }
+      const nowTs = Date.now();
+      if (nowTs - stream.startedAt > WIDGET_STREAM_MAX_DURATION_MS) {
+        stopActiveWidgetStream({ persist: true, pauseHost: false });
+        return;
+      }
+      stream.lastSampleAt = nowTs;
+      let snap = null;
+      try {
+        snap = provider.captureInteractiveWidgetSnapshot(stream.turn, {
+          widgetIndex: stream.widgetIndex,
+          widgetType: stream.widgetType
+        });
+      } catch (_error) {
+        snap = null;
+      }
+      if (!snap || !snap.ok || !snap.widgetHtml) {
+        stopActiveWidgetStream({ persist: true, pauseHost: false });
+        return;
+      }
+      const nextKey = `${snap.stageHash || ""}|${snap.controlFingerprint || ""}`;
+      if (snap.stageHash && stream.initialStageHash && snap.stageHash !== stream.initialStageHash) {
+        stream.sawStageAdvance = true;
+      }
+      if (nextKey !== stream.lastKey) {
+        stream.lastKey = nextKey;
+        if (stream.sawStageAdvance) {
+          stream.lastChangeAt = nowTs;
+        }
+        const safeHtml = applyInteractiveWidgetUpdate(stream.thread, stream.message, stream.messageIndex, snap.widgetIndex, snap.widgetHtml, {
+          playing: Boolean(snap.playing),
+          forcedPlayingControl: null
+        });
+        if (safeHtml) {
+          stream.lastSafeWidgetHtml = safeHtml;
+        }
+      }
+      if (!snap.playing) {
+        stopActiveWidgetStream({ persist: true, pauseHost: false });
+        return;
+      }
+      const idleMs = nowTs - stream.lastChangeAt;
+      if (!stream.sawStageAdvance && idleMs >= WIDGET_STREAM_NATIVE_STALL_MS
+        && typeof provider.stepInteractiveWidget === "function"
+        && stream.playOptionIndex >= 0) {
+        // Host Play button stayed in Pause state without advancing the stage (e.g. unfocused tab or
+        // offscreen animation pause); hand off cleanly to plugin step-driver fallback.
+        if (typeof provider.pauseInteractiveWidget === "function") {
+          try {
+            provider.pauseInteractiveWidget(stream.turn, {
+              widgetIndex: stream.widgetIndex,
+              widgetType: stream.widgetType
+            });
+          } catch (_error) {
+            // Ignore pause error during handoff.
+          }
+        }
+        startActiveWidgetStream(
+          stream.thread,
+          stream.message,
+          stream.messageIndex,
+          { widgetIndex: stream.widgetIndex, widgetType: stream.widgetType },
+          stream.turn,
+          {
+            mode: "step-driver",
+            initialKey: stream.lastKey,
+            initialStageHash: snap.stageHash || stream.initialStageHash,
+            initialSafeWidgetHtml: stream.lastSafeWidgetHtml,
+            playControlIndex: stream.playControlIndex,
+            playOptionIndex: stream.playOptionIndex,
+            initialStepDelayMs: 60
+          }
+        );
+        return;
+      }
+      if (idleMs >= WIDGET_STREAM_MAX_IDLE_MS) {
+        stopActiveWidgetStream({ persist: true, pauseHost: true });
+        const settled = provider.captureInteractiveWidgetSnapshot(stream.turn, {
+          widgetIndex: stream.widgetIndex,
+          widgetType: stream.widgetType
+        });
+        if (settled && settled.ok && settled.widgetHtml) {
+          applyInteractiveWidgetUpdate(stream.thread, stream.message, stream.messageIndex, settled.widgetIndex, settled.widgetHtml, {
+            playing: false,
+            forcedPlayingControl: null
+          });
+        }
+      }
+    };
+
+    const scheduleMutationSample = () => {
+      if (state.activeWidgetStream !== stream || stream.sampleTimerId || stream.sampleRafId) {
+        return;
+      }
+      const elapsed = Date.now() - stream.lastSampleAt;
+      const runNow = () => {
+        stream.sampleTimerId = 0;
+        stream.sampleRafId = 0;
+        if (state.activeWidgetStream !== stream) {
+          return;
+        }
+        if (typeof requestAnimationFrame === "function") {
+          stream.sampleRafId = requestAnimationFrame(() => {
+            stream.sampleRafId = 0;
+            sampleNativeFrame();
+          });
+        } else {
+          sampleNativeFrame();
+        }
+      };
+      if (elapsed >= WIDGET_STREAM_FRAME_MIN_MS) {
+        runNow();
+      } else {
+        stream.sampleTimerId = setTimeout(runNow, WIDGET_STREAM_FRAME_MIN_MS - elapsed);
+      }
+    };
+
+    if (typeof provider.observeInteractiveWidgetMutations === "function") {
+      stream.disconnectObserver = provider.observeInteractiveWidgetMutations(
+        turn,
+        { widgetIndex: stream.widgetIndex, widgetType: stream.widgetType },
+        scheduleMutationSample
+      );
+    }
+    stream.timerId = setInterval(sampleNativeFrame, WIDGET_STREAM_HEARTBEAT_MS);
+  }
+
+  async function executeInteractAssistantWidget(threadId, messageIndex, widgetInfo = {}, controlAction = {}) {
+    if (!canRun()) {
+      return { ok: false, reason: "destroyed" };
+    }
+    const thread = getThread(threadId);
+    const message = thread && thread.messages && thread.messages[messageIndex];
+    if (!thread || !message || message.role !== "assistant" || message.status === "generating") {
+      return { ok: false, reason: "invalid-message" };
+    }
+    if (state.pendingResponse) {
+      notifyUser("正在生成回复，请稍后再操作交互演示。");
+      reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
+      return { ok: false, reason: "generating" };
+    }
+    if (!provider || typeof provider.interactInteractiveWidget !== "function") {
+      notifyUser("当前站点暂不支持面板内交互演示操作。");
+      reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
+      return { ok: false, reason: "unsupported" };
+    }
+
+    const activeStream = state.activeWidgetStream;
+    const clickedStepDriverPause = Boolean(
+      activeStream
+      && activeStream.mode === "step-driver"
+      && activeStream.threadId === threadId
+      && activeStream.messageIndex === messageIndex
+      && activeStream.widgetIndex === (Number(widgetInfo.widgetIndex) || 0)
+      && controlAction && controlAction.kind === "action"
+      && Number(controlAction.controlIndex) === activeStream.playControlIndex
+      && Number(controlAction.optionIndex) === activeStream.playOptionIndex
+    );
+    if (clickedStepDriverPause) {
+      stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
+      return { ok: true, playing: false };
+    }
+
+    stopActiveWidgetStream({ persist: false, pauseHost: false, skipWarm: true });
+
+    const cachedTurn = state.widgetMessageTurns.get(message);
+    let targetTurn = cachedTurn && cachedTurn.isConnected ? cachedTurn : null;
+    if (!targetTurn) {
+      const item = getMainChatItemForAssistantMessage(thread, messageIndex);
+      const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
+        || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
+        || findUniqueRefreshRecordBySavedProse(thread, message, item);
+      if (!record || !record.turn) {
+        notifyUser("未在当前主页面找到对应的原始交互演示，请先滚动加载主对话或重新获取。");
+        reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
+        return { ok: false, reason: "missing-turn" };
+      }
+      if (item) {
+        rememberMainChatAssistantRecord(item, record);
+      }
+      rememberMessageAssistantSignature(message, record);
+      targetTurn = record.turn;
+      state.widgetMessageTurns.set(message, targetTurn);
+    }
+
+    // Hold warm offscreen measure lease BEFORE invoking host interaction so there is
+    // ZERO display:none gap during Play start or across repeated slider/Step interactions.
+    const justWarmed = touchActiveWidgetWarmLease(targetTurn);
+
+    // On hidden turns, ChatGPT's native Play flips to Pause without auto-advancing offscreen,
+    // while native Step / slider updates immediately. Launch step-driver directly so Play is instant.
+    const playInfo = typeof provider.getInteractiveWidgetPlayInfo === "function"
+      ? provider.getInteractiveWidgetPlayInfo(targetTurn, widgetInfo, controlAction)
+      : null;
+    if (playInfo && playInfo.isHiddenTurn && playInfo.isPlayTrigger && playInfo.canStep
+      && typeof provider.stepInteractiveWidget === "function" && playInfo.playOptionIndex >= 0) {
+      const currentSnap = typeof provider.captureInteractiveWidgetSnapshot === "function"
+        ? provider.captureInteractiveWidgetSnapshot(targetTurn, {
+          widgetIndex: playInfo.widgetIndex,
+          widgetType: playInfo.widgetType
+        })
+        : null;
+      const baseSafeHtml = currentSnap && currentSnap.ok && currentSnap.widgetHtml
+        ? CGQASanitize.sanitizeMessageHtml(currentSnap.widgetHtml)
+        : CGQASanitize.sanitizeMessageHtml(extractWidgetCardHtmlFromMessageHtml(message.html || "", playInfo.widgetIndex));
+      if (baseSafeHtml) {
+        startActiveWidgetStream(
+          thread,
+          message,
+          messageIndex,
+          { widgetIndex: playInfo.widgetIndex, widgetType: playInfo.widgetType },
+          targetTurn,
+          {
+            mode: "step-driver",
+            initialKey: currentSnap ? `${currentSnap.stageHash || ""}|${currentSnap.controlFingerprint || ""}` : "",
+            initialStageHash: currentSnap ? currentSnap.stageHash || "" : "",
+            initialSafeWidgetHtml: baseSafeHtml,
+            playControlIndex: playInfo.playControlIndex,
+            playOptionIndex: playInfo.playOptionIndex,
+            initialStepDelayMs: justWarmed ? 160 : 60
+          }
+        );
+        return { ok: true, playing: true };
+      }
+    }
+
+    let result = null;
+    try {
+      result = await provider.interactInteractiveWidget(targetTurn, widgetInfo, controlAction, { justWarmed });
+    } catch (_error) {
+      result = null;
+    }
+    if (!canRun() || getThread(threadId) !== thread || thread.messages[messageIndex] !== message) {
+      return { ok: false, reason: "stale" };
+    }
+    if (!result || !result.ok || !result.widgetHtml) {
+      if (result && (result.reason === "missing-turn" || result.reason === "missing-widget")) {
+        state.widgetMessageTurns.delete(message);
+      }
+      reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
+      if (!result || result.reason !== "disabled") {
+        notifyUser("暂未能触发该交互演示控件，可点击上方「交互演示」在主页面展开操作。");
+      }
+      return { ok: false, reason: result && result.reason || "interact-failed" };
+    }
+
+    const safeWidgetHtml = applyInteractiveWidgetUpdate(thread, message, messageIndex, result.widgetIndex, result.widgetHtml, {
+      playing: Boolean(result.playing),
+      forcedPlayingControl: null
+    });
+
+    if (result.playing && state.activeThreadId === threadId) {
+      startActiveWidgetStream(
+        thread,
+        message,
+        messageIndex,
+        { widgetIndex: result.widgetIndex, widgetType: result.widgetType },
+        targetTurn,
+        {
+          mode: "native",
+          initialKey: `${result.stageHash || ""}|${result.controlFingerprint || ""}`,
+          initialStageHash: result.stageHash || "",
+          initialSafeWidgetHtml: safeWidgetHtml,
+          playControlIndex: result.playControlIndex,
+          playOptionIndex: result.playOptionIndex
+        }
+      );
+      return { ok: true, playing: true };
+    }
+
+    if (result.playTriggered && state.activeThreadId === threadId && !state.queuedWidgetInteract) {
+      // Give host an extra brief tick in case Play flips to Pause asynchronously;
+      // if native Play still refused to start (e.g. hidden/unfocused tab), seamlessly
+      // start step-driver auto-play fallback.
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      if (!canRun() || state.activeThreadId !== threadId || state.queuedWidgetInteract
+        || getThread(threadId) !== thread || thread.messages[messageIndex] !== message || !targetTurn.isConnected) {
+        return { ok: true, playing: false };
+      }
+      const probe = typeof provider.captureInteractiveWidgetSnapshot === "function"
+        ? provider.captureInteractiveWidgetSnapshot(targetTurn, { widgetIndex: result.widgetIndex, widgetType: result.widgetType })
+        : null;
+      if (probe && probe.ok && probe.playing && probe.widgetHtml) {
+        const probeSafe = applyInteractiveWidgetUpdate(thread, message, messageIndex, probe.widgetIndex, probe.widgetHtml, {
+          playing: true,
+          forcedPlayingControl: null
+        });
+        startActiveWidgetStream(
+          thread,
+          message,
+          messageIndex,
+          { widgetIndex: probe.widgetIndex, widgetType: probe.widgetType },
+          targetTurn,
+          {
+            mode: "native",
+            initialKey: `${probe.stageHash || ""}|${probe.controlFingerprint || ""}`,
+            initialStageHash: probe.stageHash || "",
+            initialSafeWidgetHtml: probeSafe || safeWidgetHtml,
+            playControlIndex: result.playControlIndex,
+            playOptionIndex: result.playOptionIndex
+          }
+        );
+        return { ok: true, playing: true };
+      }
+      if (typeof provider.stepInteractiveWidget === "function" && result.playOptionIndex >= 0) {
+        startActiveWidgetStream(
+          thread,
+          message,
+          messageIndex,
+          { widgetIndex: result.widgetIndex, widgetType: result.widgetType },
+          targetTurn,
+          {
+            mode: "step-driver",
+            initialKey: `${result.stageHash || ""}|${result.controlFingerprint || ""}`,
+            initialSafeWidgetHtml: safeWidgetHtml,
+            playControlIndex: result.playControlIndex,
+            playOptionIndex: result.playOptionIndex,
+            initialStepDelayMs: 60
+          }
+        );
+        return { ok: true, playing: true };
+      }
+    }
+
+    return { ok: true, playing: Boolean(result.playing) };
+  }
+
+  async function interactAssistantWidget(threadId, messageIndex, widgetInfo = {}, controlAction = {}) {
+    if (!canRun()) {
+      return { ok: false, reason: "destroyed" };
+    }
+    if (state.widgetInteractInFlight) {
+      state.queuedWidgetInteract = { threadId, messageIndex, widgetInfo, controlAction };
+      return { ok: true, queued: true };
+    }
+    state.widgetInteractInFlight = true;
+    let firstResult = null;
+    try {
+      firstResult = await executeInteractAssistantWidget(threadId, messageIndex, widgetInfo, controlAction);
+      while (state.queuedWidgetInteract && canRun()) {
+        const next = state.queuedWidgetInteract;
+        state.queuedWidgetInteract = null;
+        await executeInteractAssistantWidget(next.threadId, next.messageIndex, next.widgetInfo, next.controlAction);
+      }
+    } finally {
+      state.widgetInteractInFlight = false;
+      state.queuedWidgetInteract = null;
+    }
+    return firstResult || { ok: false };
+  }
+
   async function openAssistantWidget(threadId, messageIndex, widgetInfo = {}) {
     if (!canRun()) {
       return { ok: false };
@@ -3638,6 +4480,10 @@
       notifyUser("当前站点暂不支持交互演示展开。");
       return { ok: false };
     }
+
+    state.queuedWidgetInteract = null;
+    stopActiveWidgetStream({ persist: true, pauseHost: false, skipWarm: true });
+    releaseActiveWidgetWarmLease();
 
     const item = getMainChatItemForAssistantMessage(thread, messageIndex);
     const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))

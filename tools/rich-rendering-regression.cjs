@@ -749,6 +749,174 @@ async function verifyCodeDiagramLayout(page) {
   assert.equal(widgetUi.secondTextFamily, null, "unsafe SVG font-family must be stripped");
   assert.deepEqual(widgetUi.opened, [{ threadId: "widget-ui-test", messageIndex: 1, info: { widgetIndex: 0, widgetType: "QUICKSORT" } }]);
   console.log("PASS portable interactive widget card sanitization, SVG typography allowlist, and sidebar trigger");
+
+  // Verify declarative interactive widget controls sanitization, live controls rendering, copy exclusion,
+  // offline static fallback, and surgical in-place update without replacing the range slider node.
+  const widgetControlsRes = await page.evaluate(() => {
+    const rawHtml = `
+      <div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT">
+        <div class="cgqa-rich-widget-stage">
+          <svg viewBox="0 0 420 200" width="420" height="200" role="img" aria-label="BubbleSort">
+            <rect x="0" y="0" width="420" height="200" fill="rgb(255, 255, 255)"></rect>
+            <text x="210" y="100" font-size="14px" font-weight="600" font-family="sans-serif" fill="rgb(13, 13, 13)">Step 1</text>
+          </svg>
+        </div>
+        <div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">Swap</p></div>
+        <div class="cgqa-rich-widget-controls">
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="slider" data-cgqa-control-index="0" data-cgqa-control-label="Sorting step" data-cgqa-control-value="1" data-cgqa-control-min="1" data-cgqa-control-max="21" data-cgqa-control-step="1"><input type="range" value="99"></div>
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="radiogroup" data-cgqa-control-index="0" data-cgqa-control-label="Input">
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="0" data-cgqa-option-label="Mixed" data-cgqa-option-selected="true"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="1" data-cgqa-option-label="Sorted"></span>
+          </div>
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="actions" data-cgqa-control-index="0" data-cgqa-control-label="Bubble sort actions">
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="0" data-cgqa-option-label="Shuffle"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="1" data-cgqa-option-label="Play"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="2" data-cgqa-option-label="Step"></span>
+          </div>
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="evil" data-cgqa-control-index="99" data-cgqa-control-min="NaN" data-cgqa-control-step="-5"><button onclick="alert(1)">Hack</button></div>
+        </div>
+        <div class="cgqa-rich-widget-meta"><span class="cgqa-rich-widget-summary">Sorting step: 1</span></div>
+      </div>
+      <div class="plain-div" data-cgqa-control-kind="slider" data-cgqa-control-value="42">Plain</div>`;
+
+    const clean = CGQASanitize.sanitizeMessageHtml(rawHtml);
+    const idempotent = CGQASanitize.sanitizeMessageHtml(clean) === clean;
+    const probe = document.createElement("div");
+    probe.innerHTML = clean;
+    const sanitizedCheck = {
+      idempotent,
+      hasRawInputOrButton: Boolean(probe.querySelector("input, button")),
+      plainDivSmuggledAttr: probe.querySelector("div:last-child")?.getAttribute("data-cgqa-control-kind"),
+      evilKindAttr: probe.querySelectorAll(".cgqa-rich-widget-control")[3]?.getAttribute("data-cgqa-control-kind"),
+      evilMinAttr: probe.querySelectorAll(".cgqa-rich-widget-control")[3]?.getAttribute("data-cgqa-control-min"),
+      evilStepAttr: probe.querySelectorAll(".cgqa-rich-widget-control")[3]?.getAttribute("data-cgqa-control-step"),
+      cleanTextContainsShuffle: probe.textContent.includes("Shuffle")
+    };
+
+    // Offline sidebar (no onInteractWidget) must NOT render live controls and must keep meta summary visible
+    const offlineSidebar = CGQASidebar.buildSidebar({ getAssistantLabel: () => "ChatGPT" });
+    offlineSidebar.render({
+      threadId: "offline-widget",
+      displayIndex: 1,
+      quoteText: "q",
+      messages: [
+        { role: "user", content: "q", status: "completed" },
+        { role: "assistant", content: "Swap", contentFormat: "html", html: clean, status: "completed" }
+      ]
+    });
+    const offlineHasLiveControls = Boolean(document.querySelector(".cgqa-widget-live-controls"));
+    const offlineMetaDisplay = getComputedStyle(document.querySelector(".cgqa-rich-widget-meta")).display;
+    offlineSidebar.destroy();
+
+    // Live sidebar (with onInteractWidget) must render range, radios, action buttons and update in-place
+    const actions = [];
+    const liveSidebar = CGQASidebar.buildSidebar({
+      getAssistantLabel: () => "ChatGPT",
+      onOpenInteractiveWidget() {},
+      onInteractWidget(threadId, messageIndex, widgetInfo, controlAction) {
+        actions.push({ threadId, messageIndex, widgetInfo, controlAction });
+      }
+    });
+    liveSidebar.render({
+      threadId: "live-widget",
+      displayIndex: 1,
+      quoteText: "q",
+      messages: [
+        { role: "user", content: "q", status: "completed" },
+        { role: "assistant", content: "Swap", contentFormat: "html", html: clean, status: "completed" }
+      ]
+    });
+
+    const card = document.querySelector(".cgqa-rich-widget");
+    const rangeBefore = card.querySelector(".cgqa-widget-range");
+    const liveMetaDisplay = getComputedStyle(card.querySelector(".cgqa-rich-widget-meta")).display;
+    card.querySelectorAll(".cgqa-widget-radio-btn")[1].click();
+    card.querySelectorAll(".cgqa-widget-action-btn")[2].click();
+    rangeBefore.value = "7";
+    rangeBefore.dispatchEvent(new Event("change", { bubbles: true }));
+
+    // Surgical update: update stage to Step 7, flip Play -> Pause, verify exact same range DOM node is preserved!
+    const nextWidgetHtml = `
+      <div class="cgqa-rich-card cgqa-rich-widget" data-cgqa-widget-index="0" data-cgqa-widget-type="BUBBLE_SORT">
+        <div class="cgqa-rich-widget-stage">
+          <svg viewBox="0 0 420 200" width="420" height="200" role="img" aria-label="BubbleSort">
+            <rect x="0" y="0" width="420" height="200" fill="rgb(255, 255, 255)"></rect>
+            <text x="210" y="100" font-size="14px" font-weight="600" font-family="sans-serif" fill="rgb(13, 13, 13)">Step 7</text>
+          </svg>
+        </div>
+        <div class="cgqa-rich-widget-caption"><p class="cgqa-rich-text">Step 7 Caption</p></div>
+        <div class="cgqa-rich-widget-controls">
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="slider" data-cgqa-control-index="0" data-cgqa-control-label="Sorting step" data-cgqa-control-value="7" data-cgqa-control-min="1" data-cgqa-control-max="21" data-cgqa-control-step="1"></div>
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="radiogroup" data-cgqa-control-index="0" data-cgqa-control-label="Input">
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="0" data-cgqa-option-label="Mixed"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="1" data-cgqa-option-label="Sorted" data-cgqa-option-selected="true"></span>
+          </div>
+          <div class="cgqa-rich-widget-control" data-cgqa-control-kind="actions" data-cgqa-control-index="0" data-cgqa-control-label="Bubble sort actions">
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="0" data-cgqa-option-label="Shuffle"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="1" data-cgqa-option-label="Pause" data-cgqa-option-playing="true"></span>
+            <span class="cgqa-rich-widget-option" data-cgqa-option-index="2" data-cgqa-option-label="Step"></span>
+          </div>
+        </div>
+        <div class="cgqa-rich-widget-meta"><span class="cgqa-rich-widget-summary">Sorting step: 7</span></div>
+      </div>`;
+    const patched = liveSidebar.updateInteractiveWidget("live-widget", 1, 0, nextWidgetHtml, { playing: true });
+    const rangeAfter = card.querySelector(".cgqa-widget-range");
+    const playBtnAfter = card.querySelectorAll(".cgqa-widget-action-btn")[1];
+    const copiedTextCheck = (() => {
+      const htmlBody = card.closest(".cgqa-message-html");
+      const hiddenNodes = [...htmlBody.querySelectorAll(".cgqa-code-header, .cgqa-rich-widget-header, .cgqa-widget-live-controls")];
+      hiddenNodes.forEach((n) => { n.hidden = true; });
+      const text = htmlBody.innerText;
+      hiddenNodes.forEach((n) => { n.hidden = false; });
+      return text;
+    })();
+    const result = {
+      sanitizedCheck,
+      offlineHasLiveControls,
+      offlineMetaDisplay,
+      liveMetaDisplay,
+      hasLiveControlsClass: card.classList.contains("has-live-controls"),
+      actions,
+      patched,
+      sameRangeElement: rangeBefore === rangeAfter,
+      rangeValueAfter: rangeAfter.value,
+      numValueAfter: card.querySelector(".cgqa-widget-number-input").value,
+      stageTextAfter: card.querySelector(".cgqa-rich-widget-stage svg text").textContent,
+      playBtnLabel: playBtnAfter.textContent,
+      playBtnPlayingClass: playBtnAfter.classList.contains("is-playing"),
+      copiedHasShuffle: copiedTextCheck.includes("Shuffle")
+    };
+    liveSidebar.destroy();
+    return result;
+  });
+
+  assert.equal(widgetControlsRes.sanitizedCheck.idempotent, true, "sanitized widget controls HTML must be idempotent");
+  assert.equal(widgetControlsRes.sanitizedCheck.hasRawInputOrButton, false, "raw <input> and <button> must never survive sanitization");
+  assert.equal(widgetControlsRes.sanitizedCheck.plainDivSmuggledAttr, null, "non-widget divs must not carry data-cgqa-control-* attributes");
+  assert.equal(widgetControlsRes.sanitizedCheck.evilKindAttr, null, "invalid control kind must be stripped");
+  assert.equal(widgetControlsRes.sanitizedCheck.evilMinAttr, null, "non-numeric min must be stripped");
+  assert.equal(widgetControlsRes.sanitizedCheck.evilStepAttr, null, "non-positive step must be stripped");
+  assert.equal(widgetControlsRes.sanitizedCheck.cleanTextContainsShuffle, false, "declarative controls must not leak button text into textContent");
+  assert.equal(widgetControlsRes.offlineHasLiveControls, false, "offline sidebar must not mount live widget controls");
+  assert.notEqual(widgetControlsRes.offlineMetaDisplay, "none", "offline sidebar must keep static summary pill visible");
+  assert.equal(widgetControlsRes.liveMetaDisplay, "none", "live sidebar with controls must hide redundant static summary pill");
+  assert.equal(widgetControlsRes.hasLiveControlsClass, true);
+  assert.equal(widgetControlsRes.actions.length, 3);
+  assert.equal(widgetControlsRes.actions[0].controlAction.kind, "radio");
+  assert.equal(widgetControlsRes.actions[0].controlAction.optionLabel, "Sorted");
+  assert.equal(widgetControlsRes.actions[1].controlAction.kind, "action");
+  assert.equal(widgetControlsRes.actions[1].controlAction.optionLabel, "Step");
+  assert.equal(widgetControlsRes.actions[2].controlAction.kind, "slider");
+  assert.equal(widgetControlsRes.actions[2].controlAction.value, "7");
+  assert.equal(widgetControlsRes.patched, true);
+  assert.equal(widgetControlsRes.sameRangeElement, true, "updateInteractiveWidget must patch controls in-place without recreating range input");
+  assert.equal(widgetControlsRes.rangeValueAfter, "7");
+  assert.equal(widgetControlsRes.numValueAfter, "7");
+  assert.equal(widgetControlsRes.stageTextAfter, "Step 7");
+  assert.equal(widgetControlsRes.playBtnLabel, "Pause");
+  assert.equal(widgetControlsRes.playBtnPlayingClass, true);
+  assert.equal(widgetControlsRes.copiedHasShuffle, false, "copyable message text must exclude live widget controls");
+  console.log("PASS declarative widget control sanitization, offline fallback, live controls, and surgical in-place update");
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

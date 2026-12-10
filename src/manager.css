@@ -827,6 +827,10 @@ button {
   margin-top: 4px;
 }
 
+.message-html .cgqa-rich-widget-controls {
+  display: none;
+}
+
 .message-html .cgqa-rich-widget-meta {
   display: flex;
   align-items: center;

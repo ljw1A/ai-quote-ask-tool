@@ -86,6 +86,16 @@
         widgetType: widgetInfo.widgetType
       });
     },
+    onInteractWidget: (threadId, messageIndex, widgetInfo = {}, controlAction = {}) => {
+      sendAction({
+        kind: "interactWidget",
+        threadId,
+        messageIndex,
+        widgetIndex: widgetInfo.widgetIndex,
+        widgetType: widgetInfo.widgetType,
+        controlAction
+      });
+    },
     onDeleteThread: () => {
       const threadId = state.snapshot && state.snapshot.activeThreadId || "";
       if (threadId) {
@@ -423,6 +433,16 @@
     }
     if (payload.kind === "streamUpdate") {
       sidebar.updateStreamingMessage(payload.threadId, payload.messageIndex, payload.update);
+      return;
+    }
+    if (payload.kind === "widgetUpdate") {
+      if (typeof sidebar.updateInteractiveWidget === "function") {
+        sidebar.updateInteractiveWidget(payload.threadId, payload.messageIndex, payload.widgetIndex, payload.widgetHtml, {
+          sanitized: true,
+          playing: Boolean(payload.playing),
+          forcedPlayingControl: payload.forcedPlayingControl || null
+        });
+      }
       return;
     }
     if (payload.kind === "toast" && payload.message) {

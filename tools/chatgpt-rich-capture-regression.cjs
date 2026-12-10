@@ -1889,6 +1889,218 @@ async function run() {
     assert.equal(katexAndIoCase.hydratedLeaksLatex, false, "KaTeX .katex-mathml inside active stage must be skipped");
     assert.ok(Number(katexAndIoCase.svgWidthAttr) >= 400, "emitted SVG must carry explicit natural width to prevent upscaling");
     console.log("PASS KaTeX annotation/tiny-stub rejection, natural SVG width, and IntersectionObserver hidden-turn Bubble Sort hydration");
+
+    // Interactive widget remote control driver (control extraction, button/radio/play/pause, and 3-tier slider control)
+    const remoteControlCase = await page.evaluate(async () => {
+      document.querySelector("#fixture").innerHTML = `
+        <div id="turn-live-controls" data-chatgpt-search-message-ids="ctrl-1" class="cgqa-main-turn-hidden">
+          <div data-chatgpt-selection-message-id="ctrl-1">
+            <div data-markdown-text-style="assistant-message">
+              <h2>排序过程演示</h2>
+              <div data-client-defined-widget="learning_block">
+                <div id="live-ctrl-block" data-learning-block="true" data-conversation-component="learning" data-conversation-learning-type="BUBBLE_SORT" style="width:474px;background:#fff;border-radius:24px;">
+                  <div class="learning-block-wide-playback" style="position:relative;width:473px;padding:20px;box-sizing:border-box;background:rgb(255,255,255);">
+                    <div id="live-ctrl-stage" role="img" data-sort-bar-visualization="true" style="width:425px;height:140px;">
+                      <div id="live-ctrl-headline" style="font-size:12px;font-weight:600;color:rgb(13,13,13);">Mode: Mixed | Step 1</div>
+                      <div id="live-ctrl-bar" style="width:48px;height:48px;margin-top:12px;border:2px solid rgb(2,133,255);border-radius:6px 6px 0 0;background:color(srgb 0.00784314 0.521569 1 / 0.18);">1</div>
+                    </div>
+                  </div>
+                  <div class="caption-panel">
+                    <div class="caption-text"><span id="live-ctrl-caption" data-learning-block-caption-line="">Step 1 caption</span></div>
+                  </div>
+                  <div class="control-panel">
+                    <div data-input-selector-group="true">
+                      <div>
+                        <div data-input-selector-variable="true">Input</div>
+                        <div role="radiogroup">
+                          <button id="ctrl-radio-mixed" type="button" role="radio" aria-checked="true">Mixed</button>
+                          <button id="ctrl-radio-sorted" type="button" role="radio" aria-checked="false">Sorted</button>
+                        </div>
+                      </div>
+                      <div>
+                        <div data-input-selector-variable="true">Sorting step</div>
+                        <div><input id="ctrl-step-input" type="text" aria-label="Sorting step" value="1"></div>
+                        <div>
+                          <span id="ctrl-slider-track" data-input-selector-slider="true" style="display:block;width:200px;height:20px;position:relative;">
+                            <span id="ctrl-slider-thumb" role="slider" aria-label="Sorting step" aria-valuemin="1" aria-valuemax="10" aria-valuenow="1" style="display:block;width:20px;height:20px;"></span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div role="group" aria-label="Bubble sort actions">
+                      <button id="ctrl-btn-shuffle" type="button">Shuffle</button>
+                      <button id="ctrl-btn-play" type="button">Play</button>
+                      <button id="ctrl-btn-step" type="button">Step</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+      const turn = document.getElementById("turn-live-controls");
+      const headline = document.getElementById("live-ctrl-headline");
+      const bar = document.getElementById("live-ctrl-bar");
+      const caption = document.getElementById("live-ctrl-caption");
+      const input = document.getElementById("ctrl-step-input");
+      const track = document.getElementById("ctrl-slider-track");
+      const thumb = document.getElementById("ctrl-slider-thumb");
+      const btnShuffle = document.getElementById("ctrl-btn-shuffle");
+      const btnPlay = document.getElementById("ctrl-btn-play");
+      const btnStep = document.getElementById("ctrl-btn-step");
+      const radioMixed = document.getElementById("ctrl-radio-mixed");
+      const radioSorted = document.getElementById("ctrl-radio-sorted");
+
+      let mode = "Mixed";
+      let step = 1;
+      let playing = false;
+      let sliderMode = "input"; // "input" -> "keyboard" -> "pointer"
+      let inputSawFocusIn = false;
+
+      const syncUi = () => {
+        headline.textContent = `Mode: ${mode} | Step ${step}`;
+        bar.textContent = String(step);
+        bar.style.height = `${24 + step * 10}px`;
+        caption.textContent = `Step ${step} caption`;
+        input.value = String(step);
+        thumb.setAttribute("aria-valuenow", String(step));
+        btnPlay.textContent = playing ? "Pause" : "Play";
+        radioMixed.setAttribute("aria-checked", mode === "Mixed" ? "true" : "false");
+        radioSorted.setAttribute("aria-checked", mode === "Sorted" ? "true" : "false");
+      };
+
+      radioMixed.addEventListener("click", () => { mode = "Mixed"; syncUi(); });
+      radioSorted.addEventListener("click", () => { mode = "Sorted"; syncUi(); });
+      btnShuffle.addEventListener("click", () => { step = 1; syncUi(); });
+      btnStep.addEventListener("click", () => { step = Math.min(10, step + 1); syncUi(); });
+      btnPlay.addEventListener("click", () => { playing = !playing; syncUi(); });
+
+      input.addEventListener("focusin", () => { inputSawFocusIn = true; });
+      input.addEventListener("change", () => {
+        if (sliderMode !== "input") return;
+        const parsed = Number(input.value);
+        if (Number.isFinite(parsed)) {
+          step = Math.max(1, Math.min(10, Math.round(parsed)));
+          syncUi();
+        }
+      });
+      thumb.addEventListener("keydown", (e) => {
+        if (sliderMode !== "keyboard") return;
+        if (e.key === "ArrowRight") step = Math.min(10, step + 1);
+        else if (e.key === "ArrowLeft") step = Math.max(1, step - 1);
+        else if (e.key === "Home") step = 1;
+        else if (e.key === "End") step = 10;
+        syncUi();
+      });
+      track.addEventListener("pointerdown", (e) => {
+        if (sliderMode !== "pointer") return;
+        // Real Radix UI calls setPointerCapture(e.pointerId) which throws on synthetic PointerEvent unless guarded!
+        track.setPointerCapture(e.pointerId);
+        const rect = track.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - (rect.left + 10)) / Math.max(1, rect.width - 20)));
+        step = Math.max(1, Math.min(10, Math.round(1 + ratio * 9)));
+        syncUi();
+      });
+
+      const initialRec = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })
+        .find((r) => r.turn === turn);
+      const initialClean = CGQASanitize.sanitizeMessageHtml(initialRec?.html || "");
+      const initialBox = document.createElement("div");
+      initialBox.innerHTML = initialClean;
+      const initialControls = [...initialBox.querySelectorAll(".cgqa-rich-widget-control")].map((el) => ({
+        kind: el.getAttribute("data-cgqa-control-kind"),
+        label: el.getAttribute("data-cgqa-control-label") || "",
+        value: el.getAttribute("data-cgqa-control-value") || "",
+        min: el.getAttribute("data-cgqa-control-min") || "",
+        max: el.getAttribute("data-cgqa-control-max") || "",
+        options: [...el.querySelectorAll(".cgqa-rich-widget-option")].map((o) => ({
+          label: o.getAttribute("data-cgqa-option-label"),
+          selected: o.getAttribute("data-cgqa-option-selected") === "true"
+        }))
+      }));
+
+      // 1. Click Step button
+      const afterStep = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "action", controlIndex: 0, optionIndex: 2, optionLabel: "Step" });
+      // 2. Click Sorted radio
+      const afterRadio = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "radio", controlIndex: 0, optionIndex: 1, optionLabel: "Sorted" });
+      // 3. Tier 1 slider (controlled input)
+      const afterTier1 = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "slider", controlIndex: 0, value: "6" });
+      // 4. Tier 2 slider (Radix keyboard)
+      sliderMode = "keyboard";
+      const afterTier2 = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "slider", controlIndex: 0, value: "9" });
+      // 5. Tier 3 slider (guarded pointerdown with setPointerCapture)
+      sliderMode = "pointer";
+      const afterTier3 = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "slider", controlIndex: 0, value: "3" });
+      // 6. Play -> Pause -> pauseInteractiveWidget
+      const afterPlay = await CGQAChatGPTDom.interactInteractiveWidget(turn, { widgetIndex: 0 }, { kind: "action", controlIndex: 0, optionIndex: 1, optionLabel: "Play" });
+      const pausedOk = CGQAChatGPTDom.pauseInteractiveWidget(turn, { widgetIndex: 0 });
+      const afterPauseSnap = CGQAChatGPTDom.captureInteractiveWidgetSnapshot(turn, { widgetIndex: 0 });
+      // 7. stepInteractiveWidget (including async 90ms delayed commit like real ChatGPT DIL runner) & observeInteractiveWidgetMutations
+      let obsHits = 0;
+      const stopObs = CGQAChatGPTDom.observeInteractiveWidgetMutations(turn, { widgetIndex: 0 }, () => { obsHits += 1; });
+      const stepRes = await CGQAChatGPTDom.stepInteractiveWidget(turn, { widgetIndex: 0 });
+      stopObs();
+      const obsBeforeAfterStop = obsHits;
+      // Simulate real ChatGPT async 90ms delayed Step response (longer than 1 rAF!)
+      let asyncDelayActive = true;
+      btnStep.addEventListener("click", (event) => {
+        if (!asyncDelayActive) return;
+        event.stopImmediatePropagation();
+        setTimeout(() => {
+          step = Math.min(10, step + 1);
+          syncUi();
+        }, 90);
+      }, true);
+      const asyncStepRes = await CGQAChatGPTDom.stepInteractiveWidget(turn, { widgetIndex: 0 });
+      asyncDelayActive = false;
+
+      return {
+        initialControls,
+        initialTextLeaksShuffle: initialBox.textContent.includes("Shuffle"),
+        afterStepOk: afterStep.ok,
+        afterStepHtml: afterStep.widgetHtml,
+        afterRadioHtml: afterRadio.widgetHtml,
+        inputSawFocusIn,
+        afterTier1Html: afterTier1.widgetHtml,
+        afterTier2Html: afterTier2.widgetHtml,
+        afterTier3Html: afterTier3.widgetHtml,
+        afterPlayPlaying: afterPlay.playing,
+        afterPlayHasPause: afterPlay.widgetHtml.includes('data-cgqa-option-label="Pause"') && afterPlay.widgetHtml.includes('data-cgqa-option-playing="true"'),
+        pausedOk,
+        afterPausePlaying: afterPauseSnap.playing,
+        stepAdvanced: Boolean(stepRes && stepRes.ok && stepRes.advanced && stepRes.widgetHtml.includes("Step 4")),
+        asyncStepAdvanced: Boolean(asyncStepRes && asyncStepRes.ok && asyncStepRes.advanced && asyncStepRes.widgetHtml.includes("Step 5")),
+        obsFired: obsBeforeAfterStop > 0,
+        obsStoppedCleanly: obsHits === obsBeforeAfterStop,
+        hiddenTurnCleanedUp: !turn.classList.contains("cgqa-offscreen-measure-host")
+      };
+    });
+
+    assert.equal(remoteControlCase.initialControls.length, 3, "must extract radiogroup, slider, and actions controls");
+    assert.equal(remoteControlCase.initialControls[0].kind, "radiogroup");
+    assert.equal(remoteControlCase.initialControls[1].kind, "slider");
+    assert.equal(remoteControlCase.initialControls[1].min, "1");
+    assert.equal(remoteControlCase.initialControls[1].max, "10");
+    assert.equal(remoteControlCase.initialControls[2].kind, "actions");
+    assert.equal(remoteControlCase.initialTextLeaksShuffle, false, "control descriptors must not leak action labels into textContent");
+    assert.equal(remoteControlCase.afterStepOk, true);
+    assert.ok(remoteControlCase.afterStepHtml.includes("Step 2"), "clicking Step on hidden turn must advance stage SVG");
+    assert.ok(remoteControlCase.afterRadioHtml.includes("Mode: Sorted"), "clicking Sorted radio must update widget stage");
+    assert.equal(remoteControlCase.inputSawFocusIn, true, "Tier 1 controlled input driver must fire synthetic focusin without stealing focus");
+    assert.ok(remoteControlCase.afterTier1Html.includes("Step 6"), "Tier 1 controlled input must set slider to step 6");
+    assert.ok(remoteControlCase.afterTier2Html.includes("Step 9"), "Tier 2 Radix slider keyboard fallback must advance to step 9");
+    assert.ok(remoteControlCase.afterTier3Html.includes("Step 3"), "Tier 3 guarded pointer track fallback must set slider to step 3 without setPointerCapture error");
+    assert.equal(remoteControlCase.afterPlayPlaying, true, "clicking Play must report playing: true");
+    assert.equal(remoteControlCase.afterPlayHasPause, true, "playing state must emit Pause playing option");
+    assert.equal(remoteControlCase.pausedOk, true, "pauseInteractiveWidget must pause active widget");
+    assert.equal(remoteControlCase.afterPausePlaying, false, "widget must report playing: false after pauseInteractiveWidget");
+    assert.equal(remoteControlCase.stepAdvanced, true, "stepInteractiveWidget must advance Bubble Sort cleanly");
+    assert.equal(remoteControlCase.asyncStepAdvanced, true, "stepInteractiveWidget must wait for async 90ms delayed Step DOM commits instead of aborting after 1 rAF");
+    assert.equal(remoteControlCase.obsFired, true, "observeInteractiveWidgetMutations must observe stage updates");
+    assert.equal(remoteControlCase.obsStoppedCleanly, true, "observeInteractiveWidgetMutations cleanup must disconnect observer");
+    assert.equal(remoteControlCase.hiddenTurnCleanedUp, true, "offscreen measure host class must be cleaned up after interactions");
+    console.log("PASS learning_block remote control extraction, button/radio/play/pause, async 90ms step/observer helpers, and 3-tier slider driver on hidden turn");
   } finally {
     await browser.close();
   }

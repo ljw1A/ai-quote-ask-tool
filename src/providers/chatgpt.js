@@ -75,6 +75,13 @@
       hasInteractiveWidgets: CGQAChatGPTDom.hasInteractiveWidgets,
       hydrateInteractiveWidgets: CGQAChatGPTDom.hydrateInteractiveWidgets,
       openInteractiveWidget: CGQAChatGPTDom.openInteractiveWidget,
+      interactInteractiveWidget: CGQAChatGPTDom.interactInteractiveWidget,
+      getInteractiveWidgetPlayInfo: CGQAChatGPTDom.getInteractiveWidgetPlayInfo,
+      stepInteractiveWidget: CGQAChatGPTDom.stepInteractiveWidget,
+      observeInteractiveWidgetMutations: CGQAChatGPTDom.observeInteractiveWidgetMutations,
+      captureInteractiveWidgetSnapshot: CGQAChatGPTDom.captureInteractiveWidgetSnapshot,
+      holdInteractiveWidgetMeasureHost: CGQAChatGPTDom.holdInteractiveWidgetMeasureHost,
+      pauseInteractiveWidget: CGQAChatGPTDom.pauseInteractiveWidget,
       closeInteractiveWidgetSpotlight: CGQAChatGPTDom.closeInteractiveWidgetSpotlight,
       getScrollContainer: CGQAChatGPTDom.getScrollContainer,
       submitPrompt: CGQAChatGPTDom.submitPrompt
