@@ -45,6 +45,7 @@
       id: PROVIDER_ID,
       label: PROVIDER_LABEL,
       matchesLocation,
+      matchesHost: (locationObject = location) => isChatGPTHost(locationObject.hostname),
       getConversationId: CGQAChatGPTDom.getConversationId,
       getConversationMeta,
       validateSelection: CGQAChatGPTDom.validateSelection,
@@ -64,13 +65,13 @@
       getAllTurnRecords: CGQAChatGPTDom.getAllTurnRecords,
       getAssistantMessageRecords: CGQAChatGPTDom.getAssistantMessageRecords,
       syncHiddenMainTurns: CGQAChatGPTDom.syncHiddenMainTurns,
-      syncKnownHiddenMainTurns: CGQAChatGPTDom.syncKnownHiddenMainTurns,
       setMainComposerHidden: CGQAChatGPTDom.setMainComposerHidden,
       setNativeGenerationControlsHidden: CGQAChatGPTDom.setNativeGenerationControlsHidden,
       syncPendingResponseState: CGQAChatGPTDom.syncPendingResponseState,
       isResponseGenerating: CGQAChatGPTDom.isResponseGenerating,
       stopGeneration: CGQAChatGPTDom.stopGeneration,
       completePendingResponse: CGQAChatGPTDom.completePendingResponse,
+      resolveCitationLinks: CGQAChatGPTDom.resolveCitationLinks,
       getScrollContainer: CGQAChatGPTDom.getScrollContainer,
       submitPrompt: CGQAChatGPTDom.submitPrompt
     };

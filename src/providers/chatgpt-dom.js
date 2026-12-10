@@ -6,10 +6,11 @@
   const HIDDEN_TURN_CLASS = "cgqa-main-turn-hidden";
   const HIDDEN_COMPOSER_CLASS = "cgqa-composer-hidden";
   const HIDDEN_NATIVE_CONTROL_CLASS = "cgqa-native-control-hidden";
+  const HIDDEN_THOUGHT_CONTROL_CLASS = "cgqa-thought-control-hidden";
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
   const ATTACHED_SELECTION_GROUP_CLASS = "cgqa-selection-button-group";
   const OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS = 900;
-  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-selection-menu, .cgqa-dock-menu, .cgqa-toast";
+  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-toast";
   const CONVERSATION_TURN_SELECTOR = "[data-testid^='conversation-turn-']";
   const TURN_ROLE_SELECTOR = "[data-turn='assistant'], [data-turn='user']";
   const MESSAGE_ROLE_SELECTOR = "[data-message-author-role='assistant'], [data-message-author-role='user']";
@@ -33,12 +34,37 @@
   const CITATION_TRIGGER_SELECTOR = "[data-d-component='popover-trigger']";
   const CITATION_BADGE_SELECTOR = "[data-d-component='badge']";
   const CITATION_POPOVER_SELECTOR = "[data-d-component='popover-content'], [role='tooltip'], [role='dialog'], [popover]";
+  const CITATION_POPOVER_WRAPPER_SELECTOR = `${CITATION_POPOVER_SELECTOR}, [data-radix-popper-content-wrapper], [data-side], [data-state='open']`;
+  const CITATION_PROBE_HOST_CLASS = "cgqa-citation-probe-host";
+  const CITATION_PROBING_CLASS = "cgqa-citation-probing";
+  const PROSE_INLINE_HOST_SELECTOR = "p, li, dd, dt, td, th, blockquote, h1, h2, h3, h4, h5, h6, [data-d-component='text']";
+  const CITATION_FORBIDDEN_DESCENDANT_SELECTOR = "p, h1, h2, h3, h4, h5, h6, ul, ol, pre, table, blockquote, details, figure, canvas, math, .katex, .cm-editor, [data-d-component='code-block'], [data-d-component='codeblock']";
+  const EXPLICIT_CITATION_SELECTOR = `${WEB_CITATION_SELECTOR}, [data-testid*='citation' i], [data-d-component*='citation' i]`;
+  const CITATION_CANDIDATE_SELECTOR = [
+    EXPLICIT_CITATION_SELECTOR,
+    CITATION_TRIGGER_SELECTOR,
+    CITATION_BADGE_SELECTOR,
+    "[data-d-inline]",
+    "a[href]",
+    "button",
+    "[role='button']",
+    "[aria-haspopup]",
+    "[aria-controls]",
+    "[aria-describedby]",
+    "[popovertarget]",
+    "[data-state]",
+    "span[data-d-component='box']",
+    "p span, p div, li span, li div, td span, td div, th span, th div, dd span, dd div, blockquote span, blockquote div, [data-d-component='text'] span, [data-d-component='text'] div, div span"
+  ].join(", ");
+  const INLINE_PHRASING_SELECTOR = "span, a, em, strong, b, i, small, sub, sup, code, label, mark";
   const imageSnapshots = new WeakMap();
+  const activeCitationChecks = new Set();
   const THOUGHT_SECTION_SELECTOR = "[data-testid*='thinking' i], [data-testid*='reasoning' i], [data-testid*='thought' i]";
   const STRUCTURED_BODY_SELECTOR = ["text", "title", "box", "row", "grid", "list", "table", "blockquote"]
     .map((component) => `[data-d-component='${component}']`).join(",");
   const RICH_COMPONENT_CLASSES = { box: "card", row: "row", grid: "grid", list: "list", title: "title", text: "text" };
   const BODY_SEED_SELECTOR = `${BODY_BLOCK_SELECTOR}, ${STRUCTURED_BODY_SELECTOR}, ${CODE_BLOCK_SHELL_SELECTOR}, details, figure, dl, math, .katex, ${MEDIA_SELECTOR}`;
+  const USER_TURN_NODE_SELECTOR = "[data-message-author-role='user'], [data-turn='user'], [data-user-message-bubble]";
   const NON_CONTENT_SELECTOR = [
     PLUGIN_UI_SELECTOR, "[role='toolbar']", "[role='menu']",
     "[role='status']", "[role='alert']", "input", "textarea", "select", "script", "style",
@@ -46,7 +72,7 @@
     ".sr-only:not(.katex-mathml)", THOUGHT_SECTION_SELECTOR,
     "[aria-label='回复操作']", "[aria-label='你的消息操作']",
     "[data-testid*='copy']", "[data-testid*='feedback']", "[data-testid*='share']",
-    "[data-message-author-role='user']", "[data-turn='user']", USER_BUBBLE_SELECTOR
+    USER_TURN_NODE_SELECTOR
   ].join(",");
   const ASSISTANT_CONTENT_ROOT_SELECTOR = [
     ASSISTANT_BODY_SELECTOR,
@@ -279,8 +305,12 @@
     if (isWebCitation(node)) {
       return true;
     }
-    const label = `${node.getAttribute("aria-label") || ""} ${node.textContent || ""}`.trim();
-    if (/^(copy|share|like|dislike|retry|regenerate|read aloud|复制|分享|赞|踩|重试|重新生成|朗读)(\s|$|answer|response|link|code|回答|回复)/i.test(label)) {
+    const ariaLabel = (node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+    const textLabel = (node.textContent || "").replace(/\s+/g, " ").trim();
+    const label = `${ariaLabel} ${textLabel}`.trim();
+    if (/^(copy|share|like|dislike|retry|regenerate|read aloud|复制|分享|赞|踩|重试|重新生成|朗读)(\s|$|answer|response|link|code|回答|回复)/i.test(label)
+      || !node.querySelector("a[href]") && [ariaLabel, textLabel].filter(Boolean).length > 0
+        && [ariaLabel, textLabel].filter(Boolean).every((part) => /^(?:sources?|citations?|来源|参考来源|引用来源)$/i.test(part))) {
       return false;
     }
     return node.matches(STRUCTURED_BODY_SELECTOR)
@@ -294,7 +324,10 @@
       || node.matches("button, [role='button']") && isThoughtControl(node);
   }
 
-  function isNonContentElement(node) {
+  function isNonContentElement(node, options = {}) {
+    if (options.allowUserContent && node.matches(USER_TURN_NODE_SELECTOR)) {
+      return false;
+    }
     return node.matches(NON_CONTENT_SELECTOR) || isPluginQuoteControl(node) || isThoughtSection(node)
       || node.matches("button, [role='button']") && !isContentCardControl(node);
   }
@@ -476,9 +509,20 @@
       const siblings = [...parent.childNodes].filter((node) => node !== branch
         && (node.nodeType !== Node.TEXT_NODE || node.nodeValue.trim()));
       if (siblings.length) {
-        return siblings.length === 1 && isCodeBlockHeader(siblings[0])
-          && Boolean(siblings[0].compareDocumentPosition(branch) & Node.DOCUMENT_POSITION_FOLLOWING)
-          ? parent : null;
+        const allPreceding = siblings.every((sibling) =>
+          Boolean(sibling.compareDocumentPosition(branch) & Node.DOCUMENT_POSITION_FOLLOWING));
+        if (!allPreceding) {
+          return null;
+        }
+        if (siblings.length === 1 && isCodeBlockHeader(siblings[0])) {
+          return parent;
+        }
+        if (siblings.length === 2
+          && siblings.some(isCodeBlockHeader)
+          && siblings.every((sibling) => isCodeBlockHeader(sibling) || isCodeBlockLanguageHeader(sibling))) {
+          return parent;
+        }
+        return null;
       }
       branch = parent;
     }
@@ -600,6 +644,166 @@
     return text;
   }
 
+  const CODE_LANGUAGE_ALIASES = {
+    "c++": "cpp",
+    "c#": "csharp",
+    "f#": "fsharp",
+    "objective-c": "objective-c",
+    "objective c": "objective-c",
+    "objc": "objective-c",
+    "objective-c++": "objective-cpp",
+    "objective c++": "objective-cpp",
+    "obj-c++": "objective-cpp",
+    "shell script": "shell",
+    "visual basic": "vb",
+    "vb.net": "vbnet",
+    "node.js": "nodejs",
+    "vue.js": "vue",
+    "docker compose": "yaml",
+    "protocol buffers": "protobuf",
+    "plain text": "text",
+    "plaintext": "text",
+    "plain": "text",
+    "text": "text",
+    "纯文本": "text"
+  };
+  const CODE_HEADER_CONTROL_WORDS = new Set([
+    "copy", "copy code", "copied", "code", "edit", "run", "wrap", "unwrap",
+    "expand", "collapse", "download", "preview", "share", "more", "ask", "chatgpt",
+    "复制", "复制代码", "已复制", "拷贝", "拷贝代码", "展开", "展开代码块", "收起", "编辑", "运行", "换行", "下载"
+  ]);
+
+  function normalizeCodeBlockLanguage(raw) {
+    const cleaned = normalizeText(raw || "").replace(/\s+/g, " ").trim();
+    if (!cleaned || cleaned.length > 32) {
+      return "";
+    }
+    const lower = cleaned.toLowerCase();
+    if (CODE_HEADER_CONTROL_WORDS.has(lower)) {
+      return "";
+    }
+    if (Object.prototype.hasOwnProperty.call(CODE_LANGUAGE_ALIASES, lower)) {
+      return CODE_LANGUAGE_ALIASES[lower];
+    }
+    // Reject arbitrary multi-word UI phrases (e.g. "Wrap lines", "Ask ChatGPT");
+    // genuine multi-word language labels are handled explicitly via aliases above.
+    if (!/^[a-z][a-z0-9+#._-]{0,31}$/i.test(lower)) {
+      return "";
+    }
+    const token = lower
+      .replace(/\+\+/g, "pp")
+      .replace(/#/g, "sharp")
+      .replace(/\.+/g, "-")
+      .replace(/[^a-z0-9_-]/g, "")
+      .replace(/^-+|-+$/g, "");
+    if (!token || CODE_HEADER_CONTROL_WORDS.has(token) || !/^[\w-]+$/.test(token)) {
+      return "";
+    }
+    return token;
+  }
+
+  function isCodeBlockLanguageHeader(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE || !node.matches("div, span, header")
+      || node.querySelector(`${CODE_BLOCK_PAYLOAD_SELECTOR}, ${BODY_BLOCK_SELECTOR}, a, button, [role='button'], details, figure, img, canvas, math`)) {
+      return false;
+    }
+    const text = normalizeText(node.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 32) {
+      return false;
+    }
+    return Boolean(normalizeCodeBlockLanguage(text));
+  }
+
+  function readCodeHeaderLanguageCandidate(header) {
+    if (!header || header.nodeType !== Node.ELEMENT_NODE) {
+      return "";
+    }
+    const pieces = [];
+    const walk = (node) => {
+      if (!node) {
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        const value = normalizeText(node.nodeValue || "").trim();
+        if (value) {
+          pieces.push(value);
+        }
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE
+        || node.matches("button, [role='button'], [role='toolbar'], svg, [aria-hidden='true'], .sr-only, .cm-gutters, .cm-gutter, script, style")) {
+        return;
+      }
+      for (const child of node.childNodes) {
+        walk(child);
+      }
+    };
+    walk(header);
+    for (const piece of pieces) {
+      const lang = normalizeCodeBlockLanguage(piece);
+      if (lang) {
+        return lang;
+      }
+    }
+    return pieces.length > 1 ? normalizeCodeBlockLanguage(pieces.join(" ")) : "";
+  }
+
+  function findCodeBlockHeaderCandidates(shell, payload) {
+    if (!shell || !payload || shell === payload) {
+      return [];
+    }
+    const candidates = [];
+    let branch = payload;
+    for (let parent = branch.parentElement; parent && (parent === shell || shell.contains(parent));
+      branch = parent, parent = branch.parentElement) {
+      const preceding = [...parent.children].filter((child) => child !== branch
+        && Boolean(child.compareDocumentPosition(branch) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !child.matches(`.cm-gutters, .cm-gutter, ${PLUGIN_UI_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`));
+      for (const candidate of preceding) {
+        if (isCodeBlockHeader(candidate) || isCodeBlockLanguageHeader(candidate)) {
+          candidates.push(candidate);
+        }
+      }
+      if (shell.matches(CODE_BLOCK_SHELL_SELECTOR)) {
+        for (const child of preceding) {
+          if (!candidates.includes(child) && child.matches("header, div, span")
+            && !child.querySelector(`${CODE_BLOCK_PAYLOAD_SELECTOR}, ${BODY_BLOCK_SELECTOR}, a, details, figure, img, canvas, math`)) {
+            candidates.push(child);
+          }
+        }
+      }
+      if (parent === shell) {
+        break;
+      }
+    }
+    return candidates;
+  }
+
+  function extractCodeBlockLanguage(shell, payload) {
+    for (const name of [...payload.classList, ...shell.classList]) {
+      if (/^language-/i.test(name)) {
+        const normalized = normalizeCodeBlockLanguage(name.slice("language-".length));
+        if (normalized) {
+          return `language-${normalized}`;
+        }
+      }
+    }
+    const attrLang = normalizeCodeBlockLanguage(
+      payload.getAttribute("data-language") || payload.getAttribute("data-lang")
+      || shell.getAttribute("data-language") || shell.getAttribute("data-lang") || ""
+    );
+    if (attrLang) {
+      return `language-${attrLang}`;
+    }
+    for (const header of findCodeBlockHeaderCandidates(shell, payload)) {
+      const headerLang = readCodeHeaderLanguageCandidate(header);
+      if (headerLang) {
+        return `language-${headerLang}`;
+      }
+    }
+    return "";
+  }
+
   function normalizeCodeBlocks(snapshot, contexts, clones, sources) {
     contexts.forEach(({ shell, payload }) => {
       const clone = clones.get(shell);
@@ -609,10 +813,9 @@
       }
       const pre = document.createElement("pre");
       const code = document.createElement("code");
-      const languageClass = [...payload.classList, ...shell.classList].find((name) => /^language-[\w-]+$/.test(name));
-      const language = payload.getAttribute("data-language") || shell.getAttribute("data-language") || "";
-      if (languageClass || /^[\w-]+$/.test(language)) {
-        code.className = languageClass || `language-${language}`;
+      const languageClass = extractCodeBlockLanguage(shell, payload);
+      if (languageClass) {
+        code.className = languageClass;
       }
       code.textContent = normalizeText(readCodeBlockText(body, sources));
       pre.append(code);
@@ -640,8 +843,126 @@
     return normalizeText(text);
   }
 
-  function getReadableText(root) {
-    return normalizeText(createContentSnapshot(root, "text").textContent || "");
+  const READABLE_DOUBLE_BREAK_TAGS = new Set([
+    "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "table", "ul", "ol", "dl", "figure", "details", "hr"
+  ]);
+  const READABLE_SINGLE_BREAK_TAGS = new Set([
+    "div", "section", "article", "header", "footer", "li", "tr", "dt", "dd", "figcaption", "summary", "caption"
+  ]);
+
+  function extractReadableSnapshotText(root) {
+    let output = "";
+    let hasContent = false;
+    let pendingBreak = 0;
+
+    const queueBreak = (count) => {
+      if (hasContent && count > pendingBreak) {
+        pendingBreak = count;
+      }
+    };
+
+    const flushBreak = () => {
+      if (hasContent && pendingBreak > 0) {
+        output = output.replace(/[ \t]+$/, "") + "\n".repeat(pendingBreak);
+      }
+      pendingBreak = 0;
+    };
+
+    const walk = (node, inPre) => {
+      if (!node) {
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        const value = node.nodeValue || "";
+        if (!value) {
+          return;
+        }
+        if (inPre) {
+          flushBreak();
+          output += value;
+          hasContent = true;
+          return;
+        }
+        const normalized = value.replace(/\r\n?/g, "\n");
+        if (/^\s+$/.test(normalized)) {
+          if (hasContent && pendingBreak === 0 && output && !/[\s\n]$/.test(output)) {
+            output += " ";
+          }
+          return;
+        }
+        flushBreak();
+        const collapsed = normalized.replace(/\s+/g, " ");
+        output += (!hasContent || output.endsWith("\n")) ? collapsed.replace(/^\s+/, "") : collapsed;
+        hasContent = true;
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return;
+      }
+      const tag = node.localName.toLowerCase();
+      if (tag === "br") {
+        if (inPre) {
+          flushBreak();
+          output += "\n";
+          hasContent = true;
+        } else {
+          queueBreak(1);
+        }
+        return;
+      }
+      if (tag === "hr") {
+        queueBreak(2);
+        return;
+      }
+      if (tag === "pre") {
+        queueBreak(2);
+        const before = output.length;
+        for (const child of node.childNodes) {
+          walk(child, true);
+        }
+        if (output.length > before) {
+          queueBreak(2);
+        }
+        return;
+      }
+      if (tag === "code" || inPre) {
+        for (const child of node.childNodes) {
+          walk(child, true);
+        }
+        return;
+      }
+      const isDouble = READABLE_DOUBLE_BREAK_TAGS.has(tag);
+      const isSingle = !isDouble && READABLE_SINGLE_BREAK_TAGS.has(tag);
+      const isCell = tag === "td" || tag === "th";
+      if (isDouble) {
+        queueBreak(2);
+      } else if (isSingle) {
+        queueBreak(1);
+      }
+      const before = output.length;
+      for (const child of node.childNodes) {
+        walk(child, false);
+      }
+      if (output.length > before) {
+        if (isCell) {
+          output = output.replace(/[ \t]+$/, "");
+          if (node.nextElementSibling && (node.nextElementSibling.localName === "td" || node.nextElementSibling.localName === "th")) {
+            output += "\t";
+          }
+        } else if (isDouble) {
+          queueBreak(2);
+        } else if (isSingle) {
+          queueBreak(1);
+        }
+      }
+    };
+
+    walk(root, false);
+    return normalizeText(output);
+  }
+
+  function getReadableText(root, options = {}) {
+    return extractReadableSnapshotText(createContentSnapshot(root, "text", options));
   }
 
   function getSanitizedHtml(root) {
@@ -661,9 +982,9 @@
     return root.matches(`${BODY_SEED_SELECTOR}, summary, figcaption, [class*='cgqa-rich-']`) ? root.outerHTML : root.innerHTML;
   }
 
-  function createContentSnapshot(root, format) {
+  function createContentSnapshot(root, format, options = {}) {
     const codeBlocks = getCodeBlockContexts(root);
-    const citations = queryElements(root, `${WEB_CITATION_SELECTOR}, ${CITATION_TRIGGER_SELECTOR}`).filter(isWebCitation);
+    const citations = getWebCitationContexts(root, codeBlocks);
     const snapshot = document.createElement("div");
     const clone = root.cloneNode(true);
     snapshot.append(clone);
@@ -676,12 +997,14 @@
         clones.set(originals[index], node);
       });
     }
-    // The entry root can also be a user bubble read for prompt matching;
-    // cleanup excludes its descendants without discarding that trusted root.
-    removeNonContentNodes(clone);
     normalizeCodeBlocks(snapshot, codeBlocks, clones, sources);
     snapshot.querySelectorAll(MARK_SELECTOR).forEach(unwrapElement);
+    // Normalize citations before stripping controls/aria-hidden UI so button
+    // pills and decorative aria-hidden favicons are preserved cleanly.
     normalizeWebCitations(snapshot, citations, clones, sources, format);
+    // The entry root can also be a user bubble read for prompt matching;
+    // cleanup excludes its descendants without discarding that trusted root.
+    removeNonContentNodes(clone, options);
     normalizeFormulaNodes(snapshot, format);
     normalizeMediaNodes(snapshot, sources, format);
     if (format === "html") {
@@ -690,10 +1013,10 @@
     return snapshot;
   }
 
-  function removeNonContentNodes(root) {
+  function removeNonContentNodes(root, options = {}) {
     root.querySelectorAll(`${NON_CONTENT_SELECTOR}, ${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}, button, [role='button'], details`)
       .forEach((node) => {
-        if (isNonContentElement(node)) {
+        if (isNonContentElement(node, options)) {
           node.remove();
         }
       });
@@ -704,35 +1027,1234 @@
     });
   }
 
+  const CSS_NUMBER_PATTERN = "(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?";
+  const CSS_SIMPLE_LENGTH_RE = new RegExp(`^(${CSS_NUMBER_PATTERN})(px|rem|em|pt|lh)$`, "i");
+
+  function isExplicitFaviconImage(img) {
+    if (!img || !img.matches("img")) {
+      return false;
+    }
+    const src = img.currentSrc || img.getAttribute("src") || "";
+    const alt = (img.getAttribute("alt") || "").trim();
+    return img.matches("[data-d-component='favicon']")
+      || /\bfavicon\b/i.test(alt)
+      || /(?:^|[/?&._-])favicons?(?:[/?&._-]|$)|s2\/favicons|faviconV2|icons\.duckduckgo\.com|apple-touch-icon|android-chrome-\d+x\d+/i.test(src);
+  }
+
+  function convertCssLength(amount, unit, rootFontSize, elementFontSize, elementLineHeight = elementFontSize * 1.2) {
+    switch ((unit || "").toLowerCase()) {
+      case "px":
+        return amount;
+      case "rem":
+        return amount * rootFontSize;
+      case "em":
+        return amount * elementFontSize;
+      case "lh":
+        return amount * elementLineHeight;
+      case "pt":
+        return amount * (96 / 72);
+      default:
+        return NaN;
+    }
+  }
+
+  function tokenizeCssCalc(input) {
+    const tokens = [];
+    let index = 0;
+    const len = input.length;
+    while (index < len) {
+      const ch = input[index];
+      if (/\s/.test(ch)) {
+        index += 1;
+        continue;
+      }
+      if ("()+-*/,".includes(ch)) {
+        tokens.push({ type: ch, value: ch });
+        index += 1;
+        continue;
+      }
+      const rest = input.slice(index);
+      const numMatch = rest.match(new RegExp(`^(${CSS_NUMBER_PATTERN})([a-z%]+)?`, "i"));
+      if (numMatch) {
+        tokens.push({ type: "number", value: parseFloat(numMatch[1]), unit: (numMatch[2] || "").toLowerCase() });
+        index += numMatch[0].length;
+        continue;
+      }
+      const wordMatch = rest.match(/^[a-z_-][a-z0-9_-]*/i);
+      if (wordMatch) {
+        tokens.push({ type: "ident", value: wordMatch[0].toLowerCase() });
+        index += wordMatch[0].length;
+        continue;
+      }
+      return null;
+    }
+    return tokens;
+  }
+
+  function evaluateCssMathFunction(raw, rootFontSize, elementFontSize, elementLineHeight = elementFontSize * 1.2) {
+    const tokens = tokenizeCssCalc(raw);
+    if (!tokens || !tokens.length) {
+      return NaN;
+    }
+    let cursor = 0;
+    let sawLength = false;
+    const peek = () => tokens[cursor] || null;
+    const consume = (expectedType) => {
+      const token = tokens[cursor];
+      if (!token || (expectedType && token.type !== expectedType)) {
+        return null;
+      }
+      cursor += 1;
+      return token;
+    };
+
+    const parseExpr = () => {
+      let value = parseTerm();
+      while (Number.isFinite(value) && (peek()?.type === "+" || peek()?.type === "-")) {
+        const op = consume().type;
+        const right = parseTerm();
+        value = op === "+" ? value + right : value - right;
+      }
+      return value;
+    };
+
+    const parseTerm = () => {
+      let value = parseFactor();
+      while (Number.isFinite(value) && (peek()?.type === "*" || peek()?.type === "/")) {
+        const op = consume().type;
+        const right = parseFactor();
+        if (op === "/") {
+          value = right === 0 ? NaN : value / right;
+        } else {
+          value = value * right;
+        }
+      }
+      return value;
+    };
+
+    const parseFactor = () => {
+      const token = peek();
+      if (!token) {
+        return NaN;
+      }
+      if (token.type === "+" || token.type === "-") {
+        consume();
+        const factor = parseFactor();
+        return token.type === "-" ? -factor : factor;
+      }
+      if (token.type === "(") {
+        consume("(");
+        const value = parseExpr();
+        return consume(")") ? value : NaN;
+      }
+      if (token.type === "ident") {
+        consume();
+        if (token.value === "infinity") {
+          return 1e9;
+        }
+        if (token.value === "var" && consume("(")) {
+          const propToken = consume("ident");
+          if (!propToken || !propToken.value.startsWith("--")) {
+            return NaN;
+          }
+          if (peek()?.type === ",") {
+            consume(",");
+            const fallback = parseExpr();
+            return consume(")") ? fallback : NaN;
+          }
+          return NaN;
+        }
+        if ((token.value === "calc" || token.value === "min" || token.value === "max" || token.value === "clamp")
+          && consume("(")) {
+          const args = [parseExpr()];
+          while (peek()?.type === ",") {
+            consume(",");
+            args.push(parseExpr());
+          }
+          if (!consume(")") || args.some((item) => !Number.isFinite(item))) {
+            return NaN;
+          }
+          if (token.value === "calc") {
+            return args.length === 1 ? args[0] : NaN;
+          }
+          if (token.value === "min") {
+            return Math.min(...args);
+          }
+          if (token.value === "max") {
+            return Math.max(...args);
+          }
+          return args.length === 3 ? Math.min(Math.max(args[1], args[0]), args[2]) : NaN;
+        }
+        return NaN;
+      }
+      if (token.type === "number") {
+        consume();
+        if (!token.unit) {
+          return token.value;
+        }
+        const converted = convertCssLength(token.value, token.unit, rootFontSize, elementFontSize, elementLineHeight);
+        if (Number.isFinite(converted)) {
+          sawLength = true;
+        }
+        return converted;
+      }
+      return NaN;
+    };
+
+    const result = parseExpr();
+    return cursor === tokens.length && sawLength && Number.isFinite(result) ? result : NaN;
+  }
+
+  function parseCssPixels(value, rootFontSize = 16, elementFontSize = rootFontSize, elementLineHeight = elementFontSize * 1.2) {
+    const raw = String(value || "").trim();
+    if (!raw) {
+      return NaN;
+    }
+    if (raw === "0") {
+      return 0;
+    }
+    const simple = raw.match(CSS_SIMPLE_LENGTH_RE);
+    if (simple) {
+      return convertCssLength(parseFloat(simple[1]), simple[2], rootFontSize, elementFontSize, elementLineHeight);
+    }
+    if (/^(?:calc|min|max|clamp|var)\(/i.test(raw)) {
+      return evaluateCssMathFunction(raw, rootFontSize, elementFontSize, elementLineHeight);
+    }
+    return NaN;
+  }
+
+  function readFirstCssLengthToken(raw) {
+    const text = String(raw || "").trim();
+    if (!text) {
+      return "";
+    }
+    let depth = 0;
+    for (let index = 0; index < text.length; index += 1) {
+      const ch = text[index];
+      if (ch === "(") {
+        depth += 1;
+      } else if (ch === ")" && depth > 0) {
+        depth -= 1;
+      } else if (depth === 0 && (/\s/.test(ch) || ch === "/")) {
+        return text.slice(0, index).trim();
+      }
+    }
+    return text;
+  }
+
+  function getRootFontSize(node) {
+    const docEl = node?.ownerDocument?.documentElement;
+    if (!docEl) {
+      return 16;
+    }
+    const parsed = parseCssPixels(getComputedStyle(docEl).fontSize, 16, 16);
+    return parsed > 0 && Number.isFinite(parsed) ? parsed : 16;
+  }
+
+  function getElementFontSize(node, rootFontSize = 16) {
+    if (!node) {
+      return rootFontSize;
+    }
+    const style = node.isConnected ? getComputedStyle(node) : node.style;
+    const raw = style?.fontSize;
+    if (!raw) {
+      return rootFontSize;
+    }
+    const parent = node.parentElement;
+    const parentRaw = parent && parent !== node.ownerDocument?.documentElement
+      ? (parent.isConnected ? getComputedStyle(parent).fontSize : parent.style?.fontSize)
+      : "";
+    const parentParsed = parseCssPixels(parentRaw, rootFontSize, rootFontSize);
+    const parentSize = parentParsed > 0 && Number.isFinite(parentParsed) ? parentParsed : rootFontSize;
+    const parsed = parseCssPixels(raw, rootFontSize, parentSize);
+    return parsed > 0 && Number.isFinite(parsed) ? parsed : rootFontSize;
+  }
+
+  function getElementLineHeight(node, rootFontSize = 16, elementFontSize = rootFontSize) {
+    if (!node) {
+      return elementFontSize * 1.2;
+    }
+    const style = node.isConnected ? getComputedStyle(node) : node.style;
+    const raw = String(style?.lineHeight || "").trim();
+    if (!raw || raw === "normal") {
+      return elementFontSize * 1.2;
+    }
+    if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) {
+      const factor = parseFloat(raw);
+      return factor > 0 && Number.isFinite(factor) ? factor * elementFontSize : elementFontSize * 1.2;
+    }
+    const parsed = parseCssPixels(raw, rootFontSize, elementFontSize, elementFontSize * 1.2);
+    return parsed > 0 && Number.isFinite(parsed) ? parsed : elementFontSize * 1.2;
+  }
+
+  function getElementCssBoxPixels(node) {
+    if (!node) {
+      return null;
+    }
+    const rootFontSize = getRootFontSize(node);
+    const elementFontSize = getElementFontSize(node, rootFontSize);
+    const elementLineHeight = getElementLineHeight(node, rootFontSize, elementFontSize);
+    const style = node.isConnected ? getComputedStyle(node) : node.style;
+    const explicitWidth = parseCssPixels(style?.width, rootFontSize, elementFontSize, elementLineHeight);
+    const explicitHeight = parseCssPixels(style?.height, rootFontSize, elementFontSize, elementLineHeight);
+    const maxWidth = parseCssPixels(style?.maxWidth, rootFontSize, elementFontSize, elementLineHeight);
+    const maxHeight = parseCssPixels(style?.maxHeight, rootFontSize, elementFontSize, elementLineHeight);
+    // Explicit width/height can prove an element is large; max-width/max-height
+    // only constrains the upper bound, so a large prose max-width (e.g. 600px)
+    // must never mask a small wrapper or favicon dimensions.
+    const width = explicitWidth > 0 ? explicitWidth : (maxWidth > 0 && maxWidth <= 32 ? maxWidth : 0);
+    const height = explicitHeight > 0 ? explicitHeight : (maxHeight > 0 && maxHeight <= 32 ? maxHeight : 0);
+    if (width > 0 || height > 0) {
+      return { width, height };
+    }
+    return null;
+  }
+
+  function getEffectiveIconCssBox(img) {
+    const own = getElementCssBoxPixels(img);
+    if (own && own.width > 0 && own.height > 0) {
+      return own;
+    }
+    const wrapper = getIconWrapperCssBoxPixels(img);
+    if (!own) {
+      return wrapper;
+    }
+    if (!wrapper) {
+      return own;
+    }
+    return {
+      width: own.width || wrapper.width,
+      height: own.height || wrapper.height
+    };
+  }
+
+  function getIconWrapperCssBoxPixels(img) {
+    let parent = img?.parentElement;
+    let partialBox = null;
+    for (let depth = 0; parent && depth < 5; depth += 1, parent = parent.parentElement) {
+      if (!parent.matches("span, div")
+        || parent.matches(`${PROSE_INLINE_HOST_SELECTOR}, button, [role='button'], a, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)
+        || parent.textContent.trim()) {
+        break;
+      }
+      const imgCount = parent.querySelectorAll("img").length;
+      if (imgCount > 1) {
+        const box = getElementCssBoxPixels(parent);
+        if (imgCount <= 4 && box && box.height > 0 && box.height <= 32
+          && (!(box.width > 0) || box.width <= 32 * imgCount)) {
+          return { width: box.height, height: box.height };
+        }
+        break;
+      }
+      const box = getElementCssBoxPixels(parent);
+      if (box && box.width > 0 && box.height > 0) {
+        return box;
+      }
+      if (box && !partialBox) {
+        partialBox = box;
+      }
+    }
+    return partialBox;
+  }
+
+  function getSmallIconPixelSize(img) {
+    const rect = img.isConnected ? img.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      if (rect.width <= 32 && rect.height <= 32
+        && Math.max(rect.width / rect.height, rect.height / rect.width) <= 1.6) {
+        return { width: Math.round(rect.width), height: Math.round(rect.height) };
+      }
+      return null;
+    }
+    const cssBox = getEffectiveIconCssBox(img);
+    if (cssBox && cssBox.width > 0 && cssBox.height > 0) {
+      if (cssBox.width <= 32 && cssBox.height <= 32
+        && Math.max(cssBox.width / cssBox.height, cssBox.height / cssBox.width) <= 1.6) {
+        return { width: Math.round(cssBox.width), height: Math.round(cssBox.height) };
+      }
+      return null;
+    }
+    const attrWidth = Number(img.getAttribute("width"));
+    const attrHeight = Number(img.getAttribute("height"));
+    if (attrWidth > 0 && attrHeight > 0) {
+      return attrWidth <= 32 && attrHeight <= 32 ? { width: Math.round(attrWidth), height: Math.round(attrHeight) } : null;
+    }
+    return isExplicitFaviconImage(img) ? { width: 16, height: 16 } : null;
+  }
+
+  function isSmallCitationIcon(img) {
+    if (!img || !img.matches("img")) {
+      return false;
+    }
+    const alt = (img.getAttribute("alt") || "").trim();
+    if (/^(?:已生成|生成的图|generated image)/i.test(alt)) {
+      return false;
+    }
+    if (isExplicitFaviconImage(img)) {
+      return true;
+    }
+    const rect = img.isConnected ? img.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return rect.width <= 32 && rect.height <= 32;
+    }
+    const cssBox = getEffectiveIconCssBox(img);
+    if (cssBox) {
+      if (cssBox.width > 0 && cssBox.height > 0) {
+        return cssBox.width <= 32 && cssBox.height <= 32;
+      }
+      if ((cssBox.width > 0 && cssBox.width <= 32) || (cssBox.height > 0 && cssBox.height <= 32)) {
+        return !(cssBox.width > 32 || cssBox.height > 32);
+      }
+      if (cssBox.width > 32 || cssBox.height > 32) {
+        return false;
+      }
+    }
+    const attrWidth = Number(img.getAttribute("width"));
+    const attrHeight = Number(img.getAttribute("height"));
+    if (attrWidth > 0 && attrHeight > 0) {
+      return attrWidth <= 32 && attrHeight <= 32;
+    }
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const ratio = Math.max(img.naturalWidth / img.naturalHeight, img.naturalHeight / img.naturalWidth);
+      if (img.naturalWidth <= 128 && img.naturalHeight <= 128 && ratio <= 2) {
+        return true;
+      }
+      // Hidden turns have no layout rect; square HD site/proxy favicons (e.g.
+      // 192x192 or 256x256) remain valid when no larger display size is specified.
+      return img.naturalWidth <= 256 && img.naturalHeight <= 256 && ratio <= 1.25;
+    }
+    return false;
+  }
+
+  function isSmallCitationSvg(svg) {
+    if (!svg || !svg.matches("svg") || svg.closest(PLUGIN_UI_SELECTOR)) {
+      return false;
+    }
+    const rect = svg.isConnected ? svg.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return rect.width <= 24 && rect.height <= 24;
+    }
+    const cssBox = getElementCssBoxPixels(svg);
+    if (cssBox && cssBox.width > 0 && cssBox.height > 0) {
+      return cssBox.width <= 24 && cssBox.height <= 24;
+    }
+    const attrWidth = Number(svg.getAttribute("width"));
+    const attrHeight = Number(svg.getAttribute("height"));
+    if (attrWidth > 0 && attrHeight > 0) {
+      return attrWidth <= 24 && attrHeight <= 24;
+    }
+    const viewBox = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+    return viewBox.length === 4 && viewBox[2] > 0 && viewBox[3] > 0 && viewBox[2] <= 32 && viewBox[3] <= 32;
+  }
+
+  function isChatGPTCitationUrl(anchor) {
+    if (!anchor || !anchor.matches("a[href]")) {
+      return false;
+    }
+    const href = anchor.getAttribute("href") || "";
+    return /[?&]utm_source=chatgpt\.com(?:&|$)/i.test(href);
+  }
+
+  function readCitationRawText(node) {
+    if (!node) {
+      return "";
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.nodeValue || "";
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE
+      || node.matches(`.sr-only, [role='tooltip'], [hidden], script, style, svg, ${CITATION_POPOVER_SELECTOR}, ${PLUGIN_UI_SELECTOR}, ${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`)) {
+      return "";
+    }
+    let text = "";
+    for (const child of node.childNodes) {
+      text += readCitationRawText(child);
+    }
+    return text;
+  }
+
+  function formatCitationLabel(text) {
+    return normalizeText(text || "").replace(/\s+/g, " ").trim().replace(/\s*(\+\d+)$/, " $1").trim();
+  }
+
+  function readCitationText(node) {
+    return formatCitationLabel(readCitationRawText(node));
+  }
+
+  function isPlausibleCitationLabel(text) {
+    if (!text || text.length > 64 || /[\r\n]/.test(text) || /[。！？]/.test(text)) {
+      return false;
+    }
+    if (/^(copy|share|like|dislike|retry|regenerate|edit|read aloud|复制|分享|赞|踩|重试|重新生成|编辑|朗读|thinking|reasoning|正在思考|思考中)(\s|$)/i.test(text)
+      || /^(?:sources?|citations?|来源|参考来源|引用来源)$/i.test(text)) {
+      return false;
+    }
+    if (text.length > 28 && /[!?]|(?:\.\s)/.test(text)) {
+      return false;
+    }
+    return true;
+  }
+
+  function hasCitationCountBadge(node) {
+    const text = readCitationText(node);
+    const countElement = [...node.querySelectorAll("span, div, small, sup")].find((child) => {
+      return !child.childElementCount && !child.closest(PLUGIN_UI_SELECTOR)
+        && /^\+\d{1,3}$/.test((child.textContent || "").trim());
+    });
+    if (countElement) {
+      const base = text.replace(/\s*\+\d{1,3}$/, "").trim();
+      return Boolean(base && base.length <= 50 && !/[\r\n]/.test(base));
+    }
+    const inlineMatch = text.match(/^(.{2,50}?)\s+\+\d{1,3}$/);
+    if (!inlineMatch) {
+      return false;
+    }
+    const base = inlineMatch[1].trim();
+    return /[A-Za-z\u00C0-\u024F\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/.test(base)
+      && isPlausibleCitationLabel(base);
+  }
+
+  function isCitationCountOnlyElement(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    const text = readCitationText(node);
+    return /^\+\d{1,3}$/.test(text) && !node.querySelector("a[href]");
+  }
+
+  function isDecorativeCitationSibling(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(`.sr-only, [role='tooltip'], [hidden], script, style, ${CITATION_POPOVER_SELECTOR}, ${PLUGIN_UI_SELECTOR}, ${CHIP_SELECTOR}`)) {
+      return true;
+    }
+    if (node.getAttribute("aria-hidden") === "true" && !node.querySelector("a[href]")) {
+      return !readCitationText(node) || isPureCitationIconElement(node);
+    }
+    if (!node.textContent.trim() && !node.querySelector(`a[href], button, [role='button'], ${MEDIA_SELECTOR}`)) {
+      return true;
+    }
+    return false;
+  }
+
+  function hasMultipleIndependentTriggers(node) {
+    const triggers = [...node.querySelectorAll(`a[href], button, [role='button'], ${WEB_CITATION_SELECTOR}, ${CITATION_TRIGGER_SELECTOR}`)]
+      .filter((element) => !element.closest(PLUGIN_UI_SELECTOR));
+    const leaves = triggers.filter((element) => !triggers.some((other) => other !== element && element.contains(other)));
+    const primaryLeaves = leaves.filter((element) => {
+      if (isCitationCountOnlyElement(element)) {
+        return false;
+      }
+      if (element.matches(".sr-only, [hidden]") || isHiddenWithinScope(element, node)) {
+        return false;
+      }
+      return true;
+    });
+    return primaryLeaves.length > 1;
+  }
+
+  function isInsideNonCitationRegion(node) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.matches(NON_CONTENT_SELECTOR) || isPluginQuoteControl(current) || isThoughtSection(current)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isCitationDisqualified(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE || isInsideNonCitationRegion(node)
+      || resolveCodeBlock(node) || isGeneratedImageControl(node)
+      || Boolean(node.querySelector(GENERATED_IMAGE_CONTROL_SELECTOR))) {
+      return true;
+    }
+    if (node.matches(WEB_CITATION_SELECTOR)) {
+      return false;
+    }
+    if (node.matches(`p, li, ul, ol, pre, table, thead, tbody, tfoot, tr, td, th, blockquote, h1, h2, h3, h4, h5, h6, details, summary, figure, figcaption, article, section, main, nav, header, footer, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)) {
+      return true;
+    }
+    return Boolean(node.querySelector(CITATION_FORBIDDEN_DESCENDANT_SELECTOR)) || hasMultipleIndependentTriggers(node);
+  }
+
+  function readSiblingProseText(node) {
+    if (!node) {
+      return "";
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.nodeValue || "";
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE
+      || node.matches(`.sr-only, [role='tooltip'], [hidden], script, style, svg, img, canvas, ${CITATION_POPOVER_SELECTOR}, ${PLUGIN_UI_SELECTOR}, ${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`)
+      || node.matches(`button, [role='button'], [aria-haspopup], [aria-controls], [popovertarget], ${EXPLICIT_CITATION_SELECTOR}, ${CITATION_TRIGGER_SELECTOR}, ${CITATION_BADGE_SELECTOR}`)
+      || isNonContentElement(node)) {
+      return "";
+    }
+    let text = "";
+    for (const child of node.childNodes) {
+      text += readSiblingProseText(child);
+    }
+    return text;
+  }
+
+  function isInlineDisplayElement(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    const display = node.isConnected ? getComputedStyle(node).display : node.style?.display;
+    if (display) {
+      return /^(?:inline|contents|ruby)/i.test(display);
+    }
+    return !node.matches("div, p, section, article, aside, header, footer, main, nav, ul, ol, li, dl, figure, table, blockquote, pre, hr, h1, h2, h3, h4, h5, h6");
+  }
+
+  function isHiddenWithinScope(node, scope) {
+    for (let current = node; current && current !== scope; current = current.parentElement) {
+      if (current.hidden || current.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
+        || current.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)) {
+        return true;
+      }
+      if (current.isConnected) {
+        const style = getComputedStyle(current);
+        if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+          return true;
+        }
+      } else if (current.style?.display === "none" || current.style?.visibility === "hidden") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isSiblingProseElement(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (!node.matches("span, div, em, strong, b, i, u, s, mark, small, sub, sup, code, a, label, abbr, cite, q, time, [data-d-inline], [data-d-component='text']")) {
+      return false;
+    }
+    if (!isInlineDisplayElement(node)) {
+      return false;
+    }
+    if (node.matches(`button, [role='button'], [aria-haspopup], [aria-controls], [popovertarget], ${EXPLICIT_CITATION_SELECTOR}, ${CITATION_TRIGGER_SELECTOR}, ${CITATION_BADGE_SELECTOR}`)) {
+      return false;
+    }
+    if (node.matches(`.sr-only, [role='tooltip'], [hidden], script, style, ${CITATION_POPOVER_SELECTOR}, ${PLUGIN_UI_SELECTOR}, ${CHIP_SELECTOR}, .${BLOCK_REFERENCE_BAR_CLASS}`)
+      || isNonContentElement(node)) {
+      return false;
+    }
+    if (node.querySelector(CITATION_FORBIDDEN_DESCENDANT_SELECTOR)) {
+      return false;
+    }
+    return Boolean(readSiblingProseText(node).trim());
+  }
+
+  function isBlockStackContainer(node) {
+    if (!node || !node.isConnected) {
+      return false;
+    }
+    const style = getComputedStyle(node);
+    if (style.display === "grid" || style.display === "inline-grid") {
+      return true;
+    }
+    return (style.display === "flex" || style.display === "inline-flex")
+      && /^column/.test(style.flexDirection || "");
+  }
+
+  function hasSiblingProseText(node) {
+    let current = node;
+    for (let depth = 0; current && current.parentElement && depth < 6; depth += 1) {
+      const parent = current.parentElement;
+      if (parent.closest(PLUGIN_UI_SELECTOR) || parent.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, body, main, article, section`)) {
+        break;
+      }
+      if (!isBlockStackContainer(parent)) {
+        const hasProseText = [...parent.childNodes].some((child) => {
+          if (child === current) {
+            return false;
+          }
+          if (child.nodeType === Node.TEXT_NODE) {
+            return Boolean(child.nodeValue.trim());
+          }
+          return isSiblingProseElement(child);
+        });
+        if (hasProseText) {
+          return true;
+        }
+      }
+      current = parent;
+    }
+    return false;
+  }
+
+  function isInsideInlineCitationContext(node) {
+    if (node.closest("table, pre") && !node.closest("td, th")) {
+      return false;
+    }
+    const host = node.parentElement?.closest(PROSE_INLINE_HOST_SELECTOR);
+    if (host && !host.closest(PLUGIN_UI_SELECTOR)) {
+      return true;
+    }
+    return hasSiblingProseText(node);
+  }
+
+  function hasPillVisualStyle(node) {
+    const rootFontSize = getRootFontSize(node);
+    const elementFontSize = getElementFontSize(node, rootFontSize);
+    const elementLineHeight = getElementLineHeight(node, rootFontSize, elementFontSize);
+    const style = node.isConnected ? getComputedStyle(node) : node.style;
+    const readRadius = (raw) => {
+      const direct = parseCssPixels(raw, rootFontSize, elementFontSize, elementLineHeight);
+      if (Number.isFinite(direct)) {
+        return direct;
+      }
+      const firstPart = readFirstCssLengthToken(raw);
+      return firstPart && firstPart !== String(raw || "").trim()
+        ? parseCssPixels(firstPart, rootFontSize, elementFontSize, elementLineHeight)
+        : NaN;
+    };
+    const radius = readRadius(style?.borderTopLeftRadius) || readRadius(style?.borderRadius);
+    if (!(radius >= 8)) {
+      return false;
+    }
+    return !style?.display || /^(?:inline|flex)/.test(style.display);
+  }
+
+  function isInteractiveCitationContainer(node) {
+    return node.matches(`button, [role='button'], [aria-haspopup], [aria-controls], [aria-describedby], [popovertarget], [data-state], ${CITATION_TRIGGER_SELECTOR}, ${CITATION_BADGE_SELECTOR}, [data-d-inline], span[data-d-component='box']`);
+  }
+
   function isWebCitation(node) {
-    return node.matches(WEB_CITATION_SELECTOR) || node.matches(CITATION_TRIGGER_SELECTOR)
-      && Boolean(node.querySelector(`${CITATION_BADGE_SELECTOR} [data-d-component='favicon']`));
+    if (!node || activeCitationChecks.has(node)) {
+      return false;
+    }
+    activeCitationChecks.add(node);
+    try {
+      return isWebCitationInternal(node);
+    } finally {
+      activeCitationChecks.delete(node);
+    }
+  }
+
+  function isWebCitationInternal(node) {
+    if (isCitationDisqualified(node)) {
+      return false;
+    }
+    if (node.matches(WEB_CITATION_SELECTOR)) {
+      return true;
+    }
+    if (node.matches(CITATION_TRIGGER_SELECTOR)
+      && Boolean(node.querySelector(`${CITATION_BADGE_SELECTOR} [data-d-component='favicon']`))) {
+      return true;
+    }
+    const text = readCitationText(node);
+    if (!isPlausibleCitationLabel(text)) {
+      return false;
+    }
+    if (node.matches("[data-testid*='citation' i], [data-d-component*='citation' i]")
+      && queryElements(node, "a[href]").length <= 1) {
+      return true;
+    }
+    if (!isInsideInlineCitationContext(node)) {
+      return false;
+    }
+    const images = [...node.querySelectorAll("img")]
+      .filter((img) => !img.closest(PLUGIN_UI_SELECTOR) && !isHiddenWithinScope(img, node));
+    if (images.some((img) => !isSmallCitationIcon(img))) {
+      return false;
+    }
+    const hasAnyIconImg = images.length > 0;
+    const hasExplicitFavicon = images.some(isExplicitFaviconImage);
+    const hasCount = hasCitationCountBadge(node);
+    const hasSmallSvg = !hasAnyIconImg && [...node.querySelectorAll("svg")]
+      .filter((svg) => !svg.closest(PLUGIN_UI_SELECTOR) && !isHiddenWithinScope(svg, node)).some(isSmallCitationSvg);
+    const hasChatGPTUrl = queryElements(node, "a[href]").some(isChatGPTCitationUrl);
+    const isPillStyled = hasPillVisualStyle(node);
+
+    if (isInteractiveCitationContainer(node)) {
+      if (hasAnyIconImg || hasCount || hasChatGPTUrl) {
+        return true;
+      }
+      return hasSmallSvg && node.matches(`button, [role='button'], [aria-haspopup], [aria-controls], [popovertarget], [data-state], ${CITATION_TRIGGER_SELECTOR}, ${CITATION_BADGE_SELECTOR}`);
+    }
+    if (node.matches("a[href]")) {
+      return Boolean(
+        hasChatGPTUrl && (hasAnyIconImg || hasSmallSvg || hasCount || isPillStyled)
+        || isPillStyled && (hasAnyIconImg || hasCount)
+        || hasExplicitFavicon
+        || hasAnyIconImg && hasCount
+      );
+    }
+    return Boolean(
+      isPillStyled && (hasAnyIconImg || hasCount)
+      || hasExplicitFavicon && hasCount
+    );
+  }
+
+  function isPureCitationIconElement(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE || !node.matches("span, div, img, svg")
+      || isInsideNonCitationRegion(node)
+      || node.matches(`button, [role='button'], a, ${PROSE_INLINE_HOST_SELECTOR}, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)
+      || node.querySelector(`button, [role='button'], a[href], ${CITATION_FORBIDDEN_DESCENDANT_SELECTOR}`)) {
+      return false;
+    }
+    if (readCitationText(node)) {
+      return false;
+    }
+    const images = queryElements(node, "img")
+      .filter((img) => !img.closest(PLUGIN_UI_SELECTOR) && !isHiddenWithinScope(img, node));
+    const svgs = queryElements(node, "svg")
+      .filter((svg) => !svg.closest(PLUGIN_UI_SELECTOR) && !isHiddenWithinScope(svg, node));
+    if (!images.length && !svgs.length) {
+      return false;
+    }
+    return images.every(isSmallCitationIcon) && svgs.every(isSmallCitationSvg);
+  }
+
+  function expandCitationWrapper(node, root) {
+    let target = node;
+    while (target && target !== root && target.parentElement && root.contains(target.parentElement)) {
+      const parent = target.parentElement;
+      if (parent === root
+        || !parent.matches("span, div, a, button")
+        || parent.matches(`${MARK_SELECTOR}, ${PROSE_INLINE_HOST_SELECTOR}, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, ul, ol, table, tr, details, figure, article, section, main`)
+        || isInsideNonCitationRegion(parent)) {
+        break;
+      }
+      const significantChildren = [...parent.childNodes].filter((child) => {
+        if (child === target) {
+          return true;
+        }
+        if (child.nodeType === Node.TEXT_NODE) {
+          return Boolean(child.nodeValue.trim());
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) {
+          return false;
+        }
+        return !isDecorativeCitationSibling(child);
+      });
+      const others = significantChildren.filter((child) => child !== target);
+      const allowCountSibling = !hasCitationCountBadge(target) || parent.matches("a[href]");
+      if (others.length && !others.every((child) => isPureCitationIconElement(child)
+        || (allowCountSibling && isCitationCountOnlyElement(child)))) {
+        break;
+      }
+      target = parent;
+    }
+    return target;
+  }
+
+  function getWebCitationContexts(root, codeBlocks = []) {
+    const candidates = queryElements(root, CITATION_CANDIDATE_SELECTOR)
+      .filter((node) => !codeBlocks.some(({ shell }) => shell === node || shell.contains(node)) && isWebCitation(node));
+    const expanded = candidates.map((source) => ({
+      source,
+      target: expandCitationWrapper(source, root)
+    }));
+    const byTarget = new Map();
+    for (const entry of expanded) {
+      if (!byTarget.has(entry.target)) {
+        byTarget.set(entry.target, entry);
+      }
+    }
+    const unique = [...byTarget.values()];
+    return unique.filter((entry) => !unique.some((other) => other !== entry && other.target.contains(entry.target)));
+  }
+
+  function isCitationPopoverElement(panel, citation) {
+    if (!panel || panel.nodeType !== Node.ELEMENT_NODE || panel.contains(citation) || panel.closest(PLUGIN_UI_SELECTOR)) {
+      return false;
+    }
+    return panel.matches(CITATION_POPOVER_WRAPPER_SELECTOR)
+      || Boolean(panel.querySelector(CITATION_POPOVER_SELECTOR));
   }
 
   function getCitationPopovers(citation) {
     const triggers = [citation, ...citation.querySelectorAll("[aria-controls], [aria-describedby], [popovertarget]")];
+    let ancestor = citation.parentElement;
+    for (let depth = 0; ancestor && depth < 3; depth += 1, ancestor = ancestor.parentElement) {
+      if (ancestor.matches(`${PROSE_INLINE_HOST_SELECTOR}, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}, body, main`)) {
+        break;
+      }
+      if (ancestor.hasAttribute("aria-controls") || ancestor.hasAttribute("aria-describedby") || ancestor.hasAttribute("popovertarget")) {
+        triggers.push(ancestor);
+      }
+    }
     const ids = triggers.flatMap((trigger) => ["aria-controls", "aria-describedby", "popovertarget"]
       .flatMap((name) => (trigger.getAttribute(name) || "").trim().split(/\s+/).filter(Boolean)));
-    return uniqueElements(ids.map((id) => citation.ownerDocument.getElementById(id)))
-      .filter((panel) => panel.matches(CITATION_POPOVER_SELECTOR) && !panel.contains(citation)
-        && !panel.closest(PLUGIN_UI_SELECTOR));
+    const byId = uniqueElements(ids.map((id) => citation.ownerDocument.getElementById(id)))
+      .filter((panel) => isCitationPopoverElement(panel, citation));
+    const siblings = citation.parentElement
+      ? [...citation.parentElement.children].filter((child) => child !== citation
+        && child.matches(CITATION_POPOVER_SELECTOR)
+        && !child.contains(citation)
+        && !child.closest(PLUGIN_UI_SELECTOR))
+      : [];
+    return uniqueElements([...byId, ...siblings]);
   }
 
-  function getCitationHref(citation, popovers) {
-    for (const region of [citation, ...popovers]) {
+  function isValidExternalCitationHref(href) {
+    if (!/^https?:\/\//i.test(href || "")) {
+      return false;
+    }
+    try {
+      const parsed = new URL(href);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function isHostChatAppUrl(href) {
+    try {
+      const parsed = new URL(href);
+      return /(^|\.)chatgpt\.com$/i.test(parsed.hostname) || /(^|\.)chat\.openai\.com$/i.test(parsed.hostname);
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function formatCitationLinkItem(href, rawTitle) {
+    let domain = "";
+    try {
+      domain = new URL(href).hostname.replace(/^www\./i, "");
+    } catch (_error) {
+      domain = "";
+    }
+    const title = normalizeText(rawTitle || "").replace(/\s+/g, " ").trim() || domain || href;
+    return { href, title, domain };
+  }
+
+  function collectAnchorsLinks(regions, options = {}) {
+    const excludeHostApp = Boolean(options.excludeHostApp);
+    const excludeAnchors = options.excludeAnchors || null;
+    const links = [];
+    const seen = new Set();
+
+    function pushLink(href, title) {
+      if (!isValidExternalCitationHref(href) || seen.has(href)) {
+        return;
+      }
+      if (excludeHostApp && isHostChatAppUrl(href)) {
+        return;
+      }
+      seen.add(href);
+      links.push(formatCitationLinkItem(href, title));
+    }
+
+    for (const region of regions) {
+      if (!region || region.nodeType !== Node.ELEMENT_NODE) {
+        continue;
+      }
       for (const anchor of queryElements(region, "a[href]")) {
-        const raw = anchor.getAttribute("href").trim();
+        if ((excludeAnchors && excludeAnchors.has(anchor)) || isPluginQuoteControl(anchor) || anchor.closest(PLUGIN_UI_SELECTOR)) {
+          continue;
+        }
+        const raw = (anchor.getAttribute("href") || "").trim();
         const href = raw.startsWith("#") ? "" : resolveSnapshotUrl(raw, anchor.baseURI);
-        if (/^https?:\/\//i.test(href) && !isPluginQuoteControl(anchor)) {
-          return href;
+        const title = anchor.getAttribute("title") || anchor.getAttribute("aria-label") || anchor.textContent || "";
+        pushLink(href, title);
+      }
+      if (!options.anchorsOnly) {
+        for (const el of queryElements(region, "[data-href], [data-url], [href]:not(a):not(link):not(base)")) {
+          if (isPluginQuoteControl(el) || el.closest(PLUGIN_UI_SELECTOR)) {
+            continue;
+          }
+          const raw = (el.getAttribute("data-href") || el.getAttribute("data-url") || el.getAttribute("href") || "").trim();
+          const href = raw.startsWith("#") ? "" : resolveSnapshotUrl(raw, el.baseURI);
+          const title = el.getAttribute("title") || el.getAttribute("aria-label") || readCitationText(el) || "";
+          pushLink(href, title);
         }
       }
     }
-    return "";
+    return links;
+  }
+
+  function extractCitationLinks(citation, popovers) {
+    const regions = [citation, ...(Array.isArray(popovers) ? popovers : [])];
+    const enclosingAnchor = citation.parentElement?.closest("a[href]");
+    if (enclosingAnchor && !enclosingAnchor.closest(PLUGIN_UI_SELECTOR)
+      && !isPluginQuoteControl(enclosingAnchor)
+      && !enclosingAnchor.querySelector(CITATION_FORBIDDEN_DESCENDANT_SELECTOR)) {
+      regions.push(enclosingAnchor);
+    }
+    const parent = citation.parentElement;
+    if (parent && parent.matches("span, div") && !parent.matches(`${PROSE_INLINE_HOST_SELECTOR}, ${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)) {
+      const siblingAnchors = [...parent.children].filter((child) => child !== citation && child.matches("a[href]") && !isPluginQuoteControl(child));
+      const hasProseText = [...parent.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && Boolean(child.nodeValue.trim()));
+      if (!hasProseText && siblingAnchors.length === 1) {
+        regions.push(siblingAnchors[0]);
+      }
+    }
+    return collectAnchorsLinks(regions);
+  }
+
+  function getCitationHref(citation, popovers) {
+    const links = extractCitationLinks(citation, popovers);
+    return links.length ? links[0].href : "";
+  }
+
+  function getCitationBaseLabel(label) {
+    return formatCitationLabel(label || "").replace(/\s*\+\d{1,3}$/, "").trim().toLowerCase();
+  }
+
+  function getTurnCitationEntries(turn) {
+    if (!turn) {
+      return [];
+    }
+    const entries = [];
+    for (const root of getResponseContentRoots(turn)) {
+      const codeBlocks = getCodeBlockContexts(root);
+      const citations = getWebCitationContexts(root, codeBlocks);
+      for (const entry of citations) {
+        const citation = entry.target || entry;
+        const badges = [...citation.querySelectorAll(CITATION_BADGE_SELECTOR)]
+          .filter((node) => !node.closest(PLUGIN_UI_SELECTOR));
+        const sourceBadge = badges.length === 1 ? badges[0] : citation;
+        const icons = getCitationIcons(citation, sourceBadge);
+        const label = readCitationText(sourceBadge) || formatCitationLabel(icons[0]?.getAttribute("alt")) || "来源";
+        entries.push({ citation, source: entry.source || citation, label });
+      }
+    }
+    return entries;
+  }
+
+  function matchTurnCitationEntry(entries, request = {}) {
+    if (!entries.length) {
+      return null;
+    }
+    const targetLabel = formatCitationLabel(request.label || "").toLowerCase();
+    const targetBase = getCitationBaseLabel(request.label || "");
+    const targetIndex = Number.isInteger(request.citationIndex) ? request.citationIndex : -1;
+
+    if (targetIndex >= 0 && targetIndex < entries.length) {
+      const atIndex = entries[targetIndex];
+      const atLabel = formatCitationLabel(atIndex.label).toLowerCase();
+      const atBase = getCitationBaseLabel(atIndex.label);
+      if (!targetLabel || atLabel === targetLabel || (targetBase && atBase === targetBase)) {
+        return atIndex;
+      }
+    }
+    if (targetLabel) {
+      const exactMatches = entries.filter((entry) => formatCitationLabel(entry.label).toLowerCase() === targetLabel);
+      if (exactMatches.length === 1) {
+        return exactMatches[0];
+      }
+      if (exactMatches.length > 1 && targetIndex >= 0) {
+        return exactMatches[Math.min(targetIndex, exactMatches.length - 1)];
+      }
+    }
+    if (targetBase) {
+      const baseMatches = entries.filter((entry) => getCitationBaseLabel(entry.label) === targetBase);
+      if (baseMatches.length >= 1) {
+        return baseMatches[0];
+      }
+    }
+    return targetIndex >= 0 && targetIndex < entries.length ? entries[targetIndex] : null;
+  }
+
+  function rankCitationLinksForLabel(links, label) {
+    const base = getCitationBaseLabel(label).replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+    if (!base || links.length <= 1) {
+      return links;
+    }
+    return [...links].sort((a, b) => {
+      const scoreOf = (item) => {
+        const domainKey = (item.domain || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+        const titleKey = (item.title || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+        if (domainKey && (domainKey.includes(base) || base.includes(domainKey.split(".")[0] || ""))) {
+          return 2;
+        }
+        if (titleKey && titleKey.includes(base)) {
+          return 1;
+        }
+        return 0;
+      };
+      return scoreOf(b) - scoreOf(a);
+    });
+  }
+
+  function getInteractiveCitationTrigger(entry) {
+    const scope = entry.citation || entry.source;
+    const selector = `a[href], button, [role='button'], ${CITATION_TRIGGER_SELECTOR}, [aria-haspopup], [aria-controls], [popovertarget]`;
+    if (entry.source && entry.source.matches && entry.source.matches(selector)) {
+      return entry.source;
+    }
+    if (scope && scope.matches && scope.matches(selector)) {
+      return scope;
+    }
+    return scope?.querySelector(selector) || scope;
+  }
+
+  function collectProbedPopoverLinks(citation, beforePopovers, beforeAnchors) {
+    const popovers = getCitationPopovers(citation);
+    const popoverLinks = collectAnchorsLinks(popovers, { excludeHostApp: true, anchorsOnly: true });
+    if (popoverLinks.length) {
+      return { links: popoverLinks, containers: popovers };
+    }
+    const candidateSelector = `${CITATION_POPOVER_WRAPPER_SELECTOR}, aside, [data-testid*='source' i], [data-testid*='citation' i]`;
+    const newContainers = [...document.querySelectorAll(candidateSelector)].filter((node) => {
+      return !beforePopovers.has(node)
+        && !node.contains(citation)
+        && !citation.contains(node)
+        && !node.closest(PLUGIN_UI_SELECTOR);
+    });
+    const newLinks = collectAnchorsLinks(newContainers, {
+      excludeHostApp: true,
+      excludeAnchors: beforeAnchors,
+      anchorsOnly: true
+    });
+    if (newLinks.length) {
+      return { links: newLinks, containers: newContainers };
+    }
+    const strayAnchors = [...document.querySelectorAll("a[href]")].filter((anchor) => {
+      return !beforeAnchors.has(anchor) && !anchor.closest(PLUGIN_UI_SELECTOR) && !citation.contains(anchor);
+    });
+    if (strayAnchors.length) {
+      const links = collectAnchorsLinks(strayAnchors, { excludeHostApp: true, anchorsOnly: true });
+      if (links.length) {
+        return { links, containers: newContainers };
+      }
+    }
+    return { links: [], containers: newContainers };
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function waitForProbedLinks(citation, beforePopovers, beforeAnchors, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const result = collectProbedPopoverLinks(citation, beforePopovers, beforeAnchors);
+      if (result.links.length) {
+        return result;
+      }
+      await sleepMs(25);
+    }
+    return collectProbedPopoverLinks(citation, beforePopovers, beforeAnchors);
+  }
+
+  async function resolveCitationLinks(turn, request = {}) {
+    if (!turn || !turn.isConnected) {
+      return { ok: false, links: [] };
+    }
+    const entries = getTurnCitationEntries(turn);
+    const matched = matchTurnCitationEntry(entries, request);
+    if (!matched) {
+      return { ok: false, links: [] };
+    }
+    const staticLinks = extractCitationLinks(matched.citation, getCitationPopovers(matched.citation));
+    if (staticLinks.length) {
+      return {
+        ok: true,
+        links: rankCitationLinksForLabel(staticLinks, matched.label).slice(0, 10)
+      };
+    }
+
+    const trigger = getInteractiveCitationTrigger(matched);
+    if (!trigger || !trigger.isConnected) {
+      return { ok: false, links: [] };
+    }
+
+    const beforePopovers = new Set(document.querySelectorAll(`${CITATION_POPOVER_WRAPPER_SELECTOR}, aside, [data-testid*='source' i], [data-testid*='citation' i]`));
+    const beforeAnchors = new Set(document.querySelectorAll("a[href]"));
+    const wasHiddenTurn = turn.classList.contains(HIDDEN_TURN_CLASS);
+    const openedContainers = [];
+    let didClick = false;
+
+    document.documentElement.classList.add(CITATION_PROBING_CLASS);
+    if (wasHiddenTurn) {
+      turn.classList.add(CITATION_PROBE_HOST_CLASS);
+    }
+
+    try {
+      const rect = trigger.getBoundingClientRect();
+      const eventInit = {
+        bubbles: true,
+        cancelable: true,
+        clientX: Math.round(rect.left + rect.width / 2),
+        clientY: Math.round(rect.top + rect.height / 2)
+      };
+      if (typeof PointerEvent === "function") {
+        trigger.dispatchEvent(new PointerEvent("pointerover", eventInit));
+        trigger.dispatchEvent(new PointerEvent("pointerenter", { ...eventInit, bubbles: false }));
+      }
+      trigger.dispatchEvent(new MouseEvent("mouseover", eventInit));
+      trigger.dispatchEvent(new MouseEvent("mouseenter", { ...eventInit, bubbles: false }));
+      if (typeof trigger.focus === "function") {
+        trigger.focus({ preventScroll: true });
+      }
+
+      let probed = await waitForProbedLinks(matched.citation, beforePopovers, beforeAnchors, 200);
+      openedContainers.push(...probed.containers);
+
+      if (!probed.links.length) {
+        didClick = true;
+        if (typeof PointerEvent === "function") {
+          trigger.dispatchEvent(new PointerEvent("pointerdown", eventInit));
+        }
+        trigger.dispatchEvent(new MouseEvent("mousedown", eventInit));
+        if (typeof PointerEvent === "function") {
+          trigger.dispatchEvent(new PointerEvent("pointerup", eventInit));
+        }
+        trigger.dispatchEvent(new MouseEvent("mouseup", eventInit));
+        trigger.dispatchEvent(new MouseEvent("click", eventInit));
+
+        probed = await waitForProbedLinks(matched.citation, beforePopovers, beforeAnchors, 260);
+        openedContainers.push(...probed.containers);
+      }
+
+      const ranked = rankCitationLinksForLabel(probed.links, matched.label).slice(0, 10);
+      return { ok: ranked.length > 0, links: ranked };
+    } finally {
+      try {
+        if (typeof PointerEvent === "function") {
+          trigger.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+          trigger.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+        }
+        trigger.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+        trigger.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+        if (typeof trigger.blur === "function") {
+          trigger.blur();
+        }
+        if (didClick || openedContainers.some((node) => node.isConnected)) {
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+          for (const container of uniqueElements(openedContainers)) {
+            if (!container.isConnected) {
+              continue;
+            }
+            const closeBtn = container.querySelector("button[aria-label*='close' i], button[aria-label*='关闭']");
+            if (closeBtn && closeBtn.isConnected) {
+              closeBtn.click();
+            }
+          }
+        }
+      } catch (_error) {
+        // Ignore cleanup errors on detached host elements.
+      }
+      if (wasHiddenTurn) {
+        turn.classList.remove(CITATION_PROBE_HOST_CLASS);
+      }
+      document.documentElement.classList.remove(CITATION_PROBING_CLASS);
+    }
+  }
+
+  function getCitationIcons(citation, badge) {
+    const collect = (scope) => [...scope.querySelectorAll("img")]
+      .filter((img) => !img.closest(`${PLUGIN_UI_SELECTOR}, ${CITATION_POPOVER_SELECTOR}`)
+        && !isHiddenWithinScope(img, scope));
+    const scopeIcons = badge ? collect(badge) : [];
+    const allIcons = citation && citation !== badge ? collect(citation) : scopeIcons;
+    const candidates = allIcons.length > scopeIcons.length ? allIcons : scopeIcons;
+    const resolved = candidates.filter((img) => Boolean(resolveSnapshotUrl(img.currentSrc || img.getAttribute("src") || "", img.baseURI)));
+    return resolved.length ? resolved : candidates;
   }
 
   function normalizeWebCitations(snapshot, citations, clones, sources, format) {
-    for (const citation of citations) {
+    for (const entry of citations) {
+      const citation = entry.target || entry;
       const clone = clones.get(citation);
       // In DOM order an outer pill replaces its nested native citation link.
       if (!clone || !snapshot.contains(clone)) {
@@ -740,27 +2262,38 @@
       }
       const popovers = getCitationPopovers(citation);
       popovers.forEach((panel) => clones.get(panel)?.remove());
-      const badge = clone.querySelector(CITATION_BADGE_SELECTOR) || clone;
-      const icon = badge.querySelector("img");
-      const label = (badge.textContent.trim() || icon?.getAttribute("alt") || "来源")
-        .replace(/\s+/g, " ").replace(/\s*(\+\d+)$/, " $1").trim();
+      const badges = [...citation.querySelectorAll(CITATION_BADGE_SELECTOR)]
+        .filter((node) => !node.closest(PLUGIN_UI_SELECTOR));
+      const sourceBadge = badges.length === 1 ? badges[0] : citation;
+      const icons = getCitationIcons(citation, sourceBadge);
+      const label = readCitationText(sourceBadge) || formatCitationLabel(icons[0]?.getAttribute("alt")) || "来源";
       if (format === "text") {
         clone.replaceWith(document.createTextNode(`[${label}]`));
         continue;
       }
       const href = getCitationHref(citation, popovers);
-      const pill = document.createElement(href ? "a" : "span");
+      const insideAnchor = Boolean(clone.parentElement?.closest("a[href]"));
+      const pill = document.createElement(href && !insideAnchor ? "a" : "span");
       pill.className = "cgqa-rich-citation";
-      if (href) {
+      if (href && !insideAnchor) {
         pill.href = href;
-        const title = citation.getAttribute("title") || new URL(href).hostname;
+        const title = citation.getAttribute("title") || entry.source?.getAttribute("title") || new URL(href).hostname;
         pill.title = title;
       }
-      if (icon) {
+      let appendedIcons = 0;
+      for (const icon of icons) {
+        if (appendedIcons >= 3) {
+          break;
+        }
+        const src = getPortableImageSource(icon, clones.get(icon) || icon);
+        if (!src) {
+          continue;
+        }
         const portableIcon = document.createElement("img");
-        portableIcon.src = getPortableImageSource(sources.get(icon), icon);
+        portableIcon.src = src;
         portableIcon.alt = "";
         pill.append(portableIcon);
+        appendedIcons += 1;
       }
       pill.append(label);
       clone.replaceWith(pill);
@@ -870,6 +2403,13 @@
       } else if (node.matches("img")) {
         node.setAttribute("alt", description);
         node.setAttribute("src", getPortableImageSource(source, node));
+        if (source && !node.getAttribute("width") && !node.getAttribute("height") && isExplicitFaviconImage(source)) {
+          const size = getSmallIconPixelSize(source);
+          if (size) {
+            node.setAttribute("width", String(size.width));
+            node.setAttribute("height", String(size.height));
+          }
+        }
       }
     });
   }
@@ -886,16 +2426,21 @@
   }
 
   function getSnapshotRichClass(source) {
-    const component = RICH_COMPONENT_CLASSES[source?.getAttribute("data-d-component")];
-    if (component) {
-      return `cgqa-rich-${component}`;
+    if (!source) {
+      return "";
     }
-    if (source && isContentCardControl(source)) {
-      return "cgqa-rich-card";
+    const inlineElement = source.matches(INLINE_PHRASING_SELECTOR);
+    const insideParagraph = Boolean(source.closest("p"));
+    const component = RICH_COMPONENT_CLASSES[source.getAttribute("data-d-component")];
+    if (component) {
+      return inlineElement || insideParagraph ? "" : `cgqa-rich-${component}`;
+    }
+    if (isContentCardControl(source)) {
+      return inlineElement || insideParagraph ? "" : "cgqa-rich-card";
     }
     // Translate explicit live layout into our own vocabulary. Never retain
     // host utility classes or its style rules in the persisted response.
-    if (source?.isConnected && source.matches("div, section") && source.children.length > 1
+    if (source.isConnected && source.matches("div, section") && !insideParagraph && source.children.length > 1
       && !source.matches(`${TURN_SELECTOR}, ${ASSISTANT_CONTENT_ROOT_SELECTOR}`)) {
       const style = getComputedStyle(source);
       if (style.display === "grid") {
@@ -910,6 +2455,9 @@
 
   function normalizeSnapshotLayout(root, sources) {
     root.querySelectorAll("*").forEach((node) => {
+      if (!root.contains(node)) {
+        return;
+      }
       const source = sources.get(node);
       const richClass = getSnapshotRichClass(source);
       const classes = [...node.classList].filter((name) => /^cgqa-rich-(card|row|grid|list|title|text|media|placeholder|math|citation)$/.test(name)
@@ -941,11 +2489,20 @@
       if (node.matches("a[href]")) {
         node.setAttribute("href", resolveSnapshotUrl(node.getAttribute("href"), source?.baseURI));
       }
+      const insideParagraph = Boolean(node.closest("p"));
       if (node.matches("button")) {
-        const card = document.createElement("div");
-        card.className = richClass || "cgqa-rich-card";
-        card.append(...node.childNodes);
-        node.replaceWith(card);
+        const replacement = document.createElement(insideParagraph ? "span" : "div");
+        if (!insideParagraph) {
+          replacement.className = richClass || "cgqa-rich-card";
+        }
+        replacement.append(...node.childNodes);
+        node.replaceWith(replacement);
+      } else if (node.matches("div") && insideParagraph && !node.querySelector(CITATION_FORBIDDEN_DESCENDANT_SELECTOR)) {
+        // HTML5 parsers forcibly close <p> when encountering a <div>. Keep
+        // inline React/DIL wrappers inside paragraphs as phrasing <span>s.
+        const replacement = document.createElement("span");
+        replacement.append(...node.childNodes);
+        node.replaceWith(replacement);
       } else if (node.getAttribute("role") === "button") {
         node.removeAttribute("role");
         node.removeAttribute("tabindex");
@@ -1190,7 +2747,7 @@
   function findOfficialSelectionButtonGroup() {
     const buttons = Array.from(document.querySelectorAll("button")).filter((button) => {
       if (
-        button.closest(".cgqa-root, .cgqa-selection-menu")
+        button.closest(PLUGIN_UI_SELECTOR)
         || button.classList.contains(ATTACHED_SELECTION_BUTTON_CLASS)
         || button.classList.contains("cgqa-quote-chip")
       ) {
@@ -1399,6 +2956,9 @@
   function createBlockReferenceBar(block) {
     const bar = document.createElement("div");
     bar.className = BLOCK_REFERENCE_BAR_CLASS;
+    if (globalThis.CGQATheme && typeof CGQATheme.applyHostColorScheme === "function") {
+      CGQATheme.applyHostColorScheme(bar);
+    }
     bar.dataset.cgqaBlockReferenceKind = getBlockReferenceKind(block);
     const chips = document.createElement("div");
     chips.className = "cgqa-block-reference-chips";
@@ -1466,8 +3026,18 @@
     return count > 0 ? `提问 ${thread.displayIndex} · ${count}` : `提问 ${thread.displayIndex}`;
   }
 
+  function useCustomHighlights() {
+    return Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.isSupported());
+  }
+
   function updateMarkChip(thread) {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.updateThread(thread);
+    }
     document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
+      if (chip.classList.contains("cgqa-highlight-chip")) {
+        return;
+      }
       chip.textContent = getChipText(thread);
     });
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => {
@@ -1500,6 +3070,9 @@
   }
 
   function clearRenderedMarks() {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.clear();
+    }
     document.querySelectorAll(CHIP_SELECTOR).forEach((chip) => {
       chip.remove();
     });
@@ -1515,28 +3088,40 @@
     if (!threadId) {
       return;
     }
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.removeThread(threadId);
+    }
     document.querySelectorAll(getThreadChipSelector(threadId)).forEach((chip) => chip.remove());
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(threadId)}']`).forEach(removeBlockReferenceChip);
     document.querySelectorAll(getThreadMarkSelector(threadId)).forEach(unwrapMark);
   }
 
   function promoteThreadMark(thread) {
+    const promotedHighlight = Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.promoteThread(thread));
     const marks = document.querySelectorAll(getThreadMarkSelector(thread.threadId));
     marks.forEach((mark) => promoteQuotePart(mark, thread));
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => promoteQuotePart(chip, thread));
+    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
+      if (!chip.classList.contains("cgqa-highlight-chip")) {
+        promoteQuotePart(chip, thread);
+      }
+    });
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => promoteQuotePart(chip, thread));
     updateMarkChip(thread);
-    return marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
+    return promotedHighlight || marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
   }
 
   function hasThreadMark(threadId) {
     return Boolean(threadId && (
-      document.querySelector(getThreadMarkSelector(threadId))
+      (globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.hasThread(threadId))
+      || document.querySelector(getThreadMarkSelector(threadId))
       || document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(threadId)}']`)
     ));
   }
 
   function setActiveMark(threadId) {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.setActiveThread(threadId || "");
+    }
     document.querySelectorAll(MARK_SELECTOR).forEach((mark) => {
       mark.classList.toggle("is-active", mark.dataset.threadId === threadId);
     });
@@ -1553,6 +3138,15 @@
 
     if (slices.length === 0) {
       return false;
+    }
+
+    if (useCustomHighlights()) {
+      const ranges = CGQAQuoteHighlights.createRangesFromSlices(slices);
+      return CGQAQuoteHighlights.registerThread(thread, {
+        ranges,
+        container: markdown,
+        draft: Boolean(options.draft)
+      });
     }
 
     try {
@@ -1602,6 +3196,18 @@
     return !text || /^\s+$/.test(text);
   }
 
+  function getChipInsertionAnchor(mark) {
+    let anchor = getInlineCodeAncestor(mark) || mark;
+    while (anchor && anchor.parentElement) {
+      const outerMark = anchor.parentElement.closest(MARK_SELECTOR);
+      if (!outerMark) {
+        break;
+      }
+      anchor = getInlineCodeAncestor(outerMark) || outerMark;
+    }
+    return anchor;
+  }
+
   function wrapTextSlice(slice, thread, includeChip, options = {}) {
     let selectedNode = slice.node;
     if (slice.end < selectedNode.nodeValue.length) {
@@ -1615,7 +3221,7 @@
     selectedNode.parentNode.insertBefore(mark, selectedNode);
     mark.insertBefore(selectedNode, mark.firstChild);
     if (includeChip) {
-      const anchor = getInlineCodeAncestor(mark) || mark;
+      const anchor = getChipInsertionAnchor(mark);
       anchor.parentNode.insertBefore(createChipElement(thread, options), anchor.nextSibling);
     }
   }
@@ -1625,7 +3231,21 @@
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
     const block = complex ? complex.closest(SURFACE_SELECTOR) : null;
-    if (!block || !markdown.contains(block) || block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
+    if (!block || !markdown.contains(block)) {
+      return false;
+    }
+
+    if (useCustomHighlights()) {
+      const ranges = CGQAQuoteHighlights.createRangesForSurface(block);
+      return CGQAQuoteHighlights.registerThread(thread, {
+        ranges,
+        container: markdown,
+        hitElements: [block],
+        draft: Boolean(options.draft)
+      });
+    }
+
+    if (block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
       return false;
     }
 
@@ -1696,7 +3316,7 @@
     const markdowns = getAssistantContentRoots(turn);
     const preferredIndex = Number.isInteger(anchor.markdownIndex) ? anchor.markdownIndex : -1;
     const candidates = preferredIndex >= 0 && markdowns[preferredIndex]
-      ? [markdowns[preferredIndex]]
+      ? [markdowns[preferredIndex], ...markdowns.filter((_, index) => index !== preferredIndex)]
       : markdowns;
 
     for (const markdown of candidates) {
@@ -1853,7 +3473,7 @@
     if (role === "assistant") {
       return getAssistantContentText(getResponseContentRoots(turn));
     }
-    return getReadableText(message).trim();
+    return getReadableText(message, { allowUserContent: true }).trim();
   }
 
   function getThoughtBoundaryNodes(root) {
@@ -2048,19 +3668,23 @@
     const turnsToDecorate = new Map();
 
     records.forEach((record, index) => {
-      if (record.role !== "user" || !record.text) {
+      if (record.role === "user") {
+        const target = findHideTargetForUserRecord(record, normalizedTargets);
+        if (!target) {
+          return;
+        }
+        turnsToDecorate.set(record.turn, target);
+        getAssistantRecordsBeforeNextUser(records, index).forEach((assistantRecord) => {
+          turnsToDecorate.set(assistantRecord.turn, target);
+        });
         return;
       }
-
-      const target = findHideTargetForText(record.text, normalizedTargets);
-      if (!target) {
-        return;
+      if (record.role === "assistant" && !turnsToDecorate.has(record.turn)) {
+        const target = findHideTargetForAssistantRecord(record, normalizedTargets);
+        if (target) {
+          turnsToDecorate.set(record.turn, target);
+        }
       }
-
-      turnsToDecorate.set(record.turn, target);
-      getAssistantRecordsBeforeNextUser(records, index).forEach((assistantRecord) => {
-        turnsToDecorate.set(assistantRecord.turn, target);
-      });
     });
 
     const hiddenTurns = scopedTurns
@@ -2072,11 +3696,9 @@
       }
     });
 
+    // Keep plugin-generated turns CSS-hidden instead of removing them so
+    // historical replies stay refreshable after panel close or extension updates.
     turnsToDecorate.forEach((target, turn) => {
-      if (target.unload) {
-        removeMainTurn(turn);
-        return;
-      }
       hideMainTurn(turn, target);
     });
     return {
@@ -2086,31 +3708,15 @@
     };
   }
 
-  function syncKnownHiddenMainTurns(targets) {
-    const targetByPromptToken = new Map(normalizeHiddenTargets(targets).map((target) => {
-      return [target.promptToken, target];
-    }));
-
-    document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`).forEach((turn) => {
-      const target = targetByPromptToken.get(turn.dataset.cgqaHiddenPromptToken || "");
-      if (!target) {
-        return;
-      }
-      if (target.unload) {
-        removeMainTurn(turn);
-        return;
-      }
-      hideMainTurn(turn, target);
-    });
-  }
-
   function normalizeHiddenTargets(targets) {
     const seen = new Set();
     return (Array.isArray(targets) ? targets : []).map((target) => {
       const value = target && typeof target === "object" ? target : {};
       return {
-        ...value,
-        unload: Boolean(value.unload)
+        threadId: value.threadId || "",
+        promptToken: value.promptToken || "",
+        nativePromptSignature: /^(message|turn):.+/.test(value.nativePromptSignature || "") ? value.nativePromptSignature : "",
+        assistantSignature: /^(message|turn):.+/.test(value.assistantSignature || "") ? value.assistantSignature : ""
       };
     }).filter((target) => {
       const promptToken = target && target.promptToken;
@@ -2122,8 +3728,31 @@
     });
   }
 
-  function findHideTargetForText(text, targets) {
-    return targets.find((target) => text.includes(target.promptToken)) || null;
+  function getTurnRecordSignature(record) {
+    if (record && record.messageId) {
+      return `message:${record.messageId}`;
+    }
+    if (record && record.turnId) {
+      return `turn:${record.turnId}`;
+    }
+    return "";
+  }
+
+  function findHideTargetForUserRecord(record, targets) {
+    const text = record && record.text || "";
+    const signature = getTurnRecordSignature(record);
+    return targets.find((target) => {
+      return Boolean(text && text.includes(target.promptToken))
+        || Boolean(signature && target.nativePromptSignature && signature === target.nativePromptSignature);
+    }) || null;
+  }
+
+  function findHideTargetForAssistantRecord(record, targets) {
+    const signature = getTurnRecordSignature(record);
+    if (!signature) {
+      return null;
+    }
+    return targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
   }
 
   function getAssistantRecordsBeforeNextUser(records, startIndex) {
@@ -2153,14 +3782,6 @@
     }
   }
 
-  function removeMainTurn(turn) {
-    if (!turn || turn.closest(".cgqa-root")) {
-      return;
-    }
-    hideThoughtControlsForTurn(turn);
-    turn.remove();
-  }
-
   function unhideMainTurn(turn) {
     if (turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.remove(HIDDEN_TURN_CLASS);
@@ -2176,7 +3797,7 @@
 
   function hideThoughtControlsForTurn(turn) {
     getThoughtControlCandidates(turn).forEach((node) => {
-      node.classList.add(HIDDEN_NATIVE_CONTROL_CLASS);
+      node.classList.add(HIDDEN_THOUGHT_CONTROL_CLASS);
       node.dataset.cgqaHiddenThoughtControl = "true";
     });
   }
@@ -2184,7 +3805,7 @@
   function unhideThoughtControlsForTurn(turn) {
     getThoughtControlCandidates(turn).forEach((node) => {
       if (node.dataset.cgqaHiddenThoughtControl === "true") {
-        node.classList.remove(HIDDEN_NATIVE_CONTROL_CLASS);
+        node.classList.remove(HIDDEN_THOUGHT_CONTROL_CLASS);
         delete node.dataset.cgqaHiddenThoughtControl;
       }
     });
@@ -2242,7 +3863,9 @@
       const style = getComputedStyle(node);
       // Plugin-hidden main-chat replies still belong to the current branch
       // and must remain capturable. A hidden host workspace never does.
-      const pluginHidden = node.classList.contains(HIDDEN_TURN_CLASS) || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS);
+      const pluginHidden = node.classList.contains(HIDDEN_TURN_CLASS)
+        || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
+        || node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS);
       if (node.hidden || node.matches(HIDDEN_UI_SELECTOR)
         || style.display === "none" && !pluginHidden || style.visibility === "hidden" || style.visibility === "collapse") {
         return false;
@@ -2310,7 +3933,11 @@
   }
 
   function hasPendingImageGeneration(context) {
-    const turn = getTurnScope(context).at(-1);
+    const scopedTurns = getTurnScope(context);
+    const turns = (!scopedTurns.length && context && (!context.tailTurn || !context.tailTurn.isConnected))
+      ? getAllTurns()
+      : scopedTurns;
+    const turn = turns.at(-1);
     if (!turn || getTurnRole(turn) !== "assistant") {
       return false;
     }
@@ -2339,9 +3966,6 @@
     }
     unhideNativeGenerationControl(button);
     clickElement(button);
-    if (typeof button.click === "function") {
-      button.click();
-    }
     clearNativeControlTooltips();
     await new Promise((resolve) => setTimeout(resolve, 250));
     return true;
@@ -2394,42 +4018,64 @@
       "button[aria-label*='停止']",
       "[role='button'][aria-label*='停止']"
     ];
-    return selectors.map((selector) => {
+    for (const selector of selectors) {
       try {
-        return document.querySelector(selector);
+        const match = Array.from(document.querySelectorAll(selector)).find(isGenerationControlButton);
+        if (match) {
+          return match;
+        }
       } catch (_error) {
-        return null;
+        // Ignore unsupported selector syntax.
       }
-    }).find(isGenerationControlButton)
-      || Array.from(document.querySelectorAll("button, [role='button']")).find(isGenerationControlButton)
-      || null;
+    }
+    return Array.from(document.querySelectorAll("button, [role='button']")).find(isGenerationControlButton) || null;
   }
 
   function isGenerationControlButton(node) {
-    return Boolean(
-      node
-      && node.nodeType === Node.ELEMENT_NODE
-      && !node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast")
-      && isInActivePageBranch(node)
-      && !node.disabled
-      && node.getAttribute("aria-disabled") !== "true"
-      && isGenerationControlText(getNodeControlText(node))
-    );
+    if (
+      !node
+      || node.nodeType !== Node.ELEMENT_NODE
+      || node.closest(PLUGIN_UI_SELECTOR)
+      || !isInActivePageBranch(node)
+      || node.disabled
+      || node.getAttribute("aria-disabled") === "true"
+    ) {
+      return false;
+    }
+    const controlText = getNodeControlText(node);
+    if (!isGenerationControlText(controlText)) {
+      return false;
+    }
+    // Avoid mistaking arbitrary sidebar history links or non-composer buttons
+    // whose text happens to include "stop"/"停止" for a generation stop button.
+    const composer = getComposerContainer();
+    if (composer && composer !== document && composer.contains(node)) {
+      return true;
+    }
+    if (node.closest("nav, aside") || isContentCardControl(node)) {
+      return false;
+    }
+    const explicitLabel = [
+      node.getAttribute("aria-label") || "",
+      node.getAttribute("title") || "",
+      node.getAttribute("data-testid") || ""
+    ].join(" ").toLowerCase();
+    return Boolean(explicitLabel && isGenerationControlText(explicitLabel));
   }
 
   function getNodeControlText(node) {
+    const textContent = String(node.textContent || "").replace(/\s+/g, " ").trim();
     return [
       node.getAttribute("aria-label") || "",
       node.getAttribute("title") || "",
       node.getAttribute("data-testid") || "",
-      node.getAttribute("class") || "",
-      node.textContent || ""
+      textContent.length <= 48 ? textContent : ""
     ].join(" ").toLowerCase();
   }
 
   function isGenerationControlText(text) {
-    return (/停止|stop|中止/.test(text) || /cancel\s+(generation|response|stream|image)/.test(text))
-      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice/.test(text);
+    return (/(?:^|[\s_-])stop(?:$|[\s_-])|停止|中止/i.test(text) || /\bcancel\s+(generation|response|stream|image)\b/i.test(text))
+      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice/i.test(text);
   }
 
   function hideNativeGenerationControl(node) {
@@ -2469,7 +4115,12 @@
 
     editor.focus();
     if (editor.tagName === "TEXTAREA") {
-      editor.value = text;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+      if (setter && typeof setter.set === "function") {
+        setter.set.call(editor, text);
+      } else {
+        editor.value = text;
+      }
       editor.dispatchEvent(new Event("input", { bubbles: true }));
       return true;
     }
@@ -2590,7 +4241,7 @@
         blurActiveElement();
         return;
       }
-      if (!shouldRetrySubmission(text)) {
+      if (!shouldRetrySubmission(initialUserTurnCount, text)) {
         blurActiveElement();
         return;
       }
@@ -2602,7 +4253,7 @@
       blurActiveElement();
       return;
     }
-    if (!shouldRetrySubmission(text)) {
+    if (!shouldRetrySubmission(initialUserTurnCount, text)) {
       blurActiveElement();
       return;
     }
@@ -2635,7 +4286,9 @@
 
   function clearNativeControlTooltips() {
     getNativeControlTooltipCandidates().forEach((node) => {
-      node.remove();
+      node.setAttribute("data-cgqa-dismissed-tooltip", "true");
+      node.style.setProperty("display", "none", "important");
+      node.style.setProperty("pointer-events", "none", "important");
     });
   }
 
@@ -2649,18 +4302,27 @@
   }
 
   function isNativeControlTooltip(node) {
-    if (!node || node.closest(".cgqa-root, .cgqa-selection-menu, .cgqa-toast, .cgqa-quick-settings-menu")) {
+    if (!node || node.closest(`${PLUGIN_UI_SELECTOR}, .cgqa-quick-settings-menu`)) {
       return false;
     }
-    const text = String(node.textContent || "").trim().toLowerCase();
+    if (node.matches("[data-radix-popper-content-wrapper]")
+      && !node.matches("[role='tooltip'], [data-radix-tooltip-content-wrapper], [data-radix-tooltip-content]")
+      && (!node.querySelector("[role='tooltip'], [data-radix-tooltip-content]")
+        || node.querySelector("[role='menu'], [role='dialog'], [role='listbox']"))) {
+      return false;
+    }
+    const text = String(node.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!text || text.length > 64) {
+      return false;
+    }
     return isGenerationControlText(text)
       || isSendControlTooltipText(text)
       || isTopLeftFloatingTooltip(node, text);
   }
 
   function isSendControlTooltipText(text) {
-    return /发送|send|submit|提交|enter|return|↵/.test(text)
-      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/.test(text);
+    return (/(?:^|\b)(?:send|submit|enter|return)(?:\b|$)|发送|提交|↵/i.test(text))
+      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/i.test(text);
   }
 
   function isTopLeftFloatingTooltip(node, text) {
@@ -2669,7 +4331,7 @@
       && rect.height > 0
       && rect.left < 96
       && rect.top < 96
-      && /答|发送|停止|stop|send|enter|return|↵/.test(text);
+      && /(?:^|\b)(?:stop|send|enter|return)(?:\b|$)|答|发送|停止|↵/i.test(text);
   }
 
   function pressEnterOnPrompt() {
@@ -2734,17 +4396,26 @@
     return getNativeGenerationControlCandidates().length > 0;
   }
 
-  function shouldRetrySubmission(promptText) {
-    if (hasSubmissionStarted(getUserTurnCount(), promptText)) {
+  function normalizePromptComparisonText(text) {
+    return normalizeText(String(text || "")).replace(/\s+/g, " ").trim();
+  }
+
+  function shouldRetrySubmission(initialUserTurnCount, promptText) {
+    if (hasSubmissionStarted(initialUserTurnCount, promptText)) {
       return false;
     }
 
-    const currentPrompt = getPromptText().trim();
-    if (!currentPrompt || currentPrompt !== String(promptText || "").trim()) {
+    const currentPrompt = getPromptText();
+    if (!currentPrompt.trim()) {
       return false;
     }
 
-    return Boolean(findSendButton({ hasPromptText: true }));
+    const trackingToken = extractTrackingToken(promptText);
+    if (trackingToken && currentPrompt.includes(trackingToken)) {
+      return true;
+    }
+
+    return normalizePromptComparisonText(currentPrompt) === normalizePromptComparisonText(promptText);
   }
 
   function extractTrackingToken(text) {
@@ -2754,7 +4425,7 @@
 
   function blurActiveElement() {
     const active = document.activeElement;
-    if (active && active !== document.body && typeof active.blur === "function") {
+    if (active && active !== document.body && !active.closest(PLUGIN_UI_SELECTOR) && typeof active.blur === "function") {
       active.blur();
     }
   }
@@ -2778,13 +4449,13 @@
     getAllTurnRecords,
     getAssistantMessageRecords,
     syncHiddenMainTurns,
-    syncKnownHiddenMainTurns,
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,
     isResponseGenerating,
     stopGeneration,
     completePendingResponse,
+    resolveCitationLinks,
     getScrollContainer,
     submitPrompt
   };

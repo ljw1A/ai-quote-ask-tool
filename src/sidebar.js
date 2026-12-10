@@ -65,6 +65,7 @@
       arrowUp: ["M12 19V5", "M5 12l7-7 7 7"],
       chevronUp: ["M6 15l6-6 6 6"],
       check: ["M20 6L9 17l-5-5"],
+      copy: ["M9 9h10v10H9z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"],
       clock: ["M12 6v6l4 2", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"],
       externalLink: ["M7 17 17 7", "M9 7h8v8"],
       eye: ["M2 12C6 3 18 3 22 12c-4 9-16 9-20 0z", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
@@ -83,7 +84,9 @@
         "M8 9h8",
         "M8 13h5"
       ],
-      list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"]
+      list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
+      panelRight: ["M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M15 3v18"],
+      floatingWindow: ["M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M3 9h18"]
     };
     return icons[name] || [];
   }
@@ -115,16 +118,193 @@
       "visibility: visible !important",
       "opacity: 1 !important",
       "pointer-events: auto !important",
+      "cursor: var(--cgqa-panel-cursor, auto) !important",
+      "user-select: var(--cgqa-panel-user-select, auto) !important",
       "color: var(--cgqa-panel-text) !important",
       "background: var(--cgqa-panel-bg) !important",
-      "border: 1px solid rgba(218,226,223,0.96) !important",
-      "border-radius: 24px !important",
-      "box-shadow: 0 26px 70px rgba(15,23,42,0.13), 0 12px 30px rgba(15,23,42,0.08), 0 2px 8px rgba(15,23,42,0.05) !important",
-      "font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important"
+      "border: 1px solid var(--cgqa-panel-border, rgba(13,13,13,0.1)) !important",
+      "border-radius: 20px !important",
+      "box-shadow: var(--cgqa-panel-shadow, 0 24px 64px rgba(0,0,0,0.12), 0 8px 24px rgba(0,0,0,0.06), 0 2px 6px rgba(0,0,0,0.04)) !important",
+      "font-family: ui-sans-serif, -apple-system, system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important"
     ].join(";");
   }
 
-  function buildSidebar(callbacks) {
+  function detectHostInlineColorScheme() {
+    const targets = [document.documentElement, document.body].filter(Boolean);
+    for (const target of targets) {
+      const classes = target.classList;
+      if (classes && (classes.contains("dark") || classes.contains("dark-theme") || classes.contains("theme-dark")
+        || classes.contains("light") || classes.contains("light-theme") || classes.contains("theme-light"))) {
+        // Class-based host themes are driven directly by reactive CSS selectors in theme.css.
+        return "";
+      }
+      for (const attr of ["data-theme", "data-color-mode", "data-color-scheme"]) {
+        const value = (target.getAttribute(attr) || "").trim().toLowerCase();
+        if (value === "dark" || value === "light") {
+          return "";
+        }
+      }
+    }
+    for (const target of targets) {
+      const inlineScheme = (target.style && target.style.colorScheme || "").trim().toLowerCase();
+      if (inlineScheme === "dark" || inlineScheme === "light") {
+        return inlineScheme;
+      }
+    }
+    const computedScheme = (getComputedStyle(document.documentElement).colorScheme || "").trim().toLowerCase();
+    return computedScheme === "dark" || computedScheme === "light" ? computedScheme : "";
+  }
+
+  function applyHostColorScheme(node) {
+    if (!node || !node.dataset) {
+      return;
+    }
+    if (globalThis.CGQATheme && typeof CGQATheme.applyHostColorScheme === "function") {
+      CGQATheme.applyHostColorScheme(node);
+      return;
+    }
+    const scheme = detectHostInlineColorScheme();
+    if (scheme) {
+      node.dataset.cgqaColorScheme = scheme;
+    } else {
+      delete node.dataset.cgqaColorScheme;
+    }
+  }
+
+  function formatCodeBlockLangLabel(lang) {
+    const value = String(lang || "").trim().toLowerCase();
+    if (!value || /^(?:text|plaintext|plain|none)$/i.test(value)) {
+      return "纯文本";
+    }
+    const displayMap = {
+      cpp: "c++",
+      csharp: "c#",
+      fsharp: "f#",
+      "objective-cpp": "objective-c++"
+    };
+    return displayMap[value] || value;
+  }
+
+  function enhanceCodeBlock(pre) {
+    if (!pre || !pre.parentNode || pre.closest(".cgqa-code-block")) {
+      return;
+    }
+    const code = pre.querySelector(":scope > code");
+    const langClass = code && [...code.classList].find((name) => /^language-[\w-]+$/.test(name));
+    const lang = langClass ? langClass.slice("language-".length) : "";
+    const isNamedLang = Boolean(lang && !/^(?:text|plaintext|plain|none)$/i.test(lang));
+    if (isNamedLang) {
+      pre.dataset.cgqaLang = lang;
+    } else {
+      delete pre.dataset.cgqaLang;
+    }
+
+    const wrapper = createElement("div", "cgqa-code-block");
+    if (isNamedLang) {
+      wrapper.dataset.cgqaLang = lang;
+    }
+    const header = createElement("div", "cgqa-code-header");
+    const langLabel = createElement("span", "cgqa-code-lang", formatCodeBlockLangLabel(lang));
+    const copyButton = createElement("button", "cgqa-code-copy");
+    copyButton.type = "button";
+    copyButton.title = "复制代码";
+    copyButton.setAttribute("aria-label", "复制代码");
+    const renderCopyButtonState = (copied) => {
+      copyButton.classList.toggle("is-copied", copied);
+      copyButton.replaceChildren(
+        createSvgIcon(copied ? "check" : "copy", "cgqa-svg-icon cgqa-code-copy-icon"),
+        createElement("span", "cgqa-code-copy-label", copied ? "已复制" : "复制代码")
+      );
+      const label = copied ? "已复制" : "复制代码";
+      copyButton.title = label;
+      copyButton.setAttribute("aria-label", label);
+    };
+    renderCopyButtonState(false);
+
+    let resetTimer = 0;
+    copyButton.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const sourceText = code ? code.textContent : pre.textContent;
+      const ok = await copyTextToClipboard(sourceText);
+      if (!ok) {
+        showToast("复制代码失败，请手动选中复制。");
+        return;
+      }
+      renderCopyButtonState(true);
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        if (copyButton.isConnected) {
+          renderCopyButtonState(false);
+        }
+      }, 1500);
+    });
+
+    header.append(langLabel, copyButton);
+    pre.parentNode.insertBefore(wrapper, pre);
+    wrapper.append(header, pre);
+  }
+
+  function enhanceRenderedRichHtml(container, options = {}) {
+    if (!container) {
+      return;
+    }
+    const resolvableCitations = Boolean(options.resolvableCitations);
+    container.querySelectorAll(".cgqa-rich-citation").forEach((pill) => {
+      if (resolvableCitations && pill.tagName === "SPAN") {
+        pill.classList.add("is-resolvable");
+        pill.setAttribute("role", "button");
+        pill.tabIndex = 0;
+        if (!pill.title) {
+          pill.title = "点击打开来源链接";
+        }
+      }
+      const last = pill.lastChild;
+      if (!last || last.nodeType !== Node.TEXT_NODE) {
+        return;
+      }
+      const match = last.nodeValue.match(/^(.*\S)(\s+)(\+\d{1,3})$/);
+      if (!match) {
+        return;
+      }
+      last.nodeValue = `${match[1]}${match[2]}`;
+      pill.append(createElement("span", "cgqa-citation-count", match[3]));
+    });
+    Array.from(container.querySelectorAll("pre")).forEach(enhanceCodeBlock);
+  }
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || "");
+    if (!value) {
+      return false;
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        return true;
+      } catch (_error) {
+        // Fall through to execCommand fallback.
+      }
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = value;
+      textarea.setAttribute("readonly", "");
+      textarea.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+      (document.body || document.documentElement).append(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      textarea.remove();
+      return Boolean(copied);
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function buildSidebar(callbacks, buildOptions = {}) {
+    const embedded = Boolean(buildOptions && buildOptions.embedded);
+    const mountContainer = buildOptions && buildOptions.container || null;
+    let colorScheme = String(buildOptions && buildOptions.colorScheme || "");
     let root = null;
     let input = null;
     let activeThreadId = "";
@@ -136,16 +316,32 @@
     let streamingRenderStates = new Map();
     let panelSize = null;
     let panelInteractions = null;
+    let panelCleanup = null;
     let quoteView = null;
     let quoteState = createQuoteViewState();
     let replySourcePicker = null;
+    let citationPopover = null;
+    const resolvableCitations = Boolean(callbacks && typeof callbacks.onOpenCitation === "function");
+
+    function removeOwnedPanel() {
+      if (embedded) {
+        if (root) {
+          root.remove();
+        }
+        if (mountContainer) {
+          mountContainer.querySelectorAll(".cgqa-root").forEach((node) => node.remove());
+        }
+        return;
+      }
+      removePanel();
+    }
 
     function render(thread, options = {}) {
       clearPanelInteractions();
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
       if (!thread) {
-        removePanel();
+        removeOwnedPanel();
         root = null;
         input = null;
         activeThreadId = "";
@@ -157,6 +353,10 @@
       }
 
       const previousMessages = root && root.querySelector(".cgqa-messages");
+      const previousInput = root && root.querySelector(".cgqa-input");
+      const preservedInputValue = options.preserveInput && previousInput && activeThreadId === thread.threadId
+        ? previousInput.value
+        : "";
       const scrollSnapshot = getMessageScrollSnapshot(previousMessages);
       const sameThread = activeThreadId === thread.threadId;
       const reason = options.reason || "update";
@@ -173,6 +373,9 @@
       }
 
       const panelView = createPanel(callbacks, thread, {
+        embedded,
+        container: mountContainer,
+        colorScheme,
         quoteState,
         onQuoteLayoutChange: () => {
           autoScrollMessages = isMessageScrollNearBottom(getMessageScrollElement(root));
@@ -182,22 +385,33 @@
       });
       root = panelView.root;
       quoteView = panelView.quoteView;
+      panelCleanup = panelView.cleanup || null;
       input = root.querySelector(".cgqa-input");
+      if (preservedInputValue && input && !input.disabled) {
+        input.value = preservedInputValue;
+        const send = root.querySelector(".cgqa-send-button");
+        updateSendState(input, send, root.dataset.cgqaInputDisabled === "true");
+      }
       activeThreadId = thread.threadId;
-      syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+      if (!embedded) {
+        syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+      }
       autoResizeInput(input);
       syncQuoteView();
-      panelInteractions = bindPanelInteractions(root, (size) => {
-        panelSize = size;
-        autoResizeInput(input);
-        syncQuoteView();
-        syncCurrentMessageScrollStatus();
-      });
+      if (!embedded) {
+        panelInteractions = bindPanelInteractions(root, (size) => {
+          panelSize = size;
+          autoResizeInput(input);
+          syncQuoteView();
+          syncCurrentMessageScrollStatus();
+        });
+      }
       const messages = root.querySelector(".cgqa-messages");
       messages.querySelectorAll(".cgqa-message").forEach((message) => {
         restoreDisclosureStates(message, disclosureStates.get(message.dataset.messageIndex));
       });
       bindMessageScrollState(messages);
+      bindCitationInteractions(messages, thread.threadId);
       applyMessageScrollState(messages, scrollSnapshot, {
         sameThread,
         reason,
@@ -266,11 +480,25 @@
       return true;
     }
 
+    function setColorScheme(nextScheme) {
+      colorScheme = String(nextScheme || "").trim().toLowerCase();
+      if (root && root.dataset) {
+        if (colorScheme === "dark" || colorScheme === "light") {
+          root.dataset.cgqaColorScheme = colorScheme;
+        } else {
+          delete root.dataset.cgqaColorScheme;
+        }
+      }
+    }
+
     function handleResize() {
       closeReplySourcePicker();
+      closeCitationPopover();
       if (root && root.isConnected) {
-        panelInteractions.cancel();
-        syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+        if (!embedded && panelInteractions) {
+          panelInteractions.cancel();
+          syncPanelToViewport(root, panelSize || getDefaultPanelSize());
+        }
         autoResizeInput(input);
         syncQuoteView();
         syncCurrentMessageScrollStatus();
@@ -283,7 +511,7 @@
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
       clearProgrammaticScrollReset();
-      removePanel();
+      removeOwnedPanel();
       root = null;
       input = null;
       activeThreadId = "";
@@ -294,6 +522,11 @@
 
     function clearPanelInteractions() {
       closeReplySourcePicker();
+      closeCitationPopover();
+      if (panelCleanup) {
+        panelCleanup();
+        panelCleanup = null;
+      }
       if (quoteView) {
         quoteView.destroy();
         quoteView = null;
@@ -329,11 +562,11 @@
       if (!root?.isConnected || threadId !== activeThreadId || !sources.length) {
         return false;
       }
-      if (quoteView) {
-        quoteView.close();
-      }
       const panel = root;
       const previousFocus = document.activeElement;
+      if (quoteView) {
+        quoteView.close({ restoreFocus: false });
+      }
       const dialog = createElement("section", "cgqa-reply-source-picker");
       dialog.setAttribute("role", "dialog");
       dialog.setAttribute("aria-label", "选择对应的图片");
@@ -388,9 +621,169 @@
       return true;
     }
 
+    function closeCitationPopover(restoreFocus = false) {
+      const active = citationPopover;
+      if (!active) {
+        return;
+      }
+      citationPopover = null;
+      document.removeEventListener("pointerdown", active.onOutsidePointer, true);
+      document.removeEventListener("keydown", active.onEscape, true);
+      active.dialog.remove();
+      if (restoreFocus && active.previousFocus && active.previousFocus.isConnected) {
+        active.previousFocus.focus({ preventScroll: true });
+      }
+    }
+
+    function showCitationSourcesPopover(threadId, messageIndex, citationIndex, links, anchorPill = null) {
+      closeCitationPopover();
+      if (!root || !root.isConnected || threadId !== activeThreadId || !Array.isArray(links) || !links.length) {
+        return false;
+      }
+      const panel = root;
+      const previousFocus = document.activeElement;
+      if (quoteView) {
+        quoteView.close({ restoreFocus: false });
+      }
+      closeReplySourcePicker();
+
+      let anchor = anchorPill && anchorPill.isConnected ? anchorPill : null;
+      if (!anchor && Number.isInteger(messageIndex)) {
+        const msgEl = panel.querySelector(`.cgqa-message[data-message-index='${messageIndex}']`);
+        const pills = msgEl ? msgEl.querySelectorAll(".cgqa-rich-citation") : [];
+        if (Number.isInteger(citationIndex) && citationIndex >= 0 && citationIndex < pills.length) {
+          anchor = pills[citationIndex];
+        }
+      }
+
+      const dialog = createElement("section", "cgqa-citation-popover");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-label", "引用来源链接");
+      const header = createElement("header", "cgqa-citation-popover-header");
+      header.append(createElement("strong", "cgqa-citation-popover-title", `引用来源 (${links.length})`));
+      const close = createElement("button", "cgqa-icon-button", "×");
+      close.type = "button";
+      close.setAttribute("aria-label", "关闭来源列表");
+      close.addEventListener("click", () => closeCitationPopover(true));
+      header.append(close);
+
+      const list = createElement("div", "cgqa-citation-popover-list");
+      links.forEach((item) => {
+        if (!item || !/^https?:\/\//i.test(item.href || "")) {
+          return;
+        }
+        const link = createElement("a", "cgqa-citation-popover-link");
+        link.href = item.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const titleEl = createElement("span", "cgqa-citation-popover-item-title", item.title || item.domain || item.href);
+        const domainEl = createElement("span", "cgqa-citation-popover-item-domain", item.domain || item.href);
+        link.append(titleEl, domainEl);
+        link.addEventListener("click", () => {
+          closeCitationPopover(false);
+        });
+        list.append(link);
+      });
+      if (!list.childElementCount) {
+        return false;
+      }
+
+      const onOutsidePointer = (event) => {
+        if (!dialog.contains(event.target) && (!anchor || !anchor.contains(event.target))) {
+          closeCitationPopover();
+        }
+      };
+      const onEscape = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeCitationPopover(true);
+        }
+      };
+
+      dialog.append(header, list);
+      panel.append(dialog);
+
+      const panelRect = panel.getBoundingClientRect();
+      const headerHeight = panel.querySelector(".cgqa-panel-header")?.offsetHeight || 56;
+      const dialogRect = dialog.getBoundingClientRect();
+      let top = headerHeight + 8;
+      if (anchor) {
+        const anchorRect = anchor.getBoundingClientRect();
+        const belowTop = anchorRect.bottom - panelRect.top + 6;
+        const aboveTop = anchorRect.top - panelRect.top - dialogRect.height - 6;
+        if (belowTop + dialogRect.height <= panelRect.height - 12) {
+          top = belowTop;
+        } else if (aboveTop >= headerHeight + 4) {
+          top = aboveTop;
+        } else {
+          top = Math.max(headerHeight + 6, Math.min(belowTop, panelRect.height - dialogRect.height - 12));
+        }
+      }
+      dialog.style.setProperty("--cgqa-citation-popover-top", `${Math.round(top)}px`);
+
+      citationPopover = { dialog, previousFocus, onOutsidePointer, onEscape };
+      document.addEventListener("pointerdown", onOutsidePointer, true);
+      document.addEventListener("keydown", onEscape, true);
+      const firstLink = list.querySelector("a");
+      if (firstLink) {
+        firstLink.focus({ preventScroll: true });
+      }
+      return true;
+    }
+
+    function bindCitationInteractions(messages, threadId) {
+      if (!messages || !resolvableCitations) {
+        return;
+      }
+      const activate = async (event) => {
+        const pill = event.target && event.target.closest ? event.target.closest("span.cgqa-rich-citation.is-resolvable") : null;
+        if (!pill || !messages.contains(pill) || pill.classList.contains("is-loading")) {
+          return;
+        }
+        const messageEl = pill.closest(".cgqa-message[data-message-index]");
+        const htmlBody = pill.closest(".cgqa-message-html");
+        if (!messageEl || !htmlBody) {
+          return;
+        }
+        const messageIndex = Number(messageEl.dataset.messageIndex);
+        if (!Number.isInteger(messageIndex)) {
+          return;
+        }
+        const allPills = [...htmlBody.querySelectorAll(".cgqa-rich-citation")];
+        const citationIndex = allPills.indexOf(pill);
+        const label = String(pill.textContent || "").replace(/\s+/g, " ").trim();
+        event.preventDefault();
+        event.stopPropagation();
+        pill.classList.add("is-loading");
+        try {
+          const result = await callbacks.onOpenCitation(threadId, messageIndex, {
+            citationIndex,
+            label
+          });
+          if (!root || !root.isConnected || activeThreadId !== threadId) {
+            return;
+          }
+          if (result && result.ok && Array.isArray(result.links) && result.links.length > 1 && !result.opened) {
+            showCitationSourcesPopover(threadId, messageIndex, citationIndex, result.links, pill);
+          }
+        } finally {
+          if (pill.isConnected) {
+            pill.classList.remove("is-loading");
+          }
+        }
+      };
+      messages.addEventListener("click", activate);
+      messages.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          activate(event);
+        }
+      });
+    }
+
     window.addEventListener("resize", handleResize);
 
-    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, showReplySourcePicker, destroy };
+    return { render, focusInput, isOpen, updateReplyStyle, updateStreamingMessage, showReplySourcePicker, showCitationSourcesPopover, setColorScheme, destroy };
 
     function bindMessageScrollState(messages) {
       if (!messages) {
@@ -493,6 +886,12 @@
 
     function applyMixedStreamingMessageUpdate(body, update) {
       const state = getStreamingRenderState(update);
+      if (body.classList.contains("is-generating") && !update.html && isPendingGeneratingText(update.text)) {
+        clearFormattedStreamingUpdate();
+        replaceMessageBodyText(body, update.text);
+        state.formattedView = false;
+        return;
+      }
       if (!hasFormattedStreamingPayload(update)) {
         clearFormattedStreamingUpdate();
         replaceMessageBodyText(body, update.text);
@@ -533,9 +932,15 @@
     function renderFormattedStreamingUpdate(body, update, state) {
       try {
         if (update.html) {
-          replaceMessageBodyHtml(body, update.html, { sanitized: update.htmlSanitized });
+          if (!replaceMessageBodyHtml(body, update.html, { sanitized: update.htmlSanitized, resolvableCitations })) {
+            state.formattedView = false;
+            return;
+          }
         } else if (update.markdown) {
-          replaceMessageBodyMarkdown(body, update.text);
+          if (!replaceMessageBodyMarkdown(body, update.text, { resolvableCitations })) {
+            state.formattedView = false;
+            return;
+          }
         } else {
           replaceMessageBodyText(body, update.text);
           state.formattedView = false;
@@ -553,12 +958,23 @@
   }
 
   function createPanel(callbacks, thread, options = {}) {
-    removePanel();
+    const embedded = Boolean(options.embedded);
+    const mountContainer = options.container || null;
+    if (embedded && mountContainer) {
+      mountContainer.querySelectorAll(".cgqa-root").forEach((node) => node.remove());
+    } else {
+      removePanel();
+    }
 
-    const panel = createElement("aside", "cgqa-root is-open");
-    panel.id = "cgqa-root";
+    const panel = createElement("aside", embedded ? "cgqa-root is-open is-embedded" : "cgqa-root is-open");
+    panel.id = embedded ? "cgqa-sidepanel-root" : "cgqa-root";
     panel.setAttribute("aria-live", "polite");
-    applyPanelStyle(panel);
+    if (!embedded) {
+      applyPanelStyle(panel);
+      applyHostColorScheme(panel);
+    } else if (options.colorScheme === "dark" || options.colorScheme === "light") {
+      panel.dataset.cgqaColorScheme = options.colorScheme;
+    }
     const quickAsk = isQuickAskThread(thread);
     panel.classList.toggle("is-quick-ask", quickAsk);
     const inputDisabled = hasGeneratingMessage(thread);
@@ -618,7 +1034,13 @@
       }
       send.disabled = true;
       input.disabled = true;
-      callbacks.onSend(input.value);
+      Promise.resolve(callbacks.onSend(input.value)).then((accepted) => {
+        if (accepted === false && input.isConnected) {
+          input.disabled = false;
+          updateSendState(input, send, inputDisabled);
+          input.focus();
+        }
+      });
     };
     send.addEventListener("click", submitQuestion);
     input.addEventListener("input", () => {
@@ -626,7 +1048,7 @@
       updateSendState(input, send, inputDisabled);
     });
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey) {
+      if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
         event.preventDefault();
         submitQuestion();
       }
@@ -650,11 +1072,19 @@
     panel.append(header, messagesShell, footer);
     const quoteView = quickAsk ? null : createPanelQuoteView(panel, thread, options);
     bindMessageScroll(messages, options, scrollStatus, generating);
-    appendOverlayRoot(panel);
+    if (embedded && mountContainer) {
+      mountContainer.appendChild(panel);
+    } else {
+      appendOverlayRoot(panel);
+    }
     autoResizeInput(input);
     updateSendState(input, send, inputDisabled);
     updateMessageScrollStatus(messages, scrollStatus, generating);
-    return { root: panel, quoteView };
+    return { root: panel, quoteView, cleanup: replyStyle.cleanup };
+  }
+
+  function isImeComposing(event) {
+    return Boolean(event && (event.isComposing || event.keyCode === 229));
   }
 
   function createQuoteViewState() {
@@ -767,9 +1197,12 @@
       setPeekOpen(!state.peekOpen, event.detail === 0);
     }
 
-    function closePeek() {
+    function closePeek(closeOptions = {}) {
+      const wasOpen = state.peekOpen;
       setPeekOpen(false);
-      peekToggle.focus({ preventScroll: true });
+      if (wasOpen && closeOptions.restoreFocus !== false) {
+        peekToggle.focus({ preventScroll: true });
+      }
     }
 
     expand.addEventListener("click", toggleExpanded);
@@ -868,24 +1301,49 @@
     return isMessageScrollNearBottom(messages);
   }
 
+  function findScrollableDescendant(target, boundary, deltaY) {
+    let node = target && target.nodeType === Node.TEXT_NODE ? target.parentElement : target;
+    while (node && node !== boundary && boundary.contains(node)) {
+      if (node.scrollHeight > node.clientHeight + 1) {
+        const overflowY = getComputedStyle(node).overflowY;
+        if (overflowY === "auto" || overflowY === "scroll") {
+          if (deltaY < 0 && node.scrollTop > 0) {
+            return node;
+          }
+          if (deltaY > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) {
+            return node;
+          }
+        }
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
   function bindMessageScroll(messages, options = {}, scrollStatus, generating) {
     messages.addEventListener("scroll", () => {
       reportMessageScroll(messages, options);
       updateMessageScrollStatus(messages, scrollStatus, generating);
     }, { passive: true });
     messages.addEventListener("wheel", (event) => {
+      if (event.ctrlKey || event.metaKey) {
+        return;
+      }
       const deltaY = getWheelDeltaY(event, messages);
       if (!deltaY) {
+        return;
+      }
+      if (findScrollableDescendant(event.target, messages, deltaY)) {
         return;
       }
       const previousTop = messages.scrollTop;
       const maxTop = Math.max(0, messages.scrollHeight - messages.clientHeight);
       const nextTop = Math.min(Math.max(0, previousTop + deltaY), maxTop);
+      event.preventDefault();
+      event.stopPropagation();
       if (nextTop === previousTop) {
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
       messages.scrollTop = nextTop;
       reportMessageScroll(messages, options);
       updateMessageScrollStatus(messages, scrollStatus, generating);
@@ -971,9 +1429,42 @@
     return item ? item.querySelector(".cgqa-message-body") : null;
   }
 
+  function isPendingGeneratingText(text) {
+    const trimmed = String(text || "").trim();
+    return !trimmed || trimmed === "生成中...";
+  }
+
+  function createGeneratingIndicator() {
+    const indicator = createElement("span", "cgqa-generating-indicator");
+    indicator.setAttribute("role", "status");
+    indicator.setAttribute("aria-label", "正在生成回复");
+    const dot = createElement("span", "cgqa-generating-dot");
+    dot.setAttribute("aria-hidden", "true");
+    indicator.append(dot);
+    return indicator;
+  }
+
+  function renderGeneratingWaitingState(body, time) {
+    if (!body.querySelector(".cgqa-generating-indicator")) {
+      body.classList.remove("is-html");
+      body.classList.add("is-waiting");
+      Array.from(body.childNodes).forEach((node) => {
+        if (node !== time) {
+          node.remove();
+        }
+      });
+      body.insertBefore(createGeneratingIndicator(), time || null);
+    }
+  }
+
   function replaceMessageBodyText(body, text) {
-    let content = body.querySelector(".cgqa-message-stream-text");
     const time = body.querySelector(".cgqa-message-time");
+    if (body.classList.contains("is-generating") && isPendingGeneratingText(text)) {
+      renderGeneratingWaitingState(body, time);
+      return;
+    }
+    body.classList.remove("is-waiting");
+    let content = body.querySelector(".cgqa-message-stream-text");
     if (!content) {
       body.classList.remove("is-html");
       Array.from(body.childNodes).forEach((node) => {
@@ -993,6 +1484,12 @@
 
   function replaceMessageBodyHtml(body, html, options = {}) {
     const time = body.querySelector(".cgqa-message-time");
+    const nextHtml = options.sanitized ? String(html || "") : CGQASanitize.sanitizeMessageHtml(html);
+    if (!nextHtml.trim() && body.classList.contains("is-generating")) {
+      renderGeneratingWaitingState(body, time);
+      return false;
+    }
+    body.classList.remove("is-waiting");
     let htmlBody = body.querySelector(".cgqa-message-html");
     if (!htmlBody) {
       Array.from(body.childNodes).forEach((node) => {
@@ -1003,16 +1500,17 @@
       htmlBody = createElement("div", "cgqa-message-html");
       body.insertBefore(htmlBody, time || null);
     }
-    const nextHtml = options.sanitized ? String(html || "") : CGQASanitize.sanitizeMessageHtml(html);
     if (htmlBody.__cgqaHtml === nextHtml) {
       body.classList.add("is-html");
-      return;
+      return true;
     }
     htmlBody.__cgqaHtml = nextHtml;
     const disclosureStates = readDisclosureStates(htmlBody);
     htmlBody.innerHTML = nextHtml;
+    enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
     restoreDisclosureStates(htmlBody, disclosureStates);
     body.classList.add("is-html");
+    return true;
   }
 
   function readDisclosureStates(root) {
@@ -1031,15 +1529,20 @@
     });
   }
 
-  function replaceMessageBodyMarkdown(body, text) {
+  function replaceMessageBodyMarkdown(body, text, options = {}) {
+    if (body.classList.contains("is-generating") && isPendingGeneratingText(text)) {
+      replaceMessageBodyText(body, text);
+      return false;
+    }
     if (
       !globalThis.CGQASanitize
       || typeof CGQASanitize.renderStreamingMarkdown !== "function"
     ) {
       replaceMessageBodyText(body, text);
-      return;
+      return false;
     }
 
+    body.classList.remove("is-waiting");
     const time = body.querySelector(".cgqa-message-time");
     let htmlBody = body.querySelector(".cgqa-message-html");
     if (!htmlBody) {
@@ -1053,6 +1556,8 @@
       body.insertBefore(htmlBody, time || null);
     }
     htmlBody.innerHTML = CGQASanitize.renderStreamingMarkdown(text);
+    enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
+    return true;
   }
 
   function normalizeStreamingUpdate(update) {
@@ -1092,6 +1597,48 @@
     menu.hidden = true;
     menu.setAttribute("role", "menu");
 
+    let dismissListening = false;
+    const onOutsidePointer = (event) => {
+      if (!wrap.contains(event.target)) {
+        closeMenu();
+      }
+    };
+    const onDocumentEscape = (event) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu(true);
+    };
+    const stopDismissListeners = () => {
+      if (!dismissListening) {
+        return;
+      }
+      document.removeEventListener("pointerdown", onOutsidePointer, true);
+      document.removeEventListener("keydown", onDocumentEscape, true);
+      dismissListening = false;
+    };
+    const startDismissListeners = () => {
+      if (dismissListening) {
+        return;
+      }
+      document.addEventListener("pointerdown", onOutsidePointer, true);
+      document.addEventListener("keydown", onDocumentEscape, true);
+      dismissListening = true;
+    };
+    const openMenu = () => {
+      setReplyStyleMenuOpen(wrap, true);
+      startDismissListeners();
+    };
+    const closeMenu = (restoreFocus = false) => {
+      setReplyStyleMenuOpen(wrap, false);
+      stopDismissListeners();
+      if (restoreFocus && toggle.isConnected) {
+        toggle.focus();
+      }
+    };
+
     getReplyStyleOptions().forEach((option) => {
       const item = createElement("button", "cgqa-reply-style-option");
       item.type = "button";
@@ -1101,7 +1648,7 @@
       item.textContent = option.label;
       item.addEventListener("click", () => {
         const latest = normalizeReplyStyle(callbacks.getReplyStyle && callbacks.getReplyStyle());
-        setReplyStyleMenuOpen(wrap, false);
+        closeMenu();
         if (option.mode === "custom") {
           startReplyStyleEditing(editor, latest.customPrompt);
           return;
@@ -1117,17 +1664,15 @@
     toggle.addEventListener("click", (event) => {
       event.preventDefault();
       const expanded = toggle.getAttribute("aria-expanded") === "true";
-      setReplyStyleMenuOpen(wrap, !expanded);
-    });
-    wrap.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        setReplyStyleMenuOpen(wrap, false);
-        toggle.focus();
+      if (expanded) {
+        closeMenu();
+      } else {
+        openMenu();
       }
     });
     wrap.append(toggle, menu);
     updateReplyStyleControl(wrap, current);
-    return { control: wrap, editor };
+    return { control: wrap, editor, cleanup: stopDismissListeners };
   }
 
   function createReplyStyleInlineEditor(callbacks, wrap) {
@@ -1142,7 +1687,7 @@
 
     const finish = (saveValue) => finishReplyStyleEditing(callbacks, wrap, editor, saveValue);
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !isImeComposing(event)) {
         event.preventDefault();
         finish(true);
       }
@@ -1618,19 +2163,38 @@
     if (message.status === "failed") {
       body.classList.add("is-failed");
     }
-    renderMessageBody(body, message);
+    renderMessageBody(body, message, {
+      resolvableCitations: Boolean(callbacks && typeof callbacks.onOpenCitation === "function")
+    });
     labelRow.append(meta);
-    body.append(time);
     content.append(labelRow, body);
-    if (shouldShowAssistantActions(message, callbacks)) {
-      content.append(renderAssistantActions(callbacks, thread, messageIndex, message));
+    const hasActions = shouldShowAssistantActions(message, callbacks);
+    if (hasActions || time.textContent) {
+      const footer = createElement("div", "cgqa-message-footer");
+      if (hasActions) {
+        footer.append(renderAssistantActions(callbacks, thread, messageIndex, message, body));
+      }
+      if (time.textContent) {
+        footer.append(time);
+      }
+      content.append(footer);
     }
     item.append(content);
     return item;
   }
 
   function shouldShowAssistantActions(message, callbacks) {
-    return shouldShowRefreshButton(message, callbacks) || shouldShowRegenerateButton(message, callbacks);
+    return shouldShowCopyButton(message) || shouldShowRefreshButton(message, callbacks) || shouldShowRegenerateButton(message, callbacks);
+  }
+
+  function shouldShowCopyButton(message) {
+    return Boolean(
+      message
+      && message.role === "assistant"
+      && message.status !== "generating"
+      && message.status !== "failed"
+      && String(message.content || "").trim()
+    );
   }
 
   function shouldShowRefreshButton(message, callbacks) {
@@ -1651,8 +2215,63 @@
     );
   }
 
-  function renderAssistantActions(callbacks, thread, messageIndex, message) {
+  function getCopyableMessageText(message, messageBody) {
+    const htmlBody = messageBody && messageBody.querySelector(".cgqa-message-html");
+    if (htmlBody && htmlBody.isConnected) {
+      const headers = [...htmlBody.querySelectorAll(".cgqa-code-header")];
+      const citations = [...htmlBody.querySelectorAll(".cgqa-rich-citation")];
+      const previousHidden = headers.map((header) => header.hidden);
+      const previousDisplay = citations.map((pill) => pill.style.display);
+      headers.forEach((header) => {
+        header.hidden = true;
+      });
+      citations.forEach((pill) => {
+        pill.style.display = "inline";
+      });
+      let rendered = "";
+      try {
+        rendered = String(htmlBody.innerText || "").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+      } finally {
+        headers.forEach((header, index) => {
+          header.hidden = previousHidden[index];
+        });
+        citations.forEach((pill, index) => {
+          pill.style.display = previousDisplay[index];
+        });
+      }
+      if (rendered) {
+        return rendered;
+      }
+    }
+    return String(message && message.content || "");
+  }
+
+  function renderAssistantActions(callbacks, thread, messageIndex, message, messageBody) {
     const actions = createElement("div", "cgqa-message-actions");
+    if (shouldShowCopyButton(message)) {
+      const copyButton = createElement("button", "cgqa-message-action-button cgqa-message-copy");
+      copyButton.type = "button";
+      copyButton.title = "复制回复";
+      copyButton.setAttribute("aria-label", "复制回复");
+      copyButton.append(createSvgIcon("copy", "cgqa-svg-icon cgqa-message-action-icon"));
+      let resetTimer = 0;
+      copyButton.addEventListener("click", async () => {
+        const ok = await copyTextToClipboard(getCopyableMessageText(message, messageBody));
+        if (!ok) {
+          showToast("复制失败，请手动选中复制。");
+          return;
+        }
+        showToast("已复制回复。");
+        copyButton.replaceChildren(createSvgIcon("check", "cgqa-svg-icon cgqa-message-action-icon"));
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          if (copyButton.isConnected) {
+            copyButton.replaceChildren(createSvgIcon("copy", "cgqa-svg-icon cgqa-message-action-icon"));
+          }
+        }, 1500);
+      });
+      actions.append(copyButton);
+    }
     if (shouldShowRefreshButton(message, callbacks)) {
       actions.append(renderAssistantActionButton({
         className: "cgqa-message-action-button cgqa-message-refresh",
@@ -1689,16 +2308,26 @@
     return button;
   }
 
-  function renderMessageBody(body, message) {
+  function renderMessageBody(body, message, options = {}) {
     const html = getRenderableMessageHtml(message);
     if (html) {
+      body.classList.remove("is-waiting");
       const htmlBody = createElement("div", "cgqa-message-html");
       htmlBody.innerHTML = html;
+      enhanceRenderedRichHtml(htmlBody, { resolvableCitations: Boolean(options.resolvableCitations) });
       body.classList.add("is-html");
       body.append(htmlBody);
       return;
     }
 
+    if (message && message.role === "assistant" && message.status === "generating"
+      && isPendingGeneratingText(message.content)) {
+      body.classList.add("is-waiting");
+      body.append(createGeneratingIndicator());
+      return;
+    }
+
+    body.classList.remove("is-waiting");
     body.append(document.createTextNode(message.content || ""));
   }
 
@@ -1735,6 +2364,7 @@
     document.querySelectorAll(".cgqa-quick-ask-dock").forEach((node) => node.remove());
 
     const dock = createElement("div", "cgqa-quick-ask-dock");
+    applyHostColorScheme(dock);
     const button = createElement("button", "cgqa-quick-ask-button");
     let suppressClickUntil = 0;
     button.type = "button";
@@ -1799,6 +2429,8 @@
     hideDockMenu();
 
     const menu = createElement("div", `cgqa-dock-menu ${kind === "threads" ? "cgqa-thread-list-menu" : "cgqa-quick-settings-menu"}`);
+    applyHostColorScheme(menu);
+    applyHostColorScheme(dock);
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", kind === "threads" ? "当前会话提问" : "快捷设置");
     menu.tabIndex = -1;
@@ -1960,6 +2592,7 @@
     menu.replaceChildren(
       createQuickSettingsHeader(),
       createQuickSettingsActionGroup(callbacks),
+      createQuickSettingsPanelModeGroup(callbacks, settings),
       createQuickSettingsProviderGroup(callbacks, settings),
       createQuickSettingsCompatibilityGroup(callbacks, settings),
       createQuickSettingsThemeGroup(callbacks, settings)
@@ -1998,6 +2631,56 @@
       })
     );
     return group;
+  }
+
+  function createQuickSettingsPanelModeGroup(callbacks, settings) {
+    const panelMode = settings.panelMode === "sidepanel" ? "sidepanel" : "floating";
+    const group = createQuickSettingsGroup("面板模式");
+    group.append(
+      createQuickSettingsRadioItem(callbacks, {
+        icon: "floatingWindow",
+        label: "页内悬浮窗",
+        selected: panelMode === "floating",
+        action: { type: "setPanelMode", panelMode: "floating" }
+      }),
+      createQuickSettingsRadioItem(callbacks, {
+        icon: "panelRight",
+        label: "浏览器侧边栏",
+        selected: panelMode === "sidepanel",
+        action: { type: "setPanelMode", panelMode: "sidepanel" },
+        closeAfterAction: true
+      })
+    );
+    return group;
+  }
+
+  function createQuickSettingsRadioItem(callbacks, options) {
+    const button = createElement("button", "cgqa-quick-settings-item");
+    const selected = Boolean(options.selected);
+    button.type = "button";
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", selected ? "true" : "false");
+    button.classList.toggle("is-active", selected);
+    const status = createElement("span", "cgqa-quick-settings-item-status");
+    if (selected) {
+      status.textContent = "当前";
+      status.classList.add("is-on");
+    } else {
+      status.setAttribute("aria-hidden", "true");
+    }
+    button.append(
+      createSvgIcon(options.icon || "settings", "cgqa-svg-icon cgqa-quick-settings-item-icon"),
+      createElement("span", "cgqa-quick-settings-item-label", options.label || ""),
+      status
+    );
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      runQuickSettingAction(callbacks, options.action, {
+        closeAfterAction: Boolean(options.closeAfterAction)
+      });
+    });
+    return button;
   }
 
   function createQuickSettingsProviderGroup(callbacks, settings) {
@@ -2280,10 +2963,14 @@
 
   function createSelectionButton(onAnnotate) {
     const button = createElement("button", ATTACHED_SELECTION_BUTTON_CLASS);
+    applyHostColorScheme(button);
     button.type = "button";
     const label = createElement("span", "cgqa-selection-label", "提问");
     button.append(createSvgIcon("message", "cgqa-svg-icon cgqa-selection-icon"), label);
     const submit = (event) => {
+      if (event.type === "pointerdown" && event.button !== 0) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (button.dataset.submitted === "true") {
@@ -2299,6 +2986,7 @@
 
   function showFloatingSelectionButton(rect, button) {
     const menu = createElement("div", "cgqa-selection-menu cgqa-floating-selection-menu");
+    applyHostColorScheme(menu);
     button.classList.add("cgqa-selection-floating-button");
     menu.append(button);
     appendOverlayRoot(menu);
@@ -2338,8 +3026,17 @@
 
   function showThreadChoiceMenu(rect, threads, onChoose) {
     hideSelectionMenu();
+    const list = Array.isArray(threads) ? threads.filter(Boolean) : [];
+    if (list.length === 0) {
+      return;
+    }
+    if (list.length === 1) {
+      onChoose(list[0].threadId);
+      return;
+    }
     const menu = createElement("div", "cgqa-selection-menu cgqa-thread-choice-menu");
-    threads.forEach((thread) => {
+    applyHostColorScheme(menu);
+    list.forEach((thread) => {
       const button = createElement("button", "", `提问 ${thread.displayIndex}: ${(thread.quoteText || "").slice(0, 28)}`);
       button.type = "button";
       button.addEventListener("click", (event) => {
@@ -2355,6 +3052,25 @@
     const left = Math.min(window.scrollX + rect.left, window.scrollX + window.innerWidth - menu.offsetWidth - 12);
     menu.style.top = `${Math.max(8, top)}px`;
     menu.style.left = `${Math.max(8, left)}px`;
+
+    const onOutsidePointer = (event) => {
+      if (!menu.contains(event.target)) {
+        hideSelectionMenu();
+      }
+    };
+    const onEscape = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        hideSelectionMenu();
+      }
+    };
+    document.addEventListener("pointerdown", onOutsidePointer, true);
+    document.addEventListener("keydown", onEscape, true);
+    selectionCleanup = () => {
+      document.removeEventListener("pointerdown", onOutsidePointer, true);
+      document.removeEventListener("keydown", onEscape, true);
+    };
   }
 
   function showToast(message) {
@@ -2363,10 +3079,17 @@
       toast = createElement("div", "cgqa-toast");
       appendOverlayRoot(toast);
     }
+    applyHostColorScheme(toast);
     toast.textContent = message;
     toast.classList.add("is-visible");
     clearTimeout(showToast.timer);
     showToast.timer = setTimeout(() => toast.classList.remove("is-visible"), 2400);
+  }
+
+  function hideToast() {
+    clearTimeout(showToast.timer);
+    showToast.timer = 0;
+    document.querySelectorAll(".cgqa-toast").forEach((node) => node.remove());
   }
 
   globalThis.CGQASidebar = {
@@ -2377,6 +3100,7 @@
     showSelectionMenu,
     showThreadChoiceMenu,
     hideSelectionMenu,
-    showToast
+    showToast,
+    hideToast
   };
 })();

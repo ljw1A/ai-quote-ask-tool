@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 提问助手</title>
+  <link rel="stylesheet" href="src/theme.css">
+  <link rel="stylesheet" href="src/styles.css">
+  <link rel="stylesheet" href="src/sidepanel.css">
+</head>
+<body>
+  <div id="sp-app" class="sp-app">
+    <header class="sp-header">
+      <div class="sp-header-main">
+        <span id="sp-provider-badge" class="sp-provider-badge" hidden>AI</span>
+        <div class="sp-title-group">
+          <h1 id="sp-conversation-title" class="sp-conversation-title">AI 提问助手</h1>
+        </div>
+      </div>
+      <div class="sp-header-actions">
+        <button id="sp-toggle-list" class="sp-action-btn" type="button" hidden>列表</button>
+        <button id="sp-quick-ask" class="sp-action-btn sp-action-primary" type="button" hidden>隐藏提问</button>
+        <button id="sp-repair" class="sp-icon-btn" type="button" title="整理当前页面" aria-label="整理当前页面" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16"></path>
+            <path d="M3 21v-5h5"></path>
+            <path d="M3 12A9 9 0 0 1 18.4 5.6L21 8"></path>
+            <path d="M21 3v5h-5"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="sp-mode-banner" class="sp-mode-banner" hidden>
+      <span>当前默认模式为页内悬浮窗</span>
+      <button id="sp-enable-sidepanel-mode" class="sp-banner-btn" type="button">切换为侧边栏模式</button>
+    </div>
+
+    <main class="sp-main">
+      <section id="sp-empty-view" class="sp-empty-view" aria-live="polite">
+        <div class="sp-empty-card">
+          <div class="sp-empty-mark">问</div>
+          <h2 id="sp-empty-title" class="sp-empty-title">正在连接当前标签页…</h2>
+          <p id="sp-empty-desc" class="sp-empty-desc">打开支持的 AI 对话页面后，划选回复文字即可在此发起追问。</p>
+          <div class="sp-supported-sites">
+            <span>ChatGPT</span>
+            <span>Gemini</span>
+            <span>DeepSeek</span>
+          </div>
+          <div class="sp-empty-actions">
+            <button id="sp-retry-connect" class="sp-btn-secondary" type="button" hidden>重新连接</button>
+            <button id="sp-open-manager" class="sp-btn-primary" type="button">打开提问管理</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="sp-list-view" class="sp-list-view" hidden>
+        <div class="sp-list-header">
+          <span class="sp-list-heading">当前会话提问</span>
+          <span id="sp-list-count" class="sp-list-count">0 个提问</span>
+        </div>
+        <div id="sp-thread-list" class="cgqa-thread-list sp-thread-list"></div>
+      </section>
+
+      <section id="sp-thread-view" class="sp-thread-view" hidden>
+        <div id="sp-thread-host" class="sp-thread-host"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="src/theme.js"></script>
+  <script src="src/storage.js"></script>
+  <script src="src/sanitize.js"></script>
+  <script src="src/sidebar.js"></script>
+  <script src="src/sidepanel.js"></script>
+</body>
+</html>

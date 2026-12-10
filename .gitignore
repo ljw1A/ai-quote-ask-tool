@@ -2,6 +2,7 @@
 *.html
 !popup.html
 !manager.html
+!sidepanel.html
 
 # Local issue screenshots and editor-generated image notes.
 image/README/

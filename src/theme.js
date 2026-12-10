@@ -46,12 +46,93 @@
     });
   }
 
+  function detectHostInlineColorScheme() {
+    const targets = [document.documentElement, document.body].filter(Boolean);
+    for (const target of targets) {
+      const classes = target.classList;
+      if (classes && (classes.contains("dark") || classes.contains("dark-theme") || classes.contains("theme-dark")
+        || classes.contains("light") || classes.contains("light-theme") || classes.contains("theme-light"))) {
+        return "";
+      }
+      for (const attr of ["data-theme", "data-color-mode", "data-color-scheme"]) {
+        const value = (target.getAttribute(attr) || "").trim().toLowerCase();
+        if (value === "dark" || value === "light") {
+          return "";
+        }
+      }
+    }
+    for (const target of targets) {
+      const inlineScheme = (target.style && target.style.colorScheme || "").trim().toLowerCase();
+      if (inlineScheme === "dark" || inlineScheme === "light") {
+        return inlineScheme;
+      }
+    }
+    const computedScheme = (getComputedStyle(document.documentElement).colorScheme || "").trim().toLowerCase();
+    return computedScheme === "dark" || computedScheme === "light" ? computedScheme : "";
+  }
+
+  function detectHostColorScheme() {
+    const targets = [document.documentElement, document.body].filter(Boolean);
+    for (const target of targets) {
+      const classes = target.classList;
+      if (classes && (classes.contains("dark") || classes.contains("dark-theme") || classes.contains("theme-dark"))) {
+        return "dark";
+      }
+      if (classes && (classes.contains("light") || classes.contains("light-theme") || classes.contains("theme-light"))) {
+        return "light";
+      }
+      for (const attr of ["data-theme", "data-color-mode", "data-color-scheme"]) {
+        const value = (target.getAttribute(attr) || "").trim().toLowerCase();
+        if (value === "dark" || value === "light") {
+          return value;
+        }
+      }
+    }
+    return detectHostInlineColorScheme();
+  }
+
+  function syncDocumentColorScheme(root = document.documentElement) {
+    if (!root || !root.dataset) {
+      return "";
+    }
+    const scheme = detectHostColorScheme();
+    if (scheme) {
+      root.dataset.cgqaHostScheme = scheme;
+    } else {
+      delete root.dataset.cgqaHostScheme;
+    }
+    return scheme;
+  }
+
+  function clearDocumentColorScheme(root = document.documentElement) {
+    if (root && root.dataset) {
+      delete root.dataset.cgqaHostScheme;
+    }
+  }
+
+  function applyHostColorScheme(node) {
+    if (!node || !node.dataset) {
+      return;
+    }
+    const scheme = detectHostInlineColorScheme();
+    if (scheme) {
+      node.dataset.cgqaColorScheme = scheme;
+    } else {
+      delete node.dataset.cgqaColorScheme;
+    }
+  }
+
   globalThis.CGQATheme = {
     DEFAULT_THEME,
     THEMES,
     normalizeTheme,
     getThemeLabel,
     applyTheme,
-    renderThemeOptions
+    renderThemeOptions,
+    detectHostColorScheme,
+    detectHostInlineColorScheme,
+    syncDocumentColorScheme,
+    clearDocumentColorScheme,
+    applyHostColorScheme
   };
 })();

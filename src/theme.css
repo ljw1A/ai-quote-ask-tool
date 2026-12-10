@@ -1,6 +1,4 @@
 :root {
-  --cgqa-panel-bg: #ffffff;
-  --cgqa-panel-text: #1f2933;
   --cgqa-accent-rgb: 16, 185, 129;
   --cgqa-accent: #10b981;
   --cgqa-accent-strong: #059669;
@@ -16,15 +14,250 @@
   --cgqa-mark-active-bg: rgba(187, 247, 208, 0.95);
   --cgqa-chip-bg: #daf7e7;
   --cgqa-chip-hover-bg: #c8f2d9;
+  --cgqa-highlight-bg: var(--cgqa-mark-bg);
+  --cgqa-highlight-draft-bg: var(--cgqa-mark-bg);
+  --cgqa-highlight-overlap-bg: rgba(var(--cgqa-accent-rgb), 0.3);
+  --cgqa-highlight-active-bg: var(--cgqa-mark-active-bg);
+  --cgqa-highlight-text: var(--cgqa-mark-text);
+  --cgqa-highlight-underline: rgba(var(--cgqa-accent-rgb), 0.72);
+  --cgqa-highlight-chip-text: var(--cgqa-accent-text);
+  --cgqa-highlight-chip-bg: var(--cgqa-chip-bg);
+  --cgqa-highlight-chip-hover-bg: var(--cgqa-chip-hover-bg);
+  --cgqa-highlight-chip-border: var(--cgqa-accent-border);
   --cgqa-user-bubble-start: #f8fcf9;
   --cgqa-user-bubble-end: #f0f8f4;
 }
 
+:root,
+:is(html.light, html.light-theme, html.theme-light, html[data-theme="light"], html[data-color-mode="light"], html[data-color-scheme="light"], body.light, body.light-theme, body.theme-light, body[data-theme="light"], body[data-color-mode="light"], body[data-color-scheme="light"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer),
+[data-cgqa-color-scheme="light"] {
+  --cgqa-panel-bg: #ffffff;
+  --cgqa-panel-text: #0d0d0d;
+  --cgqa-panel-text-strong: #0d0d0d;
+  --cgqa-panel-text-muted: #5d5d5d;
+  --cgqa-panel-text-subtle: #8e8e8e;
+  --cgqa-panel-border: rgba(13, 13, 13, 0.1);
+  --cgqa-panel-divider: rgba(13, 13, 13, 0.06);
+  --cgqa-panel-shadow: 0 24px 64px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.04);
+  --cgqa-surface-subtle: #f4f4f4;
+  --cgqa-surface-card: #f9f9f9;
+  --cgqa-surface-hover: #f3f3f3;
+  --cgqa-surface-elevated: rgba(255, 255, 255, 0.98);
+  --cgqa-surface-dock: rgba(255, 255, 255, 0.86);
+  --cgqa-surface-border: rgba(13, 13, 13, 0.08);
+  --cgqa-surface-border-strong: rgba(13, 13, 13, 0.16);
+  --cgqa-input-bg: #ffffff;
+  --cgqa-input-border: rgba(13, 13, 13, 0.12);
+  --cgqa-send-disabled-bg: #e5e5e5;
+  --cgqa-send-disabled-text: #8e8e8e;
+  --cgqa-send-generating-bg: #ececec;
+  --cgqa-send-generating-text: #0d0d0d;
+  --cgqa-code-bg: #f9f9f9;
+  --cgqa-code-header-bg: #f3f3f3;
+  --cgqa-code-copy-hover-bg: rgba(13, 13, 13, 0.07);
+  --cgqa-code-text: #0d0d0d;
+  --cgqa-code-inline-bg: rgba(13, 13, 13, 0.06);
+  --cgqa-code-inline-text: #24292f;
+  --cgqa-code-header-text: #5d5d5d;
+  --cgqa-attached-btn-color: var(--cgqa-accent-strong);
+  --cgqa-attached-btn-bg: rgba(255, 255, 255, 0.94);
+  --cgqa-attached-btn-hover-bg: #f3f3f3;
+  --cgqa-attached-btn-active-bg: #e5e5e5;
+  --cgqa-attached-btn-border: rgba(13, 13, 13, 0.08);
+  --cgqa-toast-bg: rgba(23, 23, 23, 0.94);
+  --cgqa-toast-text: #ffffff;
+  --cgqa-toast-border: rgba(255, 255, 255, 0.08);
+  --cgqa-citation-icon-ring: #ffffff;
+  --cgqa-blockquote-text: #4a4a4a;
+  --cgqa-blockquote-border: rgba(13, 13, 13, 0.16);
+  --cgqa-link-color: var(--cgqa-accent-deep);
+  --cgqa-quote-control-color: var(--cgqa-accent-strong);
+  --cgqa-quote-control-hover-color: var(--cgqa-accent-deep);
+  --cgqa-dock-btn-bg: linear-gradient(180deg, rgba(var(--cgqa-accent-rgb), 0.18), rgba(var(--cgqa-accent-rgb), 0.1));
+  --cgqa-dock-btn-border: rgba(var(--cgqa-accent-rgb), 0.22);
+  --cgqa-dock-btn-hover-bg: rgba(var(--cgqa-accent-rgb), 0.2);
+  --cgqa-dock-btn-hover-border: rgba(var(--cgqa-accent-rgb), 0.36);
+  --cgqa-editor-save-color: var(--cgqa-accent-strong);
+  --cgqa-editor-save-bg: var(--cgqa-accent-soft);
+  --cgqa-failed-bg: #fff1f2;
+  --cgqa-failed-border: #fecdd3;
+  --cgqa-failed-text: #9f1239;
+  --cgqa-citation-bg: rgba(13, 13, 13, 0.055);
+  --cgqa-citation-hover-bg: rgba(13, 13, 13, 0.11);
+  --cgqa-citation-text: #5d5d5d;
+  --cgqa-citation-count-text: #8e8e8e;
+  --cgqa-citation-hover-text: #0d0d0d;
+  --cgqa-scrollbar-thumb: rgba(13, 13, 13, 0.18);
+  --cgqa-scrollbar-thumb-hover: rgba(13, 13, 13, 0.32);
+  --cgqa-highlight-chip-text: var(--cgqa-accent-text);
+  --cgqa-highlight-chip-bg: var(--cgqa-chip-bg);
+  --cgqa-highlight-chip-hover-bg: var(--cgqa-chip-hover-bg);
+  --cgqa-highlight-chip-border: var(--cgqa-accent-border);
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
-    --cgqa-panel-bg: #111827;
-    --cgqa-panel-text: #e5e7eb;
+    --cgqa-highlight-bg: rgba(var(--cgqa-accent-rgb), 0.28);
+    --cgqa-highlight-draft-bg: rgba(var(--cgqa-accent-rgb), 0.24);
+    --cgqa-highlight-overlap-bg: rgba(var(--cgqa-accent-rgb), 0.42);
+    --cgqa-highlight-active-bg: rgba(var(--cgqa-accent-rgb), 0.48);
+    --cgqa-highlight-text: #f8fafc;
+    --cgqa-highlight-underline: rgba(var(--cgqa-accent-rgb), 0.9);
+    --cgqa-highlight-chip-text: #f8fafc;
+    --cgqa-highlight-chip-bg: color-mix(in srgb, #212121 72%, rgb(var(--cgqa-accent-rgb)));
+    --cgqa-highlight-chip-hover-bg: color-mix(in srgb, #212121 56%, rgb(var(--cgqa-accent-rgb)));
+    --cgqa-highlight-chip-border: rgba(var(--cgqa-accent-rgb), 0.48);
+    --cgqa-panel-bg: #212121;
+    --cgqa-panel-text: #ececec;
+    --cgqa-panel-text-strong: #ffffff;
+    --cgqa-panel-text-muted: #b4b4b4;
+    --cgqa-panel-text-subtle: #9b9b9b;
+    --cgqa-panel-border: rgba(255, 255, 255, 0.12);
+    --cgqa-panel-divider: rgba(255, 255, 255, 0.08);
+    --cgqa-panel-shadow: 0 24px 64px rgba(0, 0, 0, 0.44), 0 8px 24px rgba(0, 0, 0, 0.28);
+    --cgqa-surface-subtle: #2f2f2f;
+    --cgqa-surface-card: #2a2a2a;
+    --cgqa-surface-hover: #353535;
+    --cgqa-surface-elevated: #2f2f2f;
+    --cgqa-surface-dock: rgba(33, 33, 33, 0.88);
+    --cgqa-surface-border: rgba(255, 255, 255, 0.1);
+    --cgqa-surface-border-strong: rgba(255, 255, 255, 0.22);
+    --cgqa-input-bg: #2f2f2f;
+    --cgqa-input-border: rgba(255, 255, 255, 0.12);
+    --cgqa-send-disabled-bg: #676767;
+    --cgqa-send-disabled-text: #212121;
+    --cgqa-send-generating-bg: #3a3a3a;
+    --cgqa-send-generating-text: #ececec;
+    --cgqa-code-bg: #171717;
+    --cgqa-code-header-bg: #242424;
+    --cgqa-code-copy-hover-bg: rgba(255, 255, 255, 0.1);
+    --cgqa-code-text: #d4d4d4;
+    --cgqa-code-inline-bg: rgba(255, 255, 255, 0.12);
+    --cgqa-code-inline-text: #f3f4f6;
+    --cgqa-code-header-text: #b4b4b4;
+    --cgqa-attached-btn-color: var(--cgqa-accent);
+    --cgqa-attached-btn-bg: rgba(47, 47, 47, 0.96);
+    --cgqa-attached-btn-hover-bg: #3b3b3b;
+    --cgqa-attached-btn-active-bg: #464646;
+    --cgqa-attached-btn-border: rgba(255, 255, 255, 0.12);
+    --cgqa-toast-bg: #2f2f2f;
+    --cgqa-toast-text: #ececec;
+    --cgqa-toast-border: rgba(255, 255, 255, 0.14);
+    --cgqa-citation-icon-ring: #212121;
+    --cgqa-blockquote-text: #c5c5c5;
+    --cgqa-blockquote-border: rgba(255, 255, 255, 0.22);
+    --cgqa-link-color: var(--cgqa-accent);
+    --cgqa-quote-control-color: var(--cgqa-accent);
+    --cgqa-quote-control-hover-color: var(--cgqa-accent);
+    --cgqa-dock-btn-bg: rgba(var(--cgqa-accent-rgb), 0.2);
+    --cgqa-dock-btn-border: rgba(var(--cgqa-accent-rgb), 0.34);
+    --cgqa-dock-btn-hover-bg: rgba(var(--cgqa-accent-rgb), 0.28);
+    --cgqa-dock-btn-hover-border: rgba(var(--cgqa-accent-rgb), 0.5);
+    --cgqa-editor-save-color: var(--cgqa-accent);
+    --cgqa-editor-save-bg: rgba(var(--cgqa-accent-rgb), 0.14);
+    --cgqa-failed-bg: #450a0a;
+    --cgqa-failed-border: #7f1d1d;
+    --cgqa-failed-text: #fecdd3;
+    --cgqa-citation-bg: rgba(255, 255, 255, 0.12);
+    --cgqa-citation-hover-bg: rgba(255, 255, 255, 0.2);
+    --cgqa-citation-text: #c5c5c5;
+    --cgqa-citation-count-text: #8e8e8e;
+    --cgqa-citation-hover-text: #ffffff;
+    --cgqa-scrollbar-thumb: rgba(255, 255, 255, 0.2);
+    --cgqa-scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
   }
+}
+
+:is(html.light, html.light-theme, html.theme-light, html[data-theme="light"], html[data-color-mode="light"], html[data-color-scheme="light"], html[data-cgqa-host-scheme="light"]) {
+  --cgqa-highlight-bg: var(--cgqa-mark-bg);
+  --cgqa-highlight-draft-bg: var(--cgqa-mark-bg);
+  --cgqa-highlight-overlap-bg: rgba(var(--cgqa-accent-rgb), 0.3);
+  --cgqa-highlight-active-bg: var(--cgqa-mark-active-bg);
+  --cgqa-highlight-text: var(--cgqa-mark-text);
+  --cgqa-highlight-underline: rgba(var(--cgqa-accent-rgb), 0.72);
+  --cgqa-highlight-chip-text: var(--cgqa-accent-text);
+  --cgqa-highlight-chip-bg: var(--cgqa-chip-bg);
+  --cgqa-highlight-chip-hover-bg: var(--cgqa-chip-hover-bg);
+  --cgqa-highlight-chip-border: var(--cgqa-accent-border);
+}
+
+:is(html.dark, html.dark-theme, html.theme-dark, html[data-theme="dark"], html[data-color-mode="dark"], html[data-color-scheme="dark"], html[data-cgqa-host-scheme="dark"]) {
+  --cgqa-highlight-bg: rgba(var(--cgqa-accent-rgb), 0.28);
+  --cgqa-highlight-draft-bg: rgba(var(--cgqa-accent-rgb), 0.24);
+  --cgqa-highlight-overlap-bg: rgba(var(--cgqa-accent-rgb), 0.42);
+  --cgqa-highlight-active-bg: rgba(var(--cgqa-accent-rgb), 0.48);
+  --cgqa-highlight-text: #f8fafc;
+  --cgqa-highlight-underline: rgba(var(--cgqa-accent-rgb), 0.9);
+  --cgqa-highlight-chip-text: #f8fafc;
+  --cgqa-highlight-chip-bg: color-mix(in srgb, #212121 72%, rgb(var(--cgqa-accent-rgb)));
+  --cgqa-highlight-chip-hover-bg: color-mix(in srgb, #212121 56%, rgb(var(--cgqa-accent-rgb)));
+  --cgqa-highlight-chip-border: rgba(var(--cgqa-accent-rgb), 0.48);
+}
+
+:is(html.dark, html.dark-theme, html.theme-dark, html[data-theme="dark"], html[data-color-mode="dark"], html[data-color-scheme="dark"], body.dark, body.dark-theme, body.theme-dark, body[data-theme="dark"], body[data-color-mode="dark"], body[data-color-scheme="dark"]) :is(.cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-selection-attached-button, .cgqa-toast, .cgqa-block-reference-bar, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer),
+[data-cgqa-color-scheme="dark"] {
+  --cgqa-highlight-chip-text: #f8fafc;
+  --cgqa-highlight-chip-bg: color-mix(in srgb, #212121 72%, rgb(var(--cgqa-accent-rgb)));
+  --cgqa-highlight-chip-hover-bg: color-mix(in srgb, #212121 56%, rgb(var(--cgqa-accent-rgb)));
+  --cgqa-highlight-chip-border: rgba(var(--cgqa-accent-rgb), 0.48);
+  --cgqa-panel-bg: #212121;
+  --cgqa-panel-text: #ececec;
+  --cgqa-panel-text-strong: #ffffff;
+  --cgqa-panel-text-muted: #b4b4b4;
+  --cgqa-panel-text-subtle: #9b9b9b;
+  --cgqa-panel-border: rgba(255, 255, 255, 0.12);
+  --cgqa-panel-divider: rgba(255, 255, 255, 0.08);
+  --cgqa-panel-shadow: 0 24px 64px rgba(0, 0, 0, 0.44), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --cgqa-surface-subtle: #2f2f2f;
+  --cgqa-surface-card: #2a2a2a;
+  --cgqa-surface-hover: #353535;
+  --cgqa-surface-elevated: #2f2f2f;
+  --cgqa-surface-dock: rgba(33, 33, 33, 0.88);
+  --cgqa-surface-border: rgba(255, 255, 255, 0.1);
+  --cgqa-surface-border-strong: rgba(255, 255, 255, 0.22);
+  --cgqa-input-bg: #2f2f2f;
+  --cgqa-input-border: rgba(255, 255, 255, 0.12);
+  --cgqa-send-disabled-bg: #676767;
+  --cgqa-send-disabled-text: #212121;
+  --cgqa-send-generating-bg: #3a3a3a;
+  --cgqa-send-generating-text: #ececec;
+  --cgqa-code-bg: #171717;
+  --cgqa-code-header-bg: #242424;
+  --cgqa-code-copy-hover-bg: rgba(255, 255, 255, 0.1);
+  --cgqa-code-text: #d4d4d4;
+  --cgqa-code-inline-bg: rgba(255, 255, 255, 0.12);
+  --cgqa-code-inline-text: #f3f4f6;
+  --cgqa-code-header-text: #b4b4b4;
+  --cgqa-attached-btn-color: var(--cgqa-accent);
+  --cgqa-attached-btn-bg: rgba(47, 47, 47, 0.96);
+  --cgqa-attached-btn-hover-bg: #3b3b3b;
+  --cgqa-attached-btn-active-bg: #464646;
+  --cgqa-attached-btn-border: rgba(255, 255, 255, 0.12);
+  --cgqa-toast-bg: #2f2f2f;
+  --cgqa-toast-text: #ececec;
+  --cgqa-toast-border: rgba(255, 255, 255, 0.14);
+  --cgqa-citation-icon-ring: #212121;
+  --cgqa-blockquote-text: #c5c5c5;
+  --cgqa-blockquote-border: rgba(255, 255, 255, 0.22);
+  --cgqa-link-color: var(--cgqa-accent);
+  --cgqa-quote-control-color: var(--cgqa-accent);
+  --cgqa-quote-control-hover-color: var(--cgqa-accent);
+  --cgqa-dock-btn-bg: rgba(var(--cgqa-accent-rgb), 0.2);
+  --cgqa-dock-btn-border: rgba(var(--cgqa-accent-rgb), 0.34);
+  --cgqa-dock-btn-hover-bg: rgba(var(--cgqa-accent-rgb), 0.28);
+  --cgqa-dock-btn-hover-border: rgba(var(--cgqa-accent-rgb), 0.5);
+  --cgqa-editor-save-color: var(--cgqa-accent);
+  --cgqa-editor-save-bg: rgba(var(--cgqa-accent-rgb), 0.14);
+  --cgqa-failed-bg: #450a0a;
+  --cgqa-failed-border: #7f1d1d;
+  --cgqa-failed-text: #fecdd3;
+  --cgqa-citation-bg: rgba(255, 255, 255, 0.12);
+  --cgqa-citation-hover-bg: rgba(255, 255, 255, 0.2);
+  --cgqa-citation-text: #c5c5c5;
+  --cgqa-citation-count-text: #8e8e8e;
+  --cgqa-citation-hover-text: #ffffff;
+  --cgqa-scrollbar-thumb: rgba(255, 255, 255, 0.2);
+  --cgqa-scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
 }
 
 :root[data-cgqa-theme="pink"] {
@@ -89,35 +322,65 @@
   box-sizing: border-box;
   max-inline-size: 100%;
   align-items: center;
-  gap: 0.3em;
-  margin-inline: 0.15em;
-  padding-inline: 0.5em;
-  border-radius: 999px;
-  color: inherit;
-  background-color: color-mix(in srgb, currentColor 8%, transparent);
-  font-size: 0.82em;
+  gap: 4px;
+  margin-inline: 0.22em;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  color: var(--cgqa-citation-text);
+  background-color: var(--cgqa-citation-bg);
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.6;
+  line-height: 18px;
   overflow-wrap: anywhere;
   text-decoration: none;
-  vertical-align: 0.08em;
+  vertical-align: -0.05em;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-:is(.cgqa-message-html, .message-html) a.cgqa-rich-citation:hover {
+:is(.cgqa-message-html, .message-html) .cgqa-rich-citation:has(> img) {
+  padding-inline-start: 4px;
+}
+
+:is(.cgqa-message-html, .message-html) .cgqa-rich-citation .cgqa-citation-count {
+  color: var(--cgqa-citation-count-text);
+  font-weight: 400;
+}
+
+:is(.cgqa-message-html, .message-html) :is(a.cgqa-rich-citation, span.cgqa-rich-citation.is-resolvable) {
+  cursor: pointer;
+}
+
+:is(.cgqa-message-html, .message-html) :is(a.cgqa-rich-citation, span.cgqa-rich-citation.is-resolvable):hover {
+  color: var(--cgqa-citation-hover-text);
+  background-color: var(--cgqa-citation-hover-bg);
+}
+
+:is(.cgqa-message-html, .message-html) :is(a.cgqa-rich-citation, span.cgqa-rich-citation.is-resolvable):hover .cgqa-citation-count {
   color: inherit;
-  background-color: var(--cgqa-accent-glow);
+  opacity: 0.78;
 }
 
-:is(.cgqa-message-html, .message-html) a.cgqa-rich-citation:focus-visible {
+:is(.cgqa-message-html, .message-html) :is(a.cgqa-rich-citation, span.cgqa-rich-citation.is-resolvable):focus-visible {
   outline: 2px solid var(--cgqa-accent);
   outline-offset: 2px;
 }
 
+:is(.cgqa-message-html, .message-html) span.cgqa-rich-citation.is-loading {
+  opacity: 0.62;
+  cursor: progress;
+}
+
 :is(.cgqa-message-html, .message-html) :is(a, span).cgqa-rich-citation > img {
+  position: relative;
   flex: none;
-  inline-size: 1em;
-  block-size: 1em;
+  inline-size: 14px;
+  block-size: 14px;
   margin: 0;
   border-radius: 50%;
   object-fit: contain;
+}
+
+:is(.cgqa-message-html, .message-html) :is(a, span).cgqa-rich-citation > img + img {
+  margin-inline-start: -8px;
+  box-shadow: 0 0 0 1.5px var(--cgqa-citation-icon-ring, #ffffff);
 }

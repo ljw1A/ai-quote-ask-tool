@@ -13,7 +13,7 @@
   }
 
   function isSupportedConversationPath(pathname) {
-    return /^\/app(?:\/|$)/.test(pathname);
+    return /^(?:\/u\/\d+)?\/app(?:\/|$)/.test(pathname);
   }
 
   function getConversationMeta() {
@@ -45,6 +45,7 @@
       label: PROVIDER_LABEL,
       requiresVisibleProviderUiDuringSubmit: true,
       matchesLocation,
+      matchesHost: (locationObject = location) => isGeminiHost(locationObject.hostname),
       getConversationId: CGQAGeminiDom.getConversationId,
       getConversationMeta,
       validateSelection: CGQAGeminiDom.validateSelection,
@@ -63,7 +64,6 @@
       getAllTurnRecords: CGQAGeminiDom.getAllTurnRecords,
       getAssistantMessageRecords: CGQAGeminiDom.getAssistantMessageRecords,
       syncHiddenMainTurns: CGQAGeminiDom.syncHiddenMainTurns,
-      syncKnownHiddenMainTurns: CGQAGeminiDom.syncKnownHiddenMainTurns,
       setMainComposerHidden: CGQAGeminiDom.setMainComposerHidden,
       setNativeGenerationControlsHidden: CGQAGeminiDom.setNativeGenerationControlsHidden,
       syncPendingResponseState: CGQAGeminiDom.syncPendingResponseState,

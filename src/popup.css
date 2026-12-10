@@ -333,3 +333,41 @@ body {
   border-color: rgba(var(--cgqa-accent-rgb), 0.36);
   box-shadow: 0 0 0 3px rgba(var(--cgqa-accent-rgb), 0.12);
 }
+
+.popup-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  background: #f2f4f7;
+  border-radius: 12px;
+}
+
+.popup-segment {
+  min-height: 32px;
+  border: 0;
+  border-radius: 9px;
+  padding: 0 10px;
+  color: #475467;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.popup-segment:hover {
+  color: #202124;
+}
+
+.popup-segment.is-active {
+  color: var(--cgqa-accent-text);
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--cgqa-accent-border);
+}
+
+.popup-segment:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 3px var(--cgqa-accent-glow);
+}

@@ -299,6 +299,44 @@
     return sanitizeMessageHtml(renderMarkdownBlocks(String(text || "")));
   }
 
+  function normalizeFenceLanguage(token) {
+    const raw = String(token || "").trim().toLowerCase();
+    if (!raw) {
+      return "";
+    }
+    const aliases = {
+      "c++": "cpp",
+      "c#": "csharp",
+      "f#": "fsharp",
+      "objective-c++": "objective-cpp"
+    };
+    const mapped = aliases[raw] || raw.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    return /^[\w-]+$/.test(mapped) ? mapped : "";
+  }
+
+  function matchFenceStart(line) {
+    const match = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (!match) {
+      return null;
+    }
+    const marker = match[1];
+    const info = match[2].trim();
+    if (marker[0] === "`" && info.includes("`")) {
+      return null;
+    }
+    const langToken = (info.split(/\s+/)[0] || "").trim();
+    return {
+      char: marker[0],
+      length: marker.length,
+      language: normalizeFenceLanguage(langToken)
+    };
+  }
+
+  function getIndentWidth(line) {
+    const leading = String(line || "").match(/^\s*/)[0];
+    return leading.replace(/\t/g, "    ").length;
+  }
+
   function renderMarkdownBlocks(text) {
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     const blocks = [];
@@ -309,16 +347,16 @@
         index++;
         continue;
       }
-      const fence = line.match(/^\s*(`{3,}|~{3,})([\w-]*)\s*$/);
+      const fence = matchFenceStart(line);
       if (fence) {
         const content = [];
         index++;
-        const closing = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
+        const closing = new RegExp(`^\\s*${fence.char}{${fence.length},}\\s*$`);
         while (index < lines.length && !closing.test(lines[index])) {
           content.push(lines[index++]);
         }
         if (index < lines.length) index++;
-        const language = fence[2] ? ` class="language-${escapeHtml(fence[2])}"` : "";
+        const language = fence.language ? ` class="language-${escapeHtml(fence.language)}"` : "";
         blocks.push(`<pre><code${language}>${escapeHtml(content.join("\n"))}</code></pre>`);
         continue;
       }
@@ -356,7 +394,8 @@
       const paragraph = [line];
       index++;
       while (index < lines.length && lines[index].trim()
-        && !/^\s{0,3}(?:#{1,6}\s|>|`{3,}|~{3,}|-{3,}\s*$|\*{3,}\s*$|_{3,}\s*$)/.test(lines[index])
+        && !/^\s{0,3}(?:#{1,6}\s|>|-{3,}\s*$|\*{3,}\s*$|_{3,}\s*$)/.test(lines[index])
+        && !matchFenceStart(lines[index])
         && !getListMarker(lines[index]) && !readMarkdownTable(lines, index)) {
         paragraph.push(lines[index++]);
       }
@@ -367,7 +406,7 @@
 
   function getListMarker(line) {
     const match = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
-    return match ? { indent: match[1].replace(/\t/g, "    ").length, type: /^\d/.test(match[2]) ? "ol" : "ul", start: /^\d/.test(match[2]) ? parseInt(match[2], 10) : 1, content: match[3] } : null;
+    return match ? { indent: getIndentWidth(match[1]), type: /^\d/.test(match[2]) ? "ol" : "ul", start: /^\d/.test(match[2]) ? parseInt(match[2], 10) : 1, content: match[3] } : null;
   }
 
   function readMarkdownList(lines, startIndex) {
@@ -385,7 +424,7 @@
           const nested = readMarkdownList(lines, index);
           item.push(nested.html);
           index = nested.nextIndex;
-        } else if (!child && lines[index].trim() && (lines[index].match(/^\s*/)[0].length > first.indent)) {
+        } else if (!child && lines[index].trim() && (getIndentWidth(lines[index]) > first.indent)) {
           item.push(`<br>${renderInlineMarkdown(lines[index++].trim())}`);
         } else {
           break;
@@ -435,21 +474,79 @@
     return { html: `<table><thead>${rowHtml(headers, "th")}</thead><tbody>${rows.join("")}</tbody></table>`, nextIndex: index };
   }
 
-  function renderInlineMarkdown(text) {
-    const parts = String(text || "").split(/(`[^`]*`|\[[^\]\n]+\]\([^\s)]+\))/g);
-    return parts.map((part) => {
-      if (/^`[^`]*`$/.test(part)) return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
-      const link = part.match(/^\[([^\]\n]+)\]\(([^\s)]+)\)$/);
-      if (link) {
-        return isSafeLinkHref(link[2]) ? `<a href="${escapeHtml(link[2])}">${renderInlineMarkdown(link[1])}</a>` : escapeHtml(link[1]);
+  function extractMarkdownLinks(text, placeholders, createToken) {
+    let result = "";
+    let index = 0;
+    while (index < text.length) {
+      if (text[index] === "[") {
+        const labelEnd = text.indexOf("]", index + 1);
+        if (labelEnd > index + 1 && text[labelEnd + 1] === "(" && !text.slice(index + 1, labelEnd).includes("\n")) {
+          const urlStart = labelEnd + 2;
+          let cursor = urlStart;
+          let depth = 1;
+          while (cursor < text.length && depth > 0) {
+            const ch = text[cursor];
+            if (/\s/.test(ch)) {
+              break;
+            }
+            if (ch === "(") {
+              depth++;
+            } else if (ch === ")") {
+              depth--;
+              if (depth === 0) {
+                break;
+              }
+            }
+            cursor++;
+          }
+          if (depth === 0 && cursor > urlStart) {
+            const label = text.slice(index + 1, labelEnd);
+            const href = text.slice(urlStart, cursor);
+            const renderedLabel = formatInlineMarkdown(label, placeholders);
+            const rendered = isSafeLinkHref(href)
+              ? `<a href="${escapeHtml(href)}">${renderedLabel}</a>`
+              : renderedLabel;
+            result += createToken(rendered);
+            index = cursor + 1;
+            continue;
+          }
+        }
       }
-      return escapeHtml(part)
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-        .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-        .replace(/_([^_\n]+)_/g, "<em>$1</em>")
-        .replace(/\n/g, "<br>");
-    }).join("");
+      result += text[index++];
+    }
+    return result;
+  }
+
+  function formatInlineMarkdown(text, placeholders) {
+    const createToken = (html) => {
+      const id = placeholders.length;
+      placeholders.push(html);
+      return `\u0000CGQA${id}\u0000`;
+    };
+
+    let source = String(text || "").replace(/(`+)([^`\n]*?)\1/g, (_match, _ticks, code) => {
+      return createToken(`<code>${escapeHtml(code)}</code>`);
+    });
+    source = extractMarkdownLinks(source, placeholders, createToken);
+    source = source.replace(/https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*/g, (url) => {
+      return createToken(escapeHtml(url));
+    });
+
+    return escapeHtml(source)
+      .replace(/\*\*([^*\s](?:[^*]*?[^*\s])?|[^*\s])\*\*/g, "<strong>$1</strong>")
+      .replace(/(?<![\p{L}\p{N}_])__([^_\s](?:[^_]*?[^_\s])?|[^_\s])__(?![\p{L}\p{N}_])/gu, "<strong>$1</strong>")
+      .replace(/\*([^*\s\n](?:[^*\n]*?[^*\s\n])?|[^*\s\n])\*/g, "<em>$1</em>")
+      .replace(/(?<![\p{L}\p{N}_])_([^_\s\n](?:[^_\n]*?[^_\s\n])?|[^_\s\n])_(?![\p{L}\p{N}_])/gu, "<em>$1</em>")
+      .replace(/\n/g, "<br>");
+  }
+
+  function renderInlineMarkdown(text) {
+    const placeholders = [];
+    let output = formatInlineMarkdown(text, placeholders);
+    for (let pass = 0; pass < 4 && output.includes("\u0000CGQA"); pass += 1) {
+      output = output.replace(/\u0000CGQA(\d+)\u0000/g, (_match, index) => placeholders[Number(index)] || "");
+    }
+    return output;
   }
 
   function escapeHtml(value) {

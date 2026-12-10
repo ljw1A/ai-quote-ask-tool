@@ -33,9 +33,16 @@
           <path d="M7 20v-5h5"></path>
         </svg>
       </button>
-      <span id="repair-help" class="popup-help popup-command-help" title="尝试恢复引用标记，并隐藏或卸载插件发送到主对话里的临时问答。"></span>
+      <span id="repair-help" class="popup-help popup-command-help" title="尝试恢复引用标记，并隐藏插件发送到主对话里的临时问答。"></span>
     </div>
     <div id="repair-status" class="popup-status" role="status" aria-live="polite"></div>
+    <section class="popup-option-card" aria-labelledby="panel-mode-title">
+      <div class="popup-section-title" id="panel-mode-title">面板模式</div>
+      <div id="panel-mode-group" class="popup-segmented" role="radiogroup" aria-label="面板模式">
+        <button type="button" class="popup-segment" data-panel-mode="floating" role="radio" aria-checked="true">页内悬浮窗</button>
+        <button type="button" class="popup-segment" data-panel-mode="sidepanel" role="radio" aria-checked="false">浏览器侧边栏</button>
+      </div>
+    </section>
     <section class="popup-provider-card" aria-labelledby="provider-title">
       <div class="popup-section-title" id="provider-title">启用页面</div>
       <div id="provider-list" class="popup-provider-list"></div>
@@ -53,7 +60,7 @@
       <label class="popup-option-row">
         <span class="popup-option-text">
           <span class="popup-option-name">完成后延迟隐藏原生消息</span>
-          <span id="delayed-hide-help" class="popup-help" title="生成期间保留原生消息, 捕获完成几秒后自动隐藏或卸载插件临时消息"></span>
+          <span id="delayed-hide-help" class="popup-help" title="生成期间保留原生消息，捕获完成几秒后自动隐藏插件临时消息。"></span>
         </span>
         <input id="delayed-hide-toggle" type="checkbox" aria-label="完成后延迟隐藏原生消息">
         <span class="popup-switch" aria-hidden="true"><span></span></span>

@@ -3,10 +3,13 @@
   "name": "AI Quote Annotation",
   "version": "0.3.6",
   "description": "Add lightweight quote annotation threads to supported AI conversations.",
-  "permissions": ["storage", "activeTab"],
+  "permissions": ["storage", "activeTab", "sidePanel"],
   "action": {
     "default_title": "AI 提问助手",
     "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   },
   "background": {
     "service_worker": "src/background.js"
@@ -25,6 +28,7 @@
         "src/sanitize.js",
         "src/provider-input-blocker.js",
         "src/scroll-lock.js",
+        "src/quote-highlights.js",
         "src/providers/chatgpt-dom.js",
         "src/providers/chatgpt.js",
         "src/providers/gemini-dom.js",

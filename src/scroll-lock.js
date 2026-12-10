@@ -6,6 +6,16 @@
   const USER_SCROLL_GRACE_MS = 1200;
   const USER_SCROLL_IDLE_MS = 900;
   const USER_SCROLL_GESTURE_START_EVENTS = new Set(["touchstart", "pointerdown", "mousedown"]);
+  const PLUGIN_UI_SELECTOR = [
+    ".cgqa-root",
+    ".cgqa-quick-ask-dock",
+    ".cgqa-dock-menu",
+    ".cgqa-selection-menu",
+    ".cgqa-selection-attached-button",
+    ".cgqa-provider-input-blocker",
+    ".cgqa-highlight-chip-layer",
+    ".cgqa-toast"
+  ].join(", ");
   const SCROLL_KEYS = new Set([
     "ArrowDown",
     "ArrowUp",
@@ -24,6 +34,8 @@
     let lockedLeft = 0;
     let lockedTop = 0;
     let restoring = false;
+    let restoreFrame = 0;
+    let restoreTimer = 0;
     let relockTimer = 0;
     let userScrollGestureActive = false;
     let userScrollAllowedUntil = 0;
@@ -61,13 +73,13 @@
       removeScrollListener(scrollTarget);
       active = false;
       resetUserScrollState();
-      restoring = false;
+      clearRestorePending();
       scrollTarget = null;
       USER_SCROLL_EVENTS.forEach((type) => window.removeEventListener(type, handleUserScrollIntent, true));
     }
 
     function handleUserScrollIntent(event) {
-      if (!active) {
+      if (!active || event.isTrusted === false) {
         return;
       }
       if (event.type === "keydown" && !SCROLL_KEYS.has(event.key)) {
@@ -87,10 +99,13 @@
     }
 
     function handleScroll() {
-      if (!active || restoring) {
+      if (!active) {
         return;
       }
       const position = getPosition(scrollTarget);
+      if (restoring && position.left === lockedLeft && position.top === lockedTop) {
+        return;
+      }
       if (userScrolling) {
         adoptScrollPosition(position);
         return;
@@ -158,11 +173,23 @@
       if (position.left === lockedLeft && position.top === lockedTop) {
         return;
       }
+      clearRestorePending();
       restoring = true;
       setPosition(scrollTarget, { left: lockedLeft, top: lockedTop });
-      requestAnimationFrame(() => {
-        restoring = false;
-      });
+      restoreFrame = requestAnimationFrame(clearRestorePending);
+      restoreTimer = setTimeout(clearRestorePending, 50);
+    }
+
+    function clearRestorePending() {
+      if (restoreFrame) {
+        cancelAnimationFrame(restoreFrame);
+        restoreFrame = 0;
+      }
+      if (restoreTimer) {
+        clearTimeout(restoreTimer);
+        restoreTimer = 0;
+      }
+      restoring = false;
     }
 
     function adoptUnpromptedUpwardScroll(position) {
@@ -219,12 +246,15 @@
     }
 
     function isWindowTarget(target) {
-      return target === window;
+      return target === window
+        || target === document
+        || target === document.documentElement
+        || (Boolean(document.scrollingElement) && target === document.scrollingElement);
     }
 
     function addScrollListener(target) {
       if (isWindowTarget(target)) {
-        window.addEventListener("scroll", handleScroll, true);
+        window.addEventListener("scroll", handleScroll, { passive: true });
         return;
       }
       target.addEventListener("scroll", handleScroll, { passive: true });
@@ -235,7 +265,7 @@
         return;
       }
       if (isWindowTarget(target)) {
-        window.removeEventListener("scroll", handleScroll, true);
+        window.removeEventListener("scroll", handleScroll);
         return;
       }
       target.removeEventListener("scroll", handleScroll);
@@ -279,7 +309,7 @@
 
     function isInsidePluginUi(node) {
       const element = getElementFromNode(node);
-      return Boolean(element && element.closest(".cgqa-root"));
+      return Boolean(element && element.closest(PLUGIN_UI_SELECTOR));
     }
 
     function getElementFromNode(node) {

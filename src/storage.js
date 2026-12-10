@@ -7,9 +7,16 @@
   const DEFAULT_PROVIDER_ID = "chatgpt";
   const DEFAULT_PROVIDER_LABEL = "ChatGPT";
   const REPLY_STYLE_MODES = new Set(["default", "longer", "shorter", "custom"]);
+  const PANEL_MODES = new Set(["floating", "sidepanel"]);
+  const DEFAULT_PANEL_MODE = "floating";
   const THEME_MODES = new Set(["green", "pink", "blue", "gold", "slate"]);
   const DEFAULT_THEME = "green";
   const PROVIDER_IDS = ["chatgpt", "gemini", "deepseek"];
+  const PROVIDER_LABELS = {
+    chatgpt: "ChatGPT",
+    gemini: "Gemini",
+    deepseek: "DeepSeek"
+  };
   const DEFAULT_PROVIDER_ENABLED = {
     chatgpt: true,
     gemini: true,
@@ -19,6 +26,20 @@
     keepProviderUiVisibleDuringSend: false,
     hideProviderUiAfterCaptureDelay: false
   };
+  const writeQueues = new Map();
+
+  function enqueueWrite(queueKey, task) {
+    const previous = writeQueues.get(queueKey) || Promise.resolve();
+    const next = previous.then(task, task);
+    const cleanup = () => {
+      if (writeQueues.get(queueKey) === settled) {
+        writeQueues.delete(queueKey);
+      }
+    };
+    const settled = next.then(cleanup, cleanup);
+    writeQueues.set(queueKey, settled);
+    return next;
+  }
 
   function normalizeConversationRef(ref) {
     if (ref && typeof ref === "object") {
@@ -47,7 +68,7 @@
   }
 
   function getFallbackProviderLabel(providerId) {
-    return providerId === DEFAULT_PROVIDER_ID ? DEFAULT_PROVIDER_LABEL : providerId;
+    return PROVIDER_LABELS[providerId] || providerId || DEFAULT_PROVIDER_LABEL;
   }
 
   function makeStorageId(providerId, conversationId) {
@@ -204,10 +225,21 @@
   }
 
   function getConversationUrl(ref) {
-    if (ref.providerId !== DEFAULT_PROVIDER_ID) {
+    if (!ref.conversationId || ref.conversationId === "new-chat") {
       return "";
     }
-    return ref.conversationId && ref.conversationId !== "new-chat" ? `https://chatgpt.com/c/${ref.conversationId}` : "";
+    if (ref.providerId === DEFAULT_PROVIDER_ID) {
+      return ref.conversationId.startsWith("g/")
+        ? `https://chatgpt.com/${ref.conversationId}`
+        : `https://chatgpt.com/c/${ref.conversationId}`;
+    }
+    if (ref.providerId === "gemini") {
+      return `https://gemini.google.com/app/${ref.conversationId}`;
+    }
+    if (ref.providerId === "deepseek") {
+      return `https://chat.deepseek.com/a/chat/s/${ref.conversationId}`;
+    }
+    return "";
   }
 
   function getFallbackTitle(ref) {
@@ -258,8 +290,10 @@
 
   async function readIndex() {
     const index = await readChrome(INDEX_KEY);
+    const exists = Boolean(index && Array.isArray(index.conversations));
     return {
-      conversations: Array.isArray(index && index.conversations)
+      exists,
+      conversations: exists
         ? index.conversations.map(normalizeConversationSummary).filter(Boolean)
         : []
     };
@@ -283,12 +317,20 @@
     };
   }
 
-  async function writeIndex(conversations) {
+  function normalizeIndexConversations(conversations) {
+    return (Array.isArray(conversations) ? conversations : [])
+      .map(normalizeConversationSummary)
+      .filter((item) => item && item.storageId && item.threadCount > 0)
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  }
+
+  function areConversationListsEqual(first, second) {
+    return JSON.stringify(normalizeIndexConversations(first)) === JSON.stringify(normalizeIndexConversations(second));
+  }
+
+  async function writeIndexUnlocked(conversations) {
     const value = {
-      conversations: conversations
-        .map(normalizeConversationSummary)
-        .filter((item) => item && item.storageId && item.threadCount > 0)
-        .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)),
+      conversations: normalizeIndexConversations(conversations),
       updatedAt: Date.now()
     };
     await writeChrome(INDEX_KEY, value);
@@ -300,35 +342,52 @@
     if (!normalized) {
       return;
     }
-    const index = await readIndex();
-    const conversations = index.conversations.filter((item) => item.storageId !== normalized.storageId);
-    conversations.push(normalized);
-    await writeIndex(conversations);
+    await enqueueWrite(INDEX_KEY, async () => {
+      const index = await readIndex();
+      const conversations = index.conversations.filter((item) => item.storageId !== normalized.storageId);
+      conversations.push(normalized);
+      await writeIndexUnlocked(conversations);
+    });
   }
 
   async function removeConversationSummary(ref) {
     const conversationRef = normalizeConversationRef(ref);
-    const index = await readIndex();
-    await writeIndex(index.conversations.filter((item) => item.storageId !== conversationRef.storageId));
+    await enqueueWrite(INDEX_KEY, async () => {
+      const index = await readIndex();
+      const next = index.conversations.filter((item) => item.storageId !== conversationRef.storageId);
+      if (index.exists && next.length === index.conversations.length) {
+        return;
+      }
+      await writeIndexUnlocked(next);
+    });
   }
 
   async function rebuildConversationIndex() {
-    const values = await readAllChrome();
-    const conversations = Object.keys(values)
-      .filter((key) => key.startsWith(STORAGE_PREFIX))
-      .map((key) => {
-        const ref = getConversationRefFromKey(key);
-        return ref ? buildConversationSummary(ref, values[key]) : null;
-      })
-      .filter((summary) => summary && summary.threadCount > 0);
-    await writeIndex(conversations);
-    return conversations.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    return enqueueWrite(INDEX_KEY, async () => {
+      const [existingIndex, values] = await Promise.all([readIndex(), readAllChrome()]);
+      const conversations = normalizeIndexConversations(
+        Object.keys(values)
+          .filter((key) => key.startsWith(STORAGE_PREFIX))
+          .map((key) => {
+            const ref = getConversationRefFromKey(key);
+            return ref ? buildConversationSummary(ref, values[key]) : null;
+          })
+          .filter((summary) => summary && summary.threadCount > 0)
+      );
+      const shouldWrite = conversations.length > 0
+        ? (!existingIndex.exists || !areConversationListsEqual(existingIndex.conversations, conversations))
+        : (existingIndex.exists && existingIndex.conversations.length > 0);
+      if (shouldWrite) {
+        await writeIndexUnlocked(conversations);
+      }
+      return conversations;
+    });
   }
 
   async function listConversations() {
-    const indexed = (await readIndex()).conversations;
-    if (indexed.length > 0) {
-      return indexed.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    const index = await readIndex();
+    if (index.conversations.length > 0) {
+      return index.conversations.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
     }
     return rebuildConversationIndex();
   }
@@ -348,60 +407,167 @@
     return data.threads || [];
   }
 
-  async function saveThread(thread, conversationMeta = {}) {
+  function pickNonEmptyString(...values) {
+    for (const value of values) {
+      const normalized = String(value || "").trim();
+      if (normalized) {
+        return normalized;
+      }
+    }
+    return "";
+  }
+
+  async function saveThread(thread, conversationMeta = {}, options = {}) {
+    const providerId = normalizeId(
+      thread.sourceProviderId || conversationMeta.providerId || DEFAULT_PROVIDER_ID,
+      DEFAULT_PROVIDER_ID
+    );
     const conversationRef = normalizeConversationRef({
-      providerId: thread.sourceProviderId || conversationMeta.providerId || DEFAULT_PROVIDER_ID,
-      providerLabel: thread.sourceProviderLabel || conversationMeta.providerLabel || DEFAULT_PROVIDER_LABEL,
+      providerId,
+      providerLabel: pickNonEmptyString(
+        thread.sourceProviderLabel,
+        conversationMeta.providerLabel,
+        getFallbackProviderLabel(providerId)
+      ),
       conversationId: thread.sourceConversationId
     });
-    const data = await readConversation(conversationRef);
-    const threads = data.threads || [];
-    const index = threads.findIndex((item) => item.threadId === thread.threadId);
-    const nextThread = {
-      ...thread,
-      sourceProviderId: conversationRef.providerId,
-      sourceProviderLabel: conversationRef.providerLabel,
-      sourceConversationId: conversationRef.conversationId,
-      sourceTitle: conversationMeta.title || thread.sourceTitle || data.meta.title,
-      sourceUrl: conversationMeta.url || thread.sourceUrl || data.meta.url,
-      updatedAt: Date.now()
-    };
-    const meta = normalizeConversationMeta(conversationRef, {
-      ...data.meta,
-      ...conversationMeta,
-      providerId: conversationRef.providerId,
-      providerLabel: conversationRef.providerLabel,
-      conversationId: conversationRef.conversationId,
-      updatedAt: nextThread.updatedAt
-    }, threads);
+    const key = getStorageKey(conversationRef);
+    return enqueueWrite(key, async () => {
+      const rawData = await readChrome(key);
+      const existingMeta = rawData && rawData.meta && typeof rawData.meta === "object" ? rawData.meta : {};
+      const data = normalizeConversationData(conversationRef, rawData);
+      const threads = data.threads || [];
+      const index = threads.findIndex((item) => item.threadId === thread.threadId);
+      if (index < 0 && options.allowCreate === false) {
+        return null;
+      }
+      const nextTitle = pickNonEmptyString(conversationMeta.title, thread.sourceTitle, existingMeta.title);
+      const nextUrl = pickNonEmptyString(
+        conversationMeta.url,
+        thread.sourceUrl,
+        existingMeta.url,
+        getConversationUrl(conversationRef)
+      );
+      const nextThread = {
+        ...thread,
+        sourceProviderId: conversationRef.providerId,
+        sourceProviderLabel: conversationRef.providerLabel,
+        sourceConversationId: conversationRef.conversationId,
+        sourceTitle: nextTitle || getFallbackTitle(conversationRef),
+        sourceUrl: nextUrl,
+        updatedAt: Date.now()
+      };
+      if (index >= 0) {
+        threads[index] = nextThread;
+      } else {
+        threads.push(nextThread);
+      }
 
-    if (index >= 0) {
-      threads[index] = nextThread;
-    } else {
-      threads.push(nextThread);
-    }
+      const metaInput = {
+        ...existingMeta,
+        providerId: conversationRef.providerId,
+        providerLabel: conversationRef.providerLabel,
+        conversationId: conversationRef.conversationId,
+        title: pickNonEmptyString(conversationMeta.title, existingMeta.title, nextThread.sourceTitle),
+        url: pickNonEmptyString(conversationMeta.url, existingMeta.url, nextThread.sourceUrl),
+        createdAt: Number(conversationMeta.createdAt) || Number(existingMeta.createdAt) || getEarliestThreadTime(threads) || Date.now(),
+        updatedAt: nextThread.updatedAt
+      };
+      const meta = normalizeConversationMeta(conversationRef, metaInput, threads);
 
-    await writeConversation(conversationRef, { meta, threads });
-    return nextThread;
+      await writeConversation(conversationRef, { meta, threads });
+      return nextThread;
+    });
   }
 
   async function deleteThread(ref, threadId) {
     const conversationRef = normalizeConversationRef(ref);
-    const data = await readConversation(conversationRef);
-    const threads = (data.threads || []).filter((thread) => thread.threadId !== threadId);
-    if (threads.length === 0) {
-      await removeChrome(getStorageKey(conversationRef));
-      await removeConversationSummary(conversationRef);
-      return [];
-    }
-    await writeConversation(conversationRef, { meta: data.meta, threads });
-    return threads;
+    const key = getStorageKey(conversationRef);
+    return enqueueWrite(key, async () => {
+      const data = await readConversation(conversationRef);
+      const threads = (data.threads || []).filter((thread) => thread.threadId !== threadId);
+      if (threads.length === 0) {
+        await removeChrome(key);
+        await removeConversationSummary(conversationRef);
+        return [];
+      }
+      await writeConversation(conversationRef, { meta: data.meta, threads });
+      return threads;
+    });
   }
 
   async function deleteConversation(ref) {
     const conversationRef = normalizeConversationRef(ref);
-    await removeChrome(getStorageKey(conversationRef));
-    await removeConversationSummary(conversationRef);
+    const key = getStorageKey(conversationRef);
+    await enqueueWrite(key, async () => {
+      await removeChrome(key);
+      await removeConversationSummary(conversationRef);
+    });
+  }
+
+  async function migrateConversation(fromRef, toRef, conversationMeta = {}) {
+    const sourceRef = normalizeConversationRef(fromRef);
+    const targetRef = normalizeConversationRef(toRef);
+    if (sourceRef.storageId === targetRef.storageId) {
+      return [];
+    }
+    const sourceKey = getStorageKey(sourceRef);
+    const targetKey = getStorageKey(targetRef);
+    return enqueueWrite(sourceKey, async () => {
+      const sourceRaw = await readChrome(sourceKey);
+      const sourceData = normalizeConversationData(sourceRef, sourceRaw);
+      const sourceThreads = sourceData.threads || [];
+      if (sourceThreads.length === 0) {
+        await removeChrome(sourceKey);
+        await removeConversationSummary(sourceRef);
+        return [];
+      }
+      const migrated = await enqueueWrite(targetKey, async () => {
+        const targetRaw = await readChrome(targetKey);
+        const targetData = normalizeConversationData(targetRef, targetRaw);
+        const merged = (targetData.threads || []).slice();
+        const nextUrl = pickNonEmptyString(
+          conversationMeta.url,
+          targetRaw && targetRaw.meta && targetRaw.meta.url,
+          getConversationUrl(targetRef)
+        );
+        const nextTitle = pickNonEmptyString(
+          conversationMeta.title,
+          targetRaw && targetRaw.meta && targetRaw.meta.title
+        );
+        sourceThreads.forEach((thread) => {
+          const updated = {
+            ...thread,
+            sourceProviderId: targetRef.providerId,
+            sourceProviderLabel: targetRef.providerLabel,
+            sourceConversationId: targetRef.conversationId,
+            sourceTitle: nextTitle || thread.sourceTitle || getFallbackTitle(targetRef),
+            sourceUrl: nextUrl || thread.sourceUrl || ""
+          };
+          const existingIndex = merged.findIndex((item) => item.threadId === updated.threadId);
+          if (existingIndex >= 0) {
+            merged[existingIndex] = updated;
+          } else {
+            merged.push(updated);
+          }
+        });
+        const meta = normalizeConversationMeta(targetRef, {
+          ...(sourceRaw && sourceRaw.meta || {}),
+          ...(targetRaw && targetRaw.meta || {}),
+          providerId: targetRef.providerId,
+          providerLabel: targetRef.providerLabel,
+          conversationId: targetRef.conversationId,
+          title: pickNonEmptyString(conversationMeta.title, targetRaw && targetRaw.meta && targetRaw.meta.title, sourceRaw && sourceRaw.meta && sourceRaw.meta.title),
+          url: nextUrl,
+          updatedAt: Date.now()
+        }, merged);
+        await writeConversation(targetRef, { meta, threads: merged });
+        return merged;
+      });
+      await removeChrome(sourceKey);
+      await removeConversationSummary(sourceRef);
+      return migrated;
+    });
   }
 
   function normalizeSettings(settings) {
@@ -415,6 +581,7 @@
         customPrompt
       },
       theme: normalizeTheme(settings && settings.theme),
+      panelMode: normalizePanelMode(settings && settings.panelMode),
       providers: normalizeProviderSettings(settings && settings.providers),
       compatibility: normalizeCompatibilitySettings(settings && settings.compatibility)
     };
@@ -448,7 +615,7 @@
     return normalizeSettings(await readChrome(SETTINGS_KEY));
   }
 
-  async function saveSettings(settings) {
+  async function writeSettingsUnlocked(settings) {
     const nextSettings = normalizeSettings(settings);
     await writeChrome(SETTINGS_KEY, {
       ...nextSettings,
@@ -457,17 +624,23 @@
     return nextSettings;
   }
 
+  async function saveSettings(settings) {
+    return enqueueWrite(SETTINGS_KEY, () => writeSettingsUnlocked(settings));
+  }
+
   async function getReplyStyleSettings() {
     return (await getSettings()).replyStyle;
   }
 
   async function saveReplyStyleSettings(replyStyle) {
-    const current = await getSettings();
-    const saved = await saveSettings({
-      ...current,
-      replyStyle
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        replyStyle
+      });
+      return saved.replyStyle;
     });
-    return saved.replyStyle;
   }
 
   function normalizeTheme(theme) {
@@ -483,12 +656,34 @@
   }
 
   async function saveThemeSettings(theme) {
-    const current = await getSettings();
-    const saved = await saveSettings({
-      ...current,
-      theme
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        theme
+      });
+      return saved.theme;
     });
-    return saved.theme;
+  }
+
+  function normalizePanelMode(panelMode) {
+    const value = String(panelMode || "").trim();
+    return PANEL_MODES.has(value) ? value : DEFAULT_PANEL_MODE;
+  }
+
+  async function getPanelModeSettings() {
+    return (await getSettings()).panelMode;
+  }
+
+  async function savePanelModeSettings(panelMode) {
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        panelMode
+      });
+      return saved.panelMode;
+    });
   }
 
   async function getProviderSettings() {
@@ -496,15 +691,17 @@
   }
 
   async function saveProviderSettings(providers) {
-    const current = await getSettings();
-    const saved = await saveSettings({
-      ...current,
-      providers: {
-        ...current.providers,
-        ...providers
-      }
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        providers: {
+          ...current.providers,
+          ...providers
+        }
+      });
+      return saved.providers;
     });
-    return saved.providers;
   }
 
   async function isProviderEnabled(providerId) {
@@ -517,15 +714,17 @@
   }
 
   async function saveCompatibilitySettings(compatibility) {
-    const current = await getSettings();
-    const saved = await saveSettings({
-      ...current,
-      compatibility: {
-        ...current.compatibility,
-        ...compatibility
-      }
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        compatibility: {
+          ...current.compatibility,
+          ...compatibility
+        }
+      });
+      return saved.compatibility;
     });
-    return saved.compatibility;
   }
 
   globalThis.CGQAStorage = {
@@ -537,6 +736,7 @@
     saveThread,
     deleteThread,
     deleteConversation,
+    migrateConversation,
     rebuildConversationIndex,
     getSettings,
     saveSettings,
@@ -544,6 +744,9 @@
     saveReplyStyleSettings,
     getThemeSettings,
     saveThemeSettings,
+    normalizePanelMode,
+    getPanelModeSettings,
+    savePanelModeSettings,
     getProviderSettings,
     saveProviderSettings,
     isProviderEnabled,

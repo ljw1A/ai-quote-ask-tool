@@ -6,6 +6,7 @@
   const HIDDEN_TURN_CLASS = "cgqa-main-turn-hidden";
   const HIDDEN_COMPOSER_CLASS = "cgqa-composer-hidden";
   const HIDDEN_NATIVE_CONTROL_CLASS = "cgqa-native-control-hidden";
+  const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-toast";
   const BLOCK_REFERENCE_SELECTOR = "pre, code-block, table-block, table";
   const SURFACE_SELECTOR = ".math-block[data-math], [data-math], .katex, math";
   const COMPLEX_SELECTOR = `${SURFACE_SELECTOR}, ${BLOCK_REFERENCE_SELECTOR}`;
@@ -23,6 +24,7 @@
   const BAD_SELECTION_SELECTOR = [
     ".cgqa-root",
     ".cgqa-selection-menu",
+    ".cgqa-highlight-chip-layer",
     `.${BLOCK_REFERENCE_BAR_CLASS}`,
     ".cgqa-toast",
     "model-thoughts",
@@ -163,10 +165,128 @@
     return normalizeText(text);
   }
 
+  const READABLE_DOUBLE_BREAK_TAGS = new Set([
+    "p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "table", "ul", "ol", "dl", "figure", "details", "hr", "code-block", "table-block"
+  ]);
+  const READABLE_SINGLE_BREAK_TAGS = new Set([
+    "div", "section", "article", "header", "footer", "li", "tr", "dt", "dd", "figcaption", "summary", "caption"
+  ]);
+
+  function extractReadableCloneText(root) {
+    let output = "";
+    let hasContent = false;
+    let pendingBreak = 0;
+
+    const queueBreak = (count) => {
+      if (hasContent && count > pendingBreak) {
+        pendingBreak = count;
+      }
+    };
+
+    const flushBreak = () => {
+      if (hasContent && pendingBreak > 0) {
+        output = output.replace(/[ \t]+$/, "") + "\n".repeat(pendingBreak);
+      }
+      pendingBreak = 0;
+    };
+
+    const walk = (node, inPre) => {
+      if (!node) {
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        const value = node.nodeValue || "";
+        if (!value) {
+          return;
+        }
+        if (inPre) {
+          flushBreak();
+          output += value;
+          hasContent = true;
+          return;
+        }
+        const normalized = value.replace(/\r\n?/g, "\n");
+        if (/^\s+$/.test(normalized)) {
+          if (hasContent && pendingBreak === 0 && output && !/[\s\n]$/.test(output)) {
+            output += " ";
+          }
+          return;
+        }
+        flushBreak();
+        const collapsed = normalized.replace(/\s+/g, " ");
+        output += (!hasContent || output.endsWith("\n")) ? collapsed.replace(/^\s+/, "") : collapsed;
+        hasContent = true;
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return;
+      }
+      const tag = node.localName.toLowerCase();
+      if (tag === "br") {
+        if (inPre) {
+          flushBreak();
+          output += "\n";
+          hasContent = true;
+        } else {
+          queueBreak(1);
+        }
+        return;
+      }
+      if (tag === "hr") {
+        queueBreak(2);
+        return;
+      }
+      if (tag === "pre") {
+        queueBreak(2);
+        const before = output.length;
+        for (const child of node.childNodes) {
+          walk(child, true);
+        }
+        if (output.length > before) {
+          queueBreak(2);
+        }
+        return;
+      }
+      if (tag === "code" || inPre) {
+        for (const child of node.childNodes) {
+          walk(child, true);
+        }
+        return;
+      }
+      const isDouble = READABLE_DOUBLE_BREAK_TAGS.has(tag);
+      const isSingle = !isDouble && READABLE_SINGLE_BREAK_TAGS.has(tag);
+      const isCell = tag === "td" || tag === "th";
+      if (isDouble) {
+        queueBreak(2);
+      } else if (isSingle) {
+        queueBreak(1);
+      }
+      const before = output.length;
+      for (const child of node.childNodes) {
+        walk(child, false);
+      }
+      if (output.length > before) {
+        if (isCell) {
+          output = output.replace(/[ \t]+$/, "");
+          if (node.nextElementSibling && (node.nextElementSibling.localName === "td" || node.nextElementSibling.localName === "th")) {
+            output += "\t";
+          }
+        } else if (isDouble) {
+          queueBreak(2);
+        } else if (isSingle) {
+          queueBreak(1);
+        }
+      }
+    };
+
+    walk(root, false);
+    return normalizeText(output);
+  }
+
   function getReadableText(root) {
     const clone = root.cloneNode(true);
     prepareReadableClone(clone);
-    return normalizeText(clone.innerText || clone.textContent || "");
+    return extractReadableCloneText(clone);
   }
 
   function prepareReadableClone(root) {
@@ -376,14 +496,14 @@
     };
   }
 
-  function findTextPosition(root, offset) {
+  function findTextPosition(root, offset, boundary = "end") {
     const walker = createTextWalker(root);
     let currentOffset = 0;
     let node = walker.nextNode();
 
     while (node) {
       const nextOffset = currentOffset + node.nodeValue.length;
-      if (offset <= nextOffset) {
+      if (offset < nextOffset || offset === nextOffset && boundary === "end") {
         return { node, offset: Math.max(0, offset - currentOffset) };
       }
       currentOffset = nextOffset;
@@ -394,7 +514,7 @@
   }
 
   function createRangeFromOffsets(root, startOffset, endOffset) {
-    const start = findTextPosition(root, startOffset);
+    const start = findTextPosition(root, startOffset, "start");
     const end = findTextPosition(root, endOffset);
     if (!start || !end) {
       return null;
@@ -509,6 +629,9 @@
   function createBlockReferenceBar(block) {
     const bar = document.createElement("div");
     bar.className = BLOCK_REFERENCE_BAR_CLASS;
+    if (globalThis.CGQATheme && typeof CGQATheme.applyHostColorScheme === "function") {
+      CGQATheme.applyHostColorScheme(bar);
+    }
     bar.dataset.cgqaBlockReferenceKind = getBlockReferenceKind(block);
     const chips = document.createElement("div");
     chips.className = "cgqa-block-reference-chips";
@@ -576,8 +699,18 @@
     return count > 0 ? `提问 ${thread.displayIndex} · ${count}` : `提问 ${thread.displayIndex}`;
   }
 
+  function useCustomHighlights() {
+    return Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.isSupported());
+  }
+
   function updateMarkChip(thread) {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.updateThread(thread);
+    }
     document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
+      if (chip.classList.contains("cgqa-highlight-chip")) {
+        return;
+      }
       chip.textContent = getChipText(thread);
     });
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => {
@@ -609,6 +742,9 @@
   }
 
   function clearRenderedMarks() {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.clear();
+    }
     document.querySelectorAll(CHIP_SELECTOR).forEach((chip) => chip.remove());
     document.querySelectorAll(`.${BLOCK_REFERENCE_BAR_CLASS}`).forEach((bar) => bar.remove());
     document.querySelectorAll(MARK_SELECTOR).forEach((mark) => unwrapMark(mark));
@@ -618,28 +754,40 @@
     if (!threadId) {
       return;
     }
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.removeThread(threadId);
+    }
     document.querySelectorAll(getThreadChipSelector(threadId)).forEach((chip) => chip.remove());
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(threadId)}']`).forEach(removeBlockReferenceChip);
     document.querySelectorAll(getThreadMarkSelector(threadId)).forEach(unwrapMark);
   }
 
   function promoteThreadMark(thread) {
+    const promotedHighlight = Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.promoteThread(thread));
     const marks = document.querySelectorAll(getThreadMarkSelector(thread.threadId));
     marks.forEach((mark) => promoteQuotePart(mark, thread));
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => promoteQuotePart(chip, thread));
+    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
+      if (!chip.classList.contains("cgqa-highlight-chip")) {
+        promoteQuotePart(chip, thread);
+      }
+    });
     document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => promoteQuotePart(chip, thread));
     updateMarkChip(thread);
-    return marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
+    return promotedHighlight || marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
   }
 
   function hasThreadMark(threadId) {
     return Boolean(threadId && (
-      document.querySelector(getThreadMarkSelector(threadId))
+      (globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.hasThread(threadId))
+      || document.querySelector(getThreadMarkSelector(threadId))
       || document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(threadId)}']`)
     ));
   }
 
   function setActiveMark(threadId) {
+    if (globalThis.CGQAQuoteHighlights) {
+      CGQAQuoteHighlights.setActiveThread(threadId || "");
+    }
     document.querySelectorAll(MARK_SELECTOR).forEach((mark) => {
       mark.classList.toggle("is-active", mark.dataset.threadId === threadId);
     });
@@ -655,6 +803,15 @@
       : [];
     if (slices.length === 0) {
       return false;
+    }
+
+    if (useCustomHighlights()) {
+      const ranges = CGQAQuoteHighlights.createRangesFromSlices(slices);
+      return CGQAQuoteHighlights.registerThread(thread, {
+        ranges,
+        container: markdown,
+        draft: Boolean(options.draft)
+      });
     }
 
     try {
@@ -697,6 +854,18 @@
     return slices;
   }
 
+  function getChipInsertionAnchor(mark) {
+    let anchor = getInlineCodeAncestor(mark) || mark;
+    while (anchor && anchor.parentElement) {
+      const outerMark = anchor.parentElement.closest(MARK_SELECTOR);
+      if (!outerMark) {
+        break;
+      }
+      anchor = getInlineCodeAncestor(outerMark) || outerMark;
+    }
+    return anchor;
+  }
+
   function wrapTextSlice(slice, thread, includeChip, options = {}) {
     let selectedNode = slice.node;
     if (slice.end < selectedNode.nodeValue.length) {
@@ -710,14 +879,28 @@
     selectedNode.parentNode.insertBefore(mark, selectedNode);
     mark.insertBefore(selectedNode, mark.firstChild);
     if (includeChip) {
-      const anchor = getInlineCodeAncestor(mark) || mark;
+      const anchor = getChipInsertionAnchor(mark);
       anchor.parentNode.insertBefore(createChipElement(thread, options), anchor.nextSibling);
     }
   }
 
   function markSurfaceBlock(markdown, range, thread, options = {}) {
     const block = getSurfaceTarget(markdown, range.commonAncestorContainer);
-    if (!block || !markdown.contains(block) || block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
+    if (!block || !markdown.contains(block)) {
+      return false;
+    }
+
+    if (useCustomHighlights()) {
+      const ranges = CGQAQuoteHighlights.createRangesForSurface(block);
+      return CGQAQuoteHighlights.registerThread(thread, {
+        ranges,
+        container: markdown,
+        hitElements: [block],
+        draft: Boolean(options.draft)
+      });
+    }
+
+    if (block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
       return false;
     }
 
@@ -742,7 +925,21 @@
 
   function markSurfaceByAnchor(markdown, thread, options = {}) {
     const block = findSurfaceByAnchor(markdown, thread.anchor || {});
-    if (!block || block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
+    if (!block) {
+      return false;
+    }
+
+    if (useCustomHighlights()) {
+      const ranges = CGQAQuoteHighlights.createRangesForSurface(block);
+      return CGQAQuoteHighlights.registerThread(thread, {
+        ranges,
+        container: markdown,
+        hitElements: [block],
+        draft: Boolean(options.draft)
+      });
+    }
+
+    if (block.closest(MARK_SELECTOR) || block.querySelector(MARK_SELECTOR)) {
       return false;
     }
 
@@ -1087,17 +1284,23 @@
     const turnsToDecorate = new Map();
 
     records.forEach((record, index) => {
-      if (record.role !== "user" || !record.text) {
+      if (record.role === "user") {
+        const target = findHideTargetForUserRecord(record, normalizedTargets);
+        if (!target) {
+          return;
+        }
+        turnsToDecorate.set(record.turn, target);
+        const assistantRecord = findNextAssistantRecord(records, index);
+        if (assistantRecord) {
+          turnsToDecorate.set(assistantRecord.turn, target);
+        }
         return;
       }
-      const target = findHideTargetForText(record.text, normalizedTargets);
-      if (!target) {
-        return;
-      }
-      turnsToDecorate.set(record.turn, target);
-      const assistantRecord = findNextAssistantRecord(records, index);
-      if (assistantRecord) {
-        turnsToDecorate.set(assistantRecord.turn, target);
+      if (record.role === "assistant" && !turnsToDecorate.has(record.turn)) {
+        const target = findHideTargetForAssistantRecord(record, normalizedTargets);
+        if (target) {
+          turnsToDecorate.set(record.turn, target);
+        }
       }
     });
 
@@ -1110,10 +1313,6 @@
       }
     });
     turnsToDecorate.forEach((target, turn) => {
-      if (target.unload) {
-        removeMainTurn(turn);
-        return;
-      }
       hideMainTurn(turn, target);
     });
     return {
@@ -1123,29 +1322,16 @@
     };
   }
 
-  function syncKnownHiddenMainTurns(targets) {
-    const targetByPromptToken = new Map(normalizeHiddenTargets(targets).map((target) => {
-      return [target.promptToken, target];
-    }));
-
-    document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`).forEach((turn) => {
-      const target = targetByPromptToken.get(turn.dataset.cgqaHiddenPromptToken || "");
-      if (!target) {
-        return;
-      }
-      if (target.unload) {
-        removeMainTurn(turn);
-        return;
-      }
-      hideMainTurn(turn, target);
-    });
-  }
-
   function normalizeHiddenTargets(targets) {
     const seen = new Set();
     return (Array.isArray(targets) ? targets : []).map((target) => {
       const value = target && typeof target === "object" ? target : {};
-      return { ...value, unload: Boolean(value.unload) };
+      return {
+        threadId: value.threadId || "",
+        promptToken: value.promptToken || "",
+        nativePromptSignature: /^(message|turn):.+/.test(value.nativePromptSignature || "") ? value.nativePromptSignature : "",
+        assistantSignature: /^(message|turn):.+/.test(value.assistantSignature || "") ? value.assistantSignature : ""
+      };
     }).filter((target) => {
       if (!target.promptToken || seen.has(target.promptToken)) {
         return false;
@@ -1155,8 +1341,31 @@
     });
   }
 
-  function findHideTargetForText(text, targets) {
-    return targets.find((target) => text.includes(target.promptToken)) || null;
+  function getTurnRecordSignature(record) {
+    if (record && record.messageId) {
+      return `message:${record.messageId}`;
+    }
+    if (record && record.turnId) {
+      return `turn:${record.turnId}`;
+    }
+    return "";
+  }
+
+  function findHideTargetForUserRecord(record, targets) {
+    const text = record && record.text || "";
+    const signature = getTurnRecordSignature(record);
+    return targets.find((target) => {
+      return Boolean(text && text.includes(target.promptToken))
+        || Boolean(signature && target.nativePromptSignature && signature === target.nativePromptSignature);
+    }) || null;
+  }
+
+  function findHideTargetForAssistantRecord(record, targets) {
+    const signature = getTurnRecordSignature(record);
+    if (!signature) {
+      return null;
+    }
+    return targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
   }
 
   function findNextAssistantRecord(records, startIndex) {
@@ -1175,13 +1384,6 @@
     turn.classList.add(HIDDEN_TURN_CLASS);
     turn.dataset.cgqaHiddenThreadId = target.threadId || "";
     turn.dataset.cgqaHiddenPromptToken = target.promptToken || "";
-  }
-
-  function removeMainTurn(turn) {
-    if (!turn || turn.closest(".cgqa-root")) {
-      return;
-    }
-    turn.remove();
   }
 
   function unhideMainTurn(turn) {
@@ -1286,9 +1488,6 @@
     }
     unhideNativeGenerationControl(button);
     clickElement(button);
-    if (typeof button.click === "function") {
-      button.click();
-    }
     await new Promise((resolve) => setTimeout(resolve, 250));
     return true;
   }
@@ -1573,26 +1772,67 @@
 
   async function completePendingResponse() {
     await new Promise((resolve) => setTimeout(resolve, 350));
-    blurActiveElement();
+    blurHostEditorIfFocused();
   }
 
   function findStopButton() {
-    const composer = getComposerContainer() || document;
-    const preferred = composer.querySelector("button.send-button.stop[aria-label*='停止'], button.send-button.stop");
-    if (isStopButton(preferred)) {
+    const composer = getComposerContainer();
+    const searchScope = composer || document;
+    const preferred = searchScope.querySelector("button.send-button.stop[aria-label*='停止'], button.send-button.stop");
+    if (isStopButton(preferred, { inComposer: Boolean(composer && composer.contains(preferred)) })) {
       return preferred;
     }
-    return Array.from(composer.querySelectorAll("[role='button'], button")).find(isStopButton)
-      || Array.from(document.querySelectorAll("[role='button'], button")).find(isStopButton)
-      || null;
+    if (composer) {
+      const inComposer = Array.from(composer.querySelectorAll("[role='button'], button"))
+        .find((button) => isStopButton(button, { inComposer: true }));
+      if (inComposer) {
+        return inComposer;
+      }
+    }
+    return Array.from(document.querySelectorAll("button.send-button.stop, [role='button'], button"))
+      .find((button) => isStopButton(button, { inComposer: Boolean(composer && composer.contains(button)) })) || null;
   }
 
-  function isStopButton(button) {
-    return Boolean(button
-      && !button.disabled
-      && button.getAttribute("aria-disabled") !== "true"
-      && /停止|stop|中止|cancel/i.test(getNodeControlText(button))
-      && !/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/.test(getNodeControlText(button)));
+  function getStopControlLabel(button) {
+    const aria = button.getAttribute("aria-label") || "";
+    const title = button.getAttribute("title") || "";
+    const testId = button.getAttribute("data-testid") || "";
+    const clone = button.cloneNode(true);
+    clone.querySelectorAll("mat-icon, svg, .material-icons, .google-symbols").forEach((icon) => icon.remove());
+    const text = String(clone.textContent || "").replace(/\s+/g, " ").trim();
+    return [aria, title, testId, text.length <= 48 ? text : ""].join(" ").toLowerCase();
+  }
+
+  function isStopButton(button, options = {}) {
+    if (!button || button.nodeType !== Node.ELEMENT_NODE || button.closest(PLUGIN_UI_SELECTOR)) {
+      return false;
+    }
+    if (button.disabled || button.getAttribute("aria-disabled") === "true") {
+      return false;
+    }
+    const label = getStopControlLabel(button);
+    if (/上传|upload|附件|attach|麦克风|microphone|语音|voice|图片|image/i.test(label)) {
+      return false;
+    }
+    if (button.matches("button.send-button.stop")) {
+      return true;
+    }
+    const explicitStop = /(?:^|[\s_-])stop(?:$|[\s_-])|停止|中止|\bcancel\s+(?:generation|response|stream|image)\b/i.test(label);
+    if (!explicitStop) {
+      return false;
+    }
+    if (options.inComposer) {
+      return true;
+    }
+    if (button.closest("nav, aside")) {
+      return false;
+    }
+    const explicitAttr = [
+      button.getAttribute("aria-label") || "",
+      button.getAttribute("title") || "",
+      button.getAttribute("data-testid") || ""
+    ].join(" ").toLowerCase();
+    return /(?:^|[\s_-])stop(?:$|[\s_-])|停止|中止|\bcancel\s+(?:generation|response|stream|image)\b/i.test(explicitAttr);
   }
 
   function clearPromptText() {
@@ -1716,11 +1956,7 @@
     if (getPromptText() === "") {
       return true;
     }
-    return Boolean(
-      !initialResponseGenerating
-      && isResponseGenerating()
-      && getPromptText() === ""
-    );
+    return Boolean(!initialResponseGenerating && isResponseGenerating());
   }
 
   function extractTrackingToken(text) {
@@ -1730,8 +1966,23 @@
 
   function blurActiveElement() {
     const active = document.activeElement;
-    if (active && active !== document.body && typeof active.blur === "function") {
+    if (active && active !== document.body && !active.closest(PLUGIN_UI_SELECTOR) && typeof active.blur === "function") {
       active.blur();
+    }
+  }
+
+  function blurHostEditorIfFocused() {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest(PLUGIN_UI_SELECTOR)) {
+      return;
+    }
+    const editor = getPromptEditor();
+    const composer = getComposerContainer();
+    if ((editor && (active === editor || editor.contains(active)))
+      || (composer && composer !== document && composer.contains(active))) {
+      if (typeof active.blur === "function") {
+        active.blur();
+      }
     }
   }
 
@@ -1753,7 +2004,6 @@
     getAllTurnRecords,
     getAssistantMessageRecords,
     syncHiddenMainTurns,
-    syncKnownHiddenMainTurns,
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,

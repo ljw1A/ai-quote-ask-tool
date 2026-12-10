@@ -2,7 +2,9 @@
   "use strict";
 
   const themeSelect = document.getElementById("theme-select");
+  const panelModeGroup = document.getElementById("panel-mode-group");
   const providerList = document.getElementById("provider-list");
+  let cachedActiveTabId = null;
   const repairButton = document.getElementById("repair-page");
   const repairHelp = document.getElementById("repair-help");
   const repairStatus = document.getElementById("repair-status");
@@ -52,6 +54,34 @@
     applyTheme(savedTheme);
   });
 
+  if (panelModeGroup) {
+    panelModeGroup.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("[data-panel-mode]") : null;
+      if (!button) {
+        return;
+      }
+      const nextMode = button.dataset.panelMode === "sidepanel" ? "sidepanel" : "floating";
+      renderPanelMode(nextMode);
+      // Call sidePanel.open synchronously inside the click user gesture before awaiting storage.
+      if (nextMode === "sidepanel") {
+        openSidePanelForCachedTab();
+      }
+      CGQAStorage.savePanelModeSettings(nextMode)
+        .then((savedMode) => {
+          renderPanelMode(savedMode);
+          if (savedMode === "sidepanel") {
+            setRepairStatus("success", "已切换为浏览器侧边栏模式。");
+          } else {
+            setRepairStatus("success", "已切换为页内悬浮窗模式。");
+          }
+        })
+        .catch((error) => {
+          console.error("[CGQA] panel mode save failed", error);
+          setRepairStatus("failed", "保存面板模式失败。");
+        });
+    });
+  }
+
   providerList.addEventListener("change", async (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.dataset.providerId === undefined) {
@@ -81,6 +111,42 @@
   function applyTheme(theme) {
     const normalized = CGQATheme.applyTheme(theme);
     CGQATheme.renderThemeOptions(themeSelect, normalized);
+  }
+
+  function renderPanelMode(panelMode) {
+    if (!panelModeGroup) {
+      return;
+    }
+    const normalized = panelMode === "sidepanel" ? "sidepanel" : "floating";
+    panelModeGroup.querySelectorAll("[data-panel-mode]").forEach((button) => {
+      const selected = button.dataset.panelMode === normalized;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-checked", selected ? "true" : "false");
+    });
+  }
+
+  function openSidePanelForCachedTab() {
+    if (!Number.isInteger(cachedActiveTabId)) {
+      return;
+    }
+    if (chrome.sidePanel && typeof chrome.sidePanel.open === "function") {
+      try {
+        const opened = chrome.sidePanel.open({ tabId: cachedActiveTabId });
+        if (opened && typeof opened.catch === "function") {
+          opened.catch((error) => {
+            console.warn("[CGQA] popup sidePanel.open failed", error);
+          });
+        }
+        return;
+      } catch (error) {
+        console.warn("[CGQA] popup sidePanel.open sync error", error);
+      }
+    }
+    if (chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+      chrome.runtime.sendMessage({ type: "CGQA_OPEN_SIDEPANEL", tabId: cachedActiveTabId }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   }
 
   function renderProviderSettings(settings) {
@@ -185,12 +251,20 @@
     repairStatus.dataset.state = kind || "";
   }
 
+  getActiveTab().then((tab) => {
+    if (tab && Number.isInteger(tab.id)) {
+      cachedActiveTabId = tab.id;
+    }
+  }).catch(() => {});
+
   Promise.all([
     CGQAStorage.getThemeSettings(),
+    CGQAStorage.getPanelModeSettings(),
     CGQAStorage.getProviderSettings(),
     CGQAStorage.getCompatibilitySettings()
-  ]).then(([theme, providers, compatibility]) => {
+  ]).then(([theme, panelMode, providers, compatibility]) => {
     applyTheme(theme);
+    renderPanelMode(panelMode);
     renderProviderSettings(providers);
     renderCompatibilitySettings(compatibility);
   }).catch((error) => console.error("[CGQA] popup settings load failed", error));

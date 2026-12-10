@@ -12,7 +12,10 @@
     conversations: [],
     activeStorageId: "",
     loading: false,
-    queuedLoadOptions: null
+    queuedLoadOptions: null,
+    activeRenderRequestId: 0,
+    renderedDetailKey: "",
+    storageReloadTimer: 0
   };
 
   const listEl = document.getElementById("conversation-list");
@@ -36,10 +39,18 @@
       if (changes["cgqa:settings:v1"]) {
         loadTheme().catch((error) => console.error("[CGQA] manager theme sync failed", error));
       }
-      if (Object.keys(changes).some((key) => key.startsWith("cgqa:") && key !== "cgqa:settings:v1")) {
-        load();
+      if (Object.keys(changes).some((key) => key.startsWith("cgqa:v3:") || key === "cgqa:index:v3")) {
+        scheduleStorageReload();
       }
     });
+  }
+
+  function scheduleStorageReload() {
+    clearTimeout(state.storageReloadTimer);
+    state.storageReloadTimer = setTimeout(() => {
+      state.storageReloadTimer = 0;
+      load().catch((error) => console.error("[CGQA] manager storage reload failed", error));
+    }, 120);
   }
 
   async function loadTheme() {
@@ -81,11 +92,19 @@
   }
 
   function renderConversations() {
+    const previousScrollTop = listEl.scrollTop;
     listEl.replaceChildren();
     countEl.textContent = String(state.conversations.length);
 
     groupConversationsByProvider(state.conversations).forEach((group) => {
       listEl.append(renderProviderGroup(group));
+    });
+    listEl.scrollTop = previousScrollTop;
+  }
+
+  function updateActiveConversationItem() {
+    listEl.querySelectorAll(".conversation-item").forEach((item) => {
+      item.classList.toggle("is-active", item.dataset.storageId === state.activeStorageId);
     });
   }
 
@@ -108,12 +127,16 @@
 
   function renderConversationItem(conversation) {
     const item = conversationTemplate.content.firstElementChild.cloneNode(true);
+    item.dataset.storageId = conversation.storageId;
     item.classList.toggle("is-active", conversation.storageId === state.activeStorageId);
     item.querySelector(".conversation-title").textContent = conversation.title || "未命名会话";
     item.querySelector(".conversation-meta").textContent = `${conversation.threadCount || 0} 个提问 · ${formatTime(conversation.updatedAt)}`;
     item.addEventListener("click", async () => {
+      if (state.activeStorageId === conversation.storageId) {
+        return;
+      }
       state.activeStorageId = conversation.storageId;
-      renderConversations();
+      updateActiveConversationItem();
       await renderActiveConversation();
     });
     return item;
@@ -170,33 +193,85 @@
     return String(conversation.providerLabel || PROVIDER_LABELS[providerId] || providerId || "AI").trim() || "AI";
   }
 
+  function captureDetailDisclosureStates() {
+    const openStates = new Map();
+    detailEl.querySelectorAll(".thread-card").forEach((card) => {
+      const threadId = card.dataset.threadId;
+      if (!threadId) {
+        return;
+      }
+      openStates.set(
+        threadId,
+        Array.from(card.querySelectorAll("details")).map((detail) => Boolean(detail.open))
+      );
+    });
+    return openStates;
+  }
+
+  function restoreDetailDisclosureStates(openStates) {
+    if (!openStates || openStates.size === 0) {
+      return;
+    }
+    detailEl.querySelectorAll(".thread-card").forEach((card) => {
+      const states = openStates.get(card.dataset.threadId);
+      if (!states || states.length === 0) {
+        return;
+      }
+      card.querySelectorAll("details").forEach((detail, index) => {
+        if (index < states.length) {
+          detail.open = states[index];
+        }
+      });
+    });
+  }
+
   async function renderActiveConversation() {
-    if (!state.activeStorageId) {
+    const requestId = ++state.activeRenderRequestId;
+    const targetStorageId = state.activeStorageId;
+    if (!targetStorageId) {
       showEmpty();
       return;
     }
 
-    const summary = state.conversations.find((item) => item.storageId === state.activeStorageId);
+    const summary = state.conversations.find((item) => item.storageId === targetStorageId);
     if (!summary) {
       showEmpty();
       return;
     }
 
     const conversation = await CGQAStorage.getConversation(summary);
+    if (requestId !== state.activeRenderRequestId || state.activeStorageId !== targetStorageId) {
+      return;
+    }
     if (!conversation.threads.length) {
       showEmpty();
       return;
     }
 
+    const detailKey = JSON.stringify({
+      storageId: conversation.storageId,
+      title: conversation.title,
+      url: conversation.url,
+      updatedAt: conversation.updatedAt,
+      threads: conversation.threads
+    });
+    if (!detailEl.hidden && state.renderedDetailKey === detailKey) {
+      return;
+    }
+
+    const openStates = captureDetailDisclosureStates();
     emptyEl.hidden = true;
     detailEl.hidden = false;
     detailEl.replaceChildren(
       renderConversationSummary(conversation),
       renderThreadList(conversation)
     );
+    restoreDetailDisclosureStates(openStates);
+    state.renderedDetailKey = detailKey;
   }
 
   function showEmpty() {
+    state.renderedDetailKey = "";
     emptyEl.hidden = false;
     detailEl.hidden = true;
     detailEl.replaceChildren();
@@ -245,6 +320,9 @@
 
   function renderThreadCard(conversation, thread) {
     const card = createElement("article", "thread-card");
+    if (thread && thread.threadId) {
+      card.dataset.threadId = thread.threadId;
+    }
     const header = createElement("header", "thread-card-header");
     const titleWrap = createElement("div");
     const quickAsk = thread && thread.threadType === "quick";
@@ -277,6 +355,15 @@
       createElement("div", "message-label", message.role === "user" ? "你" : assistantLabel),
       createMessageBody(message)
     );
+    const timeText = formatClock(message.createdAt);
+    if (timeText) {
+      const time = createElement("time", "message-time", timeText);
+      const date = getValidDate(message.createdAt);
+      if (date) {
+        time.dateTime = date.toISOString();
+      }
+      item.append(time);
+    }
     return item;
   }
 
@@ -286,18 +373,151 @@
     if (html) {
       const htmlBody = createElement("div", "message-html");
       htmlBody.innerHTML = html;
+      enhanceRenderedRichHtml(htmlBody);
       body.classList.add("is-html");
       body.append(htmlBody);
     } else {
       body.append(document.createTextNode(message.content || ""));
     }
-    const time = createElement("time", "message-time", formatClock(message.createdAt));
-    const date = getValidDate(message.createdAt);
-    if (date) {
-      time.dateTime = date.toISOString();
-    }
-    body.append(time);
     return body;
+  }
+
+  function createCodeSvgIcon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "cgqa-code-copy-icon");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const paths = name === "check"
+      ? ["M20 6L9 17l-5-5"]
+      : ["M9 9h10v10H9z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"];
+    paths.forEach((pathData) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", pathData);
+      svg.append(path);
+    });
+    return svg;
+  }
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || "");
+    if (!value) {
+      return false;
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        return true;
+      } catch (_error) {
+        // Fall through to execCommand fallback.
+      }
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = value;
+      textarea.setAttribute("readonly", "");
+      textarea.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+      (document.body || document.documentElement).append(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      textarea.remove();
+      return Boolean(copied);
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function formatCodeBlockLangLabel(lang) {
+    const value = String(lang || "").trim().toLowerCase();
+    if (!value || /^(?:text|plaintext|plain|none)$/i.test(value)) {
+      return "纯文本";
+    }
+    const displayMap = {
+      cpp: "c++",
+      csharp: "c#",
+      fsharp: "f#",
+      "objective-cpp": "objective-c++"
+    };
+    return displayMap[value] || value;
+  }
+
+  function enhanceCodeBlock(pre) {
+    if (!pre || !pre.parentNode || pre.closest(".cgqa-code-block")) {
+      return;
+    }
+    const code = pre.querySelector(":scope > code");
+    const langClass = code && [...code.classList].find((name) => /^language-[\w-]+$/.test(name));
+    const lang = langClass ? langClass.slice("language-".length) : "";
+    const isNamedLang = Boolean(lang && !/^(?:text|plaintext|plain|none)$/i.test(lang));
+    if (isNamedLang) {
+      pre.dataset.cgqaLang = lang;
+    } else {
+      delete pre.dataset.cgqaLang;
+    }
+
+    const wrapper = createElement("div", "cgqa-code-block");
+    if (isNamedLang) {
+      wrapper.dataset.cgqaLang = lang;
+    }
+    const header = createElement("div", "cgqa-code-header");
+    const langLabel = createElement("span", "cgqa-code-lang", formatCodeBlockLangLabel(lang));
+    const copyButton = createElement("button", "cgqa-code-copy");
+    copyButton.type = "button";
+    const renderCopyButtonState = (copied) => {
+      copyButton.classList.toggle("is-copied", copied);
+      copyButton.replaceChildren(
+        createCodeSvgIcon(copied ? "check" : "copy"),
+        createElement("span", "cgqa-code-copy-label", copied ? "已复制" : "复制代码")
+      );
+      const label = copied ? "已复制" : "复制代码";
+      copyButton.title = label;
+      copyButton.setAttribute("aria-label", label);
+    };
+    renderCopyButtonState(false);
+
+    let resetTimer = 0;
+    copyButton.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const sourceText = code ? code.textContent : pre.textContent;
+      const ok = await copyTextToClipboard(sourceText);
+      if (!ok) {
+        return;
+      }
+      renderCopyButtonState(true);
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        if (copyButton.isConnected) {
+          renderCopyButtonState(false);
+        }
+      }, 1500);
+    });
+
+    header.append(langLabel, copyButton);
+    pre.parentNode.insertBefore(wrapper, pre);
+    wrapper.append(header, pre);
+  }
+
+  function enhanceRenderedRichHtml(container) {
+    container.querySelectorAll(".cgqa-rich-citation").forEach((pill) => {
+      const last = pill.lastChild;
+      if (!last || last.nodeType !== Node.TEXT_NODE) {
+        return;
+      }
+      const match = last.nodeValue.match(/^(.*\S)(\s+)(\+\d{1,3})$/);
+      if (!match) {
+        return;
+      }
+      last.nodeValue = `${match[1]}${match[2]}`;
+      pill.append(createElement("span", "cgqa-citation-count", match[3]));
+    });
+    Array.from(container.querySelectorAll("pre")).forEach(enhanceCodeBlock);
   }
 
   function getRenderableMessageHtml(message) {
