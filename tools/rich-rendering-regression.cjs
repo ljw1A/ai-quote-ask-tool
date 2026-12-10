@@ -145,6 +145,8 @@ async function run() {
     }
     assert.equal(dark.defaultSvgFill, dark.foreground, "default SVG labels must inherit the foreground");
     assert.equal(dark.explicitSvgFill, "rgb(255, 255, 255)", "explicit diagram colors must remain unchanged");
+    await verifyChatGPTInterfaceDisplay(page);
+    await verifyManagerCodeBlocksAndCitations(browser);
     await verifyCodeDiagramLayout(page);
     assert.deepEqual(errors, []);
     console.log("PASS safe rich HTML, namespace-correct MathML/SVG, stable sanitization, media placeholders, responsive cards, dark text inheritance, Markdown tables/links/nested lists");
@@ -152,6 +154,380 @@ async function run() {
     await browser.close();
   }
 }
+async function verifyChatGPTInterfaceDisplay(page) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const ui = await page.evaluate(async ({ png, colorScheme }) => {
+      const copiedItems = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (value) => {
+            copiedItems.push(value);
+          }
+        }
+      });
+      const citationHtml = CGQASanitize.sanitizeMessageHtml(
+        `<p>12 月 6 日，又有媒体对相关代码进行了调查。<a class="cgqa-rich-citation" href="https://example.org/news"><img src="${png}" alt=""><img src="${png}" alt="">i10X News +1</a></p><pre><code class="language-json">{"ok":true}</code></pre><pre><code class="language-objective-cpp">id x;</code></pre><pre><code>plain text diagram</code></pre>`
+      );
+      const sidebar = CGQASidebar.buildSidebar({
+        getAssistantLabel: () => "ChatGPT",
+        onRefreshAssistantMessage() {},
+        onRegenerateAssistantMessage() {}
+      });
+      sidebar.render({
+        threadId: `chatgpt-ui-${colorScheme}`,
+        displayIndex: 1,
+        quoteText: "Quoted text",
+        messages: [
+          { role: "user", content: "消息来源是什么？", status: "completed", createdAt: Date.now() - 1000 },
+          { role: "assistant", content: "回答", contentFormat: "html", html: citationHtml, status: "completed", createdAt: Date.now() }
+        ]
+      });
+      const messagesRect = document.querySelector(".cgqa-messages").getBoundingClientRect();
+      const userBody = document.querySelector(".cgqa-message-user .cgqa-message-body");
+      const assistantBody = document.querySelector(".cgqa-message-assistant .cgqa-message-body");
+      const paragraph = assistantBody.querySelector("p");
+      const citation = assistantBody.querySelector(".cgqa-rich-citation");
+      const countBadge = citation.querySelector(".cgqa-citation-count");
+      const icons = [...citation.querySelectorAll("img")];
+      const codeBlocks = [...assistantBody.querySelectorAll(".cgqa-code-block")];
+      const pre = assistantBody.querySelector("pre");
+      const jsonCodeCopy = codeBlocks[0]?.querySelector(".cgqa-code-copy");
+      const objcCodeLang = codeBlocks[1]?.querySelector(".cgqa-code-lang")?.textContent || "";
+      const plainCodeLang = codeBlocks[2]?.querySelector(".cgqa-code-lang")?.textContent || "";
+      const codeCopyHoverBg = getComputedStyle(jsonCodeCopy).getPropertyValue("--cgqa-code-copy-hover-bg").trim();
+      const codeHeaderBg = getComputedStyle(codeBlocks[0].querySelector(".cgqa-code-header")).backgroundColor;
+      jsonCodeCopy?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const codeCopyFeedback = {
+        copiedClass: jsonCodeCopy?.classList.contains("is-copied") || false,
+        labelAfterClick: jsonCodeCopy?.textContent?.trim() || "",
+        copiedCode: copiedItems[0] || ""
+      };
+      const messageCopyBtn = document.querySelector(".cgqa-message-copy");
+      messageCopyBtn?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const copiedReply = copiedItems[1] || "";
+
+      const userRect = userBody.getBoundingClientRect();
+      const assistantRect = assistantBody.getBoundingClientRect();
+      const paragraphRect = paragraph.getBoundingClientRect();
+      const citationRect = citation.getBoundingClientRect();
+      const iconRects = icons.map((img) => img.getBoundingClientRect());
+      const result = {
+        userRightAligned: userRect.left > messagesRect.left + 40 && userRect.width < assistantRect.width,
+        userRadius: parseFloat(getComputedStyle(userBody).borderTopLeftRadius),
+        assistantBorderWidth: parseFloat(getComputedStyle(assistantBody).borderTopWidth),
+        citationDisplay: getComputedStyle(citation).display,
+        citationText: citation.textContent,
+        citationCountText: countBadge?.textContent || "",
+        citationInsideParagraphBox: citationRect.top >= paragraphRect.top - 4 && citationRect.bottom <= paragraphRect.bottom + 4,
+        iconSize: { width: Math.round(iconRects[0].width), height: Math.round(iconRects[0].height) },
+        stackedIconOverlap: iconRects.length === 2 && iconRects[1].left < iconRects[0].right,
+        preLang: pre?.dataset.cgqaLang || "",
+        codeBlockCount: codeBlocks.length,
+        jsonCodeLang: codeBlocks[0]?.querySelector(".cgqa-code-lang")?.textContent || "",
+        objcCodeLang,
+        plainCodeLang,
+        codeCopyHoverBg,
+        codeHeaderBg,
+        codeCopyFeedback,
+        copiedReply,
+        copiedReplyLeaksHeader: /复制代码|已复制|纯文本/.test(copiedReply),
+        hasCopyButton: Boolean(messageCopyBtn),
+        panelBg: getComputedStyle(document.querySelector(".cgqa-root")).backgroundColor,
+        assistantBg: getComputedStyle(assistantBody).backgroundColor
+      };
+      sidebar.destroy();
+      CGQASidebar.hideToast?.();
+      return result;
+    }, { png, colorScheme });
+    assert.equal(ui.userRightAligned, true, `${colorScheme}: user bubble must be right-aligned like ChatGPT`);
+    assert.ok(ui.userRadius >= 16, `${colorScheme}: user bubble must use ChatGPT pill radius`);
+    assert.equal(ui.assistantBorderWidth, 0, `${colorScheme}: assistant reply must render borderless like ChatGPT`);
+    assert.equal(ui.citationDisplay, "inline-flex", `${colorScheme}: citation must stay inline-flex`);
+    assert.equal(ui.citationText, "i10X News +1", `${colorScheme}: citation full text must remain intact`);
+    assert.equal(ui.citationCountText, "+1", `${colorScheme}: citation count suffix renders muted`);
+    assert.equal(ui.citationInsideParagraphBox, true, `${colorScheme}: citation pill must render inline inside the paragraph`);
+    assert.deepEqual(ui.iconSize, { width: 14, height: 14 }, `${colorScheme}: citation favicon must stay compact 14x14`);
+    assert.equal(ui.stackedIconOverlap, true, `${colorScheme}: multi-favicon citation pill must stack icons cleanly`);
+    assert.equal(ui.preLang, "json", `${colorScheme}: fenced code block keeps language dataset`);
+    assert.equal(ui.codeBlockCount, 3, `${colorScheme}: named and plaintext code blocks render ChatGPT header bars`);
+    assert.equal(ui.jsonCodeLang, "json", `${colorScheme}: code header shows language label`);
+    assert.equal(ui.objcCodeLang, "objective-c++", `${colorScheme}: objective-cpp formats as objective-c++`);
+    assert.equal(ui.plainCodeLang, "纯文本", `${colorScheme}: untagged code header shows plain text label`);
+    assert.notEqual(ui.codeCopyHoverBg, ui.codeHeaderBg, `${colorScheme}: code copy hover background must differ from code header background`);
+    assert.equal(ui.codeCopyFeedback.copiedClass, true, `${colorScheme}: code copy button enters copied state`);
+    assert.equal(ui.codeCopyFeedback.labelAfterClick, "已复制", `${colorScheme}: code copy button confirms copy`);
+    assert.equal(ui.codeCopyFeedback.copiedCode, '{"ok":true}', `${colorScheme}: code copy button copies exact code text`);
+    assert.equal(ui.copiedReplyLeaksHeader, false, `${colorScheme}: message copy must not leak code header chrome`);
+    assert.ok(ui.copiedReply.includes("又有媒体对相关代码进行了调查。i10X News +1"), `${colorScheme}: copied message keeps inline citation on the same line: ${JSON.stringify(ui.copiedReply)}`);
+    assert.equal(ui.hasCopyButton, true, `${colorScheme}: assistant message renders copy action button`);
+    assert.equal(ui.assistantBg, ui.panelBg, `${colorScheme}: assistant reply canvas must blend seamlessly with opaque panel background`);
+  }
+  // Verify waiting breathing-dot indicator transitions cleanly to streamed content.
+  await page.emulateMedia({ colorScheme: "light" });
+  const waiting = await page.evaluate(async () => {
+    const sidebar = CGQASidebar.buildSidebar({ getAssistantLabel: () => "ChatGPT" });
+    sidebar.render({
+      threadId: "waiting-dot",
+      displayIndex: 1,
+      quoteText: "q",
+      messages: [
+        { role: "user", content: "解释一下", status: "completed", createdAt: Date.now() - 500 },
+        { role: "assistant", content: "生成中...", status: "generating", contentFormat: "text", createdAt: Date.now() }
+      ]
+    });
+    const body = document.querySelector(".cgqa-message-assistant .cgqa-message-body");
+    const initial = {
+      isWaiting: body.classList.contains("is-waiting"),
+      hasDot: Boolean(body.querySelector(".cgqa-generating-indicator .cgqa-generating-dot")),
+      text: body.textContent.trim()
+    };
+    sidebar.updateStreamingMessage("waiting-dot", 1, { text: "生成中...", markdown: true });
+    await new Promise((resolve) => setTimeout(resolve, 460));
+    const afterPendingMd = {
+      isWaiting: body.classList.contains("is-waiting"),
+      hasDot: Boolean(body.querySelector(".cgqa-generating-indicator .cgqa-generating-dot")),
+      text: body.textContent.trim()
+    };
+    sidebar.updateStreamingMessage("waiting-dot", 1, { text: "", html: "<script>bad()</script>" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const afterEmptyHtml = {
+      isWaiting: body.classList.contains("is-waiting"),
+      hasDot: Boolean(body.querySelector(".cgqa-generating-indicator .cgqa-generating-dot")),
+      text: body.textContent.trim()
+    };
+    sidebar.updateStreamingMessage("waiting-dot", 1, { text: "正在回复的第一句", html: "<p>正在回复的第一句</p>" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const afterStream = {
+      isWaiting: body.classList.contains("is-waiting"),
+      hasDot: Boolean(body.querySelector(".cgqa-generating-indicator")),
+      text: body.textContent.trim()
+    };
+    sidebar.destroy();
+    return { initial, afterPendingMd, afterEmptyHtml, afterStream };
+  });
+  assert.deepEqual(waiting.initial, { isWaiting: true, hasDot: true, text: "" }, "initial generating state must show breathing dot instead of raw placeholder text");
+  assert.deepEqual(waiting.afterPendingMd, { isWaiting: true, hasDot: true, text: "" }, "pending streaming markdown must keep breathing dot even after deferred timer");
+  assert.deepEqual(waiting.afterEmptyHtml, { isWaiting: true, hasDot: true, text: "" }, "empty sanitized streaming html must keep breathing dot");
+  assert.deepEqual(waiting.afterStream, { isWaiting: false, hasDot: false, text: "正在回复的第一句" }, "streaming content must replace the waiting dot");
+
+  // Verify host-page theme sync overrides OS colorScheme across panel, attached selection button,
+  // toast, block reference bar and message meta while keeping accent intact; also verify manager-shell contrast.
+  await page.emulateMedia({ colorScheme: "light" });
+  const sync = await page.evaluate(async (png) => {
+    document.documentElement.dataset.cgqaTheme = "pink";
+    document.documentElement.classList.add("dark");
+    const sidebar = CGQASidebar.buildSidebar({ getAssistantLabel: () => "ChatGPT" });
+    sidebar.render({ threadId: "host-sync", displayIndex: 1, quoteText: "q", messages: [{ role: "user", content: "hi", status: "completed" }] });
+    CGQASidebar.showToast("测试提示");
+    const attached = document.createElement("button");
+    attached.className = "cgqa-selection-attached-button";
+    attached.textContent = "提问";
+    document.body.append(attached);
+    const refBar = document.createElement("div");
+    refBar.className = "cgqa-block-reference-bar";
+    refBar.textContent = "引用";
+    document.body.append(refBar);
+
+    const root = document.querySelector(".cgqa-root");
+    const toast = document.querySelector(".cgqa-toast");
+    const meta = document.querySelector(".cgqa-message-meta");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const dark = {
+      panelBg: getComputedStyle(root).backgroundColor,
+      accent: getComputedStyle(root).getPropertyValue("--cgqa-accent").trim(),
+      attachedBg: getComputedStyle(attached).backgroundColor,
+      toastBg: getComputedStyle(toast).backgroundColor,
+      metaColor: getComputedStyle(meta).color,
+      refBarColor: getComputedStyle(refBar).color
+    };
+    document.documentElement.classList.replace("dark", "light");
+    attached.getBoundingClientRect();
+    await Promise.all(attached.getAnimations().map((animation) => animation.finished));
+    const light = {
+      panelBg: getComputedStyle(root).backgroundColor,
+      accent: getComputedStyle(root).getPropertyValue("--cgqa-accent").trim(),
+      attachedBg: getComputedStyle(attached).backgroundColor,
+      toastBg: getComputedStyle(toast).backgroundColor,
+      metaColor: getComputedStyle(meta).color,
+      refBarColor: getComputedStyle(refBar).color
+    };
+    attached.remove();
+    refBar.remove();
+    CGQASidebar.hideToast?.();
+    sidebar.destroy();
+    document.documentElement.classList.remove("light");
+
+    // Verify inline style color-scheme dark propagates to toast via applyHostColorScheme,
+    // plus body[data-theme="dark"], html.dark-theme, and floating selection button typography.
+    document.documentElement.style.colorScheme = "dark";
+    CGQASidebar.showToast("inline dark toast");
+    const inlineToastScheme = document.querySelector(".cgqa-toast")?.dataset.cgqaColorScheme || "";
+    CGQASidebar.hideToast?.();
+    document.documentElement.style.colorScheme = "";
+
+    document.body.setAttribute("data-theme", "dark");
+    const bodyThemeSidebar = CGQASidebar.buildSidebar({ getAssistantLabel: () => "ChatGPT" });
+    bodyThemeSidebar.render({ threadId: "body-dark", displayIndex: 1, quoteText: "q", messages: [{ role: "user", content: "hi" }] });
+    CGQASidebar.showSelectionMenu({ left: 100, top: 100, bottom: 120, right: 180 }, () => {});
+    const bodyDark = {
+      panelBg: getComputedStyle(document.querySelector(".cgqa-root")).backgroundColor,
+      floatingFontSize: getComputedStyle(document.querySelector(".cgqa-selection-floating-button")).fontSize,
+      floatingFontWeight: getComputedStyle(document.querySelector(".cgqa-selection-floating-button")).fontWeight
+    };
+    CGQASidebar.hideSelectionMenu();
+    bodyThemeSidebar.destroy();
+    document.body.removeAttribute("data-theme");
+
+    document.documentElement.classList.add("dark-theme");
+    const htmlDarkThemeSidebar = CGQASidebar.buildSidebar({ getAssistantLabel: () => "ChatGPT" });
+    htmlDarkThemeSidebar.render({ threadId: "html-dark-theme", displayIndex: 1, quoteText: "q", messages: [{ role: "user", content: "hi" }] });
+    const htmlDarkThemeBg = getComputedStyle(document.querySelector(".cgqa-root")).backgroundColor;
+    htmlDarkThemeSidebar.destroy();
+    document.documentElement.classList.remove("dark-theme");
+    delete document.documentElement.dataset.cgqaTheme;
+
+    const shell = document.createElement("main");
+    shell.className = "manager-shell";
+    shell.innerHTML = `<div class="message-html"><p><a class="cgqa-rich-citation" href="https://example.org"><img src="${png}" alt="">i10X News +1</a></p></div>`;
+    document.body.append(shell);
+    return { dark, light, inlineToastScheme, bodyDark, htmlDarkThemeBg };
+  }, png);
+  assert.equal(sync.dark.panelBg, "rgb(33, 33, 33)", "host html.dark must force dark panel even under OS light");
+  assert.equal(sync.light.panelBg, "rgb(255, 255, 255)", "live host html.light toggle must switch panel to light");
+  assert.equal(sync.dark.accent, "#ec4899", "host theme sync must preserve user theme accent in dark");
+  assert.equal(sync.light.accent, "#ec4899", "host theme sync must preserve user theme accent in light");
+  assert.match(sync.dark.attachedBg, /^rgba\(47, 47, 47,/, "attached selection button must match dark ChatGPT toolbar under html.dark");
+  assert.match(sync.light.attachedBg, /^rgba\(255, 255, 255,/, "attached selection button must switch back to light under html.light");
+  assert.equal(sync.dark.toastBg, "rgb(47, 47, 47)", "toast must adapt to host html.dark");
+  assert.equal(sync.dark.metaColor, "rgb(180, 180, 180)", "message meta must inherit dark muted token");
+  assert.equal(sync.dark.refBarColor, "rgb(180, 180, 180)", "block reference bar must inherit dark muted token");
+  assert.equal(sync.inlineToastScheme, "dark", "toast must sync inline host colorScheme via applyHostColorScheme");
+  assert.equal(sync.bodyDark.panelBg, "rgb(33, 33, 33)", "body[data-theme=dark] must switch panel to dark");
+  assert.equal(sync.bodyDark.floatingFontSize, "14px", "floating selection button must keep 14px font size");
+  assert.equal(sync.bodyDark.floatingFontWeight, "600", "floating selection button must keep 600 font weight");
+  assert.equal(sync.htmlDarkThemeBg, "rgb(33, 33, 33)", "html.dark-theme must switch panel to dark");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(200);
+  const managerCite = await page.evaluate(() => {
+    const shell = document.querySelector(".manager-shell");
+    const cite = shell.querySelector(".cgqa-rich-citation");
+    const style = { color: getComputedStyle(cite).color, bg: getComputedStyle(cite).backgroundColor };
+    shell.remove();
+    return style;
+  });
+  assert.equal(managerCite.color, "rgb(93, 93, 93)", "manager citation text stays readable under OS dark mode");
+  assert.match(managerCite.bg, /^rgba\(13, 13, 13, 0\.05/, "manager citation pill background stays visible on white card under OS dark mode");
+  console.log("PASS ChatGPT-style chat layout: right-aligned user bubble, borderless assistant canvas, code block copy header, waiting dot, host dark-mode sync, manager contrast and compact inline stacked news citation pills");
+}
+async function verifyManagerCodeBlocksAndCitations(browser) {
+  const managerPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  const managerErrors = [];
+  managerPage.on("pageerror", (error) => managerErrors.push(error.message));
+  try {
+    await managerPage.emulateMedia({ colorScheme: "dark" });
+    await managerPage.setContent(`<!doctype html><html lang="zh-CN"><body>
+      <main class="manager-shell">
+        <select id="theme-select"></select>
+        <button id="refresh" type="button">刷新</button>
+        <span id="conversation-count">0</span>
+        <div id="conversation-list"></div>
+        <div id="thread-empty"></div>
+        <div id="thread-detail" hidden></div>
+      </main>
+      <template id="conversation-template">
+        <button class="conversation-item" type="button">
+          <span class="conversation-title"></span>
+          <span class="conversation-meta"></span>
+        </button>
+      </template>
+    </body></html>`);
+    for (const file of ["src/theme.css", "src/manager.css"]) {
+      await managerPage.addStyleTag({ path: path.join(project, file) });
+    }
+    await managerPage.evaluate((png) => {
+      window.chrome = { storage: { onChanged: { addListener() {} } } };
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async (text) => { window.__copied.push(text); } }
+      });
+      const conv = {
+        storageId: "chatgpt:demo",
+        providerId: "chatgpt",
+        providerLabel: "ChatGPT",
+        title: "Demo",
+        threadCount: 1,
+        messageCount: 1,
+        updatedAt: Date.now(),
+        threads: [{
+          threadId: "t1",
+          displayIndex: 1,
+          quoteText: "Quoted",
+          updatedAt: Date.now(),
+          messages: [
+            { role: "user", content: "代码怎么写？", createdAt: Date.now() - 500 },
+            {
+              role: "assistant",
+              content: "示例",
+              contentFormat: "html",
+              html: `<p>参考报道。<a class="cgqa-rich-citation" href="https://example.org/n"><img src="${png}" alt=""><img src="${png}" alt="">i10X News +1</a></p><pre><code class="language-python">print("hi")</code></pre><pre><code>raw block</code></pre>`,
+              createdAt: Date.now()
+            }
+          ]
+        }]
+      };
+      globalThis.CGQAStorage = {
+        getThemeSettings: async () => "green",
+        saveThemeSettings: async (t) => t,
+        listConversations: async () => [conv],
+        rebuildConversationIndex: async () => [conv],
+        getConversation: async () => conv,
+        deleteConversation: async () => {},
+        deleteThread: async () => {}
+      };
+    }, png);
+    for (const file of ["src/theme.js", "src/sanitize.js", "src/manager.js"]) {
+      await managerPage.addScriptTag({ path: path.join(project, file) });
+    }
+    await managerPage.waitForSelector("#thread-detail .cgqa-code-block", { timeout: 5000 });
+    const result = await managerPage.evaluate(async () => {
+      const blocks = [...document.querySelectorAll("#thread-detail .cgqa-code-block")];
+      const langs = blocks.map((b) => b.querySelector(".cgqa-code-lang")?.textContent || "");
+      const copyBtn = blocks[0]?.querySelector(".cgqa-code-copy");
+      const headerBg = getComputedStyle(blocks[0].querySelector(".cgqa-code-header")).backgroundColor;
+      const copyIconFill = getComputedStyle(copyBtn.querySelector("svg")).fill;
+      copyBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const citationImgs = document.querySelectorAll("#thread-detail .cgqa-rich-citation > img").length;
+      return {
+        langs,
+        headerBg,
+        copyIconFill,
+        copied: window.__copied,
+        labelAfterClick: copyBtn.textContent.trim(),
+        isCopied: copyBtn.classList.contains("is-copied"),
+        citationImgs
+      };
+    });
+    assert.deepEqual(result.langs, ["python", "纯文本"], "manager code blocks must render language and plaintext headers");
+    assert.equal(result.headerBg, "rgb(243, 243, 243)", "manager code header stays light even under OS dark mode");
+    assert.equal(result.copyIconFill, "none", "manager copy icon SVG must not be filled solid");
+    assert.deepEqual(result.copied, ['print("hi")'], "manager code copy button must copy exact code text");
+    assert.equal(result.labelAfterClick, "已复制");
+    assert.equal(result.isCopied, true);
+    assert.equal(result.citationImgs, 2, "manager renders stacked multi-favicon citations");
+    assert.deepEqual(managerErrors, []);
+    console.log("PASS manager page: ChatGPT code block header/copy button and stacked citations stay light-themed under OS dark mode");
+  } finally {
+    await managerPage.close();
+  }
+}
+
 async function verifyCodeDiagramLayout(page) {
   const diagram = "用户\n  │\n  ▼\nNginx（公网服务器）\n  │\n  ▼\n后端服务（localhost:3000）\n\tUPSTREAM -> localhost:3000 -> backend_service_with_a_very_long_name";
   await page.setViewportSize({ width: 360, height: 700 });
@@ -244,6 +620,67 @@ async function verifyCodeDiagramLayout(page) {
     }
   }
   console.log("PASS Chinese/ASCII code diagrams preserve rows, indentation, token font and tab stops; long lines scroll in narrow panels and history; inline code remains unchanged");
+
+  // Verify interactive resolvable span citations & multi-source popover lifecycle in sidebar
+  const citationUi = await page.evaluate(async (png) => {
+    const html = CGQASanitize.sanitizeMessageHtml(
+      `<p>Krypton 归入 Pro 档。<span class="cgqa-rich-citation"><img src="${png}" alt="">ModelBrief +1</span></p>`
+    );
+    const requests = [];
+    const sidebar = CGQASidebar.buildSidebar({
+      getAssistantLabel: () => "ChatGPT",
+      async onOpenCitation(threadId, messageIndex, info) {
+        requests.push({ threadId, messageIndex, info });
+        return {
+          ok: true,
+          opened: false,
+          links: [
+            { href: "https://modelbrief.com/krypton", title: "ModelBrief Report", domain: "modelbrief.com" },
+            { href: "https://second.example.org/krypton", title: "Second Source", domain: "second.example.org" }
+          ]
+        };
+      }
+    });
+    sidebar.render({
+      threadId: "cite-click-test",
+      displayIndex: 1,
+      quoteText: "Krypton",
+      messages: [
+        { role: "user", content: "来源？", status: "completed", createdAt: Date.now() - 1000 },
+        { role: "assistant", content: "Krypton 归入 Pro 档。[ModelBrief +1]", contentFormat: "html", html, status: "completed", createdAt: Date.now() }
+      ]
+    });
+    const pill = document.querySelector("span.cgqa-rich-citation");
+    const before = {
+      resolvable: pill.classList.contains("is-resolvable"),
+      role: pill.getAttribute("role"),
+      tabIndex: pill.tabIndex,
+      cursor: getComputedStyle(pill).cursor
+    };
+    pill.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const popoverLinks = [...document.querySelectorAll(".cgqa-citation-popover-link")].map((a) => ({
+      href: a.href,
+      target: a.target
+    }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const closedByEsc = !document.querySelector(".cgqa-citation-popover");
+    sidebar.destroy();
+    return { before, requests, popoverLinks, closedByEsc };
+  }, png);
+
+  assert.equal(citationUi.before.resolvable, true);
+  assert.equal(citationUi.before.role, "button");
+  assert.equal(citationUi.before.tabIndex, 0);
+  assert.equal(citationUi.before.cursor, "pointer");
+  assert.equal(citationUi.requests.length, 1);
+  assert.deepEqual(citationUi.requests[0].info, { citationIndex: 0, label: "ModelBrief +1" });
+  assert.deepEqual(citationUi.popoverLinks, [
+    { href: "https://modelbrief.com/krypton", target: "_blank" },
+    { href: "https://second.example.org/krypton", target: "_blank" }
+  ]);
+  assert.equal(citationUi.closedByEsc, true);
+  console.log("PASS interactive span citation pill click resolution and multi-source popover lifecycle");
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

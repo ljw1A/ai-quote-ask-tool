@@ -68,6 +68,48 @@ async function run() {
     }
     console.log("PASS block-code normalization: native, CSS-only, DIL, CodeMirror, div/span/BR lines and exact whitespace");
 
+    const headerLanguageCases = [
+      ["native pre python header", "<pre><div><span>python</span><button>复制代码</button></div><code>print(1)</code></pre>", "language-python"],
+      ["native pre split language + sticky copy header", "<pre><div class='contain-inline-size'><div>python</div><div class='sticky'><button aria-label='复制'>复制代码</button><button aria-label='编辑'>编辑</button></div><div><code class='!whitespace-pre'>print(1)</code></div></div></pre>", "language-python"],
+      ["native pre split rust header", "<pre><div><div><span>rust</span></div><div class='sticky'><button>Copy code</button></div><div><code>fn main() {}</code></div></div></pre>", "language-rust"],
+      ["opaque shell split yaml header", "<div class='opaque-renderer'><div>yaml</div><div class='sticky'><button aria-label='复制代码'>复制代码</button></div><div><code style='white-space:pre'>a: 1\nb: 2</code></div></div>", "language-yaml"],
+      ["native pre plaintext Chinese header", "<pre><div><span>纯文本</span><button>复制代码</button></div><code>plain line</code></pre>", "language-text"],
+      ["CodeMirror C++ header", "<div class='CodeBlock-fixture'><div><span>C++</span><button>Copy code</button></div><div class='cm-editor'><div class='cm-content'><div class='cm-line'>int main() {}</div></div></div></div>", "language-cpp"],
+      ["opaque shell TypeScript header", "<div class='opaque-renderer'><div><svg aria-hidden='true'><path d='M0 0'/></svg><span>TypeScript</span><button aria-label='复制代码'>复制代码</button></div><code style='white-space:pre'>const x: number = 1;</code></div>", "language-typescript"],
+      ["Shell Script alias header", "<pre><div><span>Shell Script</span><button>Copy code</button></div><code>echo hi</code></pre>", "language-shell"],
+      ["Objective-C++ alias header", "<pre><div><span>Objective-C++</span><button>Copy code</button></div><code>id x;</code></pre>", "language-objective-cpp"],
+      ["Dockerfile header", "<pre><div><span>Dockerfile</span><button>Copy code</button></div><code>FROM node</code></pre>", "language-dockerfile"],
+      ["class language-c++ normalization", "<pre><code class='language-c++'>int x = 1;</code></pre>", "language-cpp"],
+      ["class language-c# normalization", "<pre><code class='language-c#'>var x = 1;</code></pre>", "language-csharp"],
+      ["class language-Python case normalization", "<pre><code class='language-Python'>print(1)</code></pre>", "language-python"],
+      ["bogus multi-word UI label rejected", "<pre><div><span>Wrap lines</span><button>Copy code</button></div><code>echo hi</code></pre>", ""],
+      ["bogus Ask ChatGPT label rejected", "<div class='CodeBlock-fixture'><div><span>Ask ChatGPT</span><button>Copy</button></div><code>echo hi</code></div>", ""],
+      ["header with copy button only", "<pre><div><button>Copy code</button></div><code>echo hi</code></pre>", ""]
+    ];
+    for (const [name, body, expectedClass] of headerLanguageCases) {
+      await fixture(body);
+      const results = await page.evaluate(() => ["stream", "final"].map((mode) => {
+        const record = CGQAChatGPTDom.getAssistantMessageRecords(null, { mode })[0];
+        const html = CGQASanitize.sanitizeMessageHtml(record?.html || "");
+        const node = document.createElement("div");
+        node.innerHTML = html;
+        return {
+          codeClass: node.querySelector("pre > code")?.className || "",
+          html,
+          stable: CGQASanitize.sanitizeMessageHtml(html) === html
+        };
+      }));
+      for (const result of results) {
+        assert.equal(result.codeClass, expectedClass, `${name}: expected ${expectedClass || "(none)"}, got ${result.codeClass}`);
+        assert.equal(result.stable, true, `${name}: extracted language must survive repeated sanitization`);
+        assert.equal(/纯文本|Copy|复制/.test(result.html), false, `${name}: header controls must not leak into sanitized HTML`);
+      }
+    }
+    await fixture("<div class='opaque-renderer'><div>Keep this note.</div><div class='sticky'><button aria-label='复制代码'>复制代码</button></div><div><code style='white-space:pre'>a: 1</code></div></div>");
+    const keptNote = await page.evaluate(() => CGQAChatGPTDom.getAssistantMessageRecords(null, { mode: "final" })[0]?.html || "");
+    assert.ok(keptNote.includes("Keep this note."), "non-language prose sibling before sticky copy bar must not be swallowed");
+    console.log("PASS code-block header language extraction: split headers, python, rust, yaml, C++, C#, TypeScript, Objective-C++, Shell Script, plaintext and control/UI-phrase exclusion");
+
     await fixture("<div data-d-component='code'><div>纯文本<button>Copy</button></div><code id='generic-code'>one line</code></div>");
     assert.equal(await page.evaluate(() => {
       const range=document.createRange(); range.selectNodeContents(document.querySelector("#generic-code"));

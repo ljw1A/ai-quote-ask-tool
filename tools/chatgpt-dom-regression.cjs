@@ -307,6 +307,7 @@ async function run() {
     console.log("PASS Gemini selection/extraction smoke check and clean browser console");
     await checkExtensionInvalidation(browser);
     await checkLegacyTextReplyRefresh(browser);
+    await checkHiddenTurnRefreshPersistence(browser);
     await checkRuntimeFlow(browser, cardAnswer);
     await checkImageGenerationFlow(browser);
     await checkNativeImageCapture(browser);
@@ -377,10 +378,12 @@ async function createRuntimeFixture(browser, richContent = "<p>Late answer regio
     window.fixtureOriginalHistory = { pushState: history.pushState, replaceState: history.replaceState };
     const changeListeners = window.fixtureStorageListeners = new Set();
     const messageListeners = window.fixtureRuntimeListeners = new Set();
+    const connectListeners = window.fixtureConnectListeners = new Set();
     globalThis.chrome = {
       runtime: {
         id: "cgqa-regression-extension",
-        onMessage: { addListener(fn) { messageListeners.add(fn); }, removeListener(fn) { messageListeners.delete(fn); } }
+        onMessage: { addListener(fn) { messageListeners.add(fn); }, removeListener(fn) { messageListeners.delete(fn); } },
+        onConnect: { addListener(fn) { connectListeners.add(fn); }, removeListener(fn) { connectListeners.delete(fn); } }
       },
       storage: {
         onChanged: { addListener(fn) { changeListeners.add(fn); }, removeListener(fn) { changeListeners.delete(fn); } },
@@ -427,7 +430,7 @@ async function createRuntimeFixture(browser, richContent = "<p>Late answer regio
       };
     });
   }, { userMarkup: modernMessage("user", "sent-message", ""), answerMarkup: "<div data-chatgpt-search-message-ids='answer-message'><div><div data-markdown-text-style='assistant-message'><p>Partial answer.</p></div></div></div>", richContent });
-  for (const file of ["src/theme.js", "src/storage.js", "src/sanitize.js", "src/provider-input-blocker.js", "src/scroll-lock.js", "src/providers/chatgpt-dom.js", "src/providers/chatgpt.js", "src/provider.js", "src/sidebar.js", "src/content.js"]) {
+  for (const file of ["src/theme.js", "src/storage.js", "src/sanitize.js", "src/provider-input-blocker.js", "src/scroll-lock.js", "src/quote-highlights.js", "src/providers/chatgpt-dom.js", "src/providers/chatgpt.js", "src/provider.js", "src/sidebar.js", "src/content.js"]) {
     await page.addScriptTag({ path: path.join(project, file) });
   }
   await page.locator(".cgqa-quick-ask-dock").waitFor();
@@ -445,7 +448,8 @@ async function createRuntimeFixture(browser, richContent = "<p>Late answer regio
     });
     await page.locator(".cgqa-floating-selection-menu .cgqa-selection-attached-button").click();
     await page.locator(".cgqa-root").waitFor();
-    assert.equal(await page.locator(".cgqa-quote-mark").count(), 1);
+    assert.equal(await page.locator(".cgqa-quote-mark").count(), 0, "CSS.highlights mode must not insert DOM mark wrappers into host prose");
+    assert.equal(await page.evaluate(() => CGQAQuoteHighlights.getStats().threadCount), 1);
     assert.equal(await page.locator(".cgqa-quote-chip").count(), 1);
     assert.equal(await page.locator("#active-workspace form.cgqa-composer-hidden").count(), 1);
     assert.equal(await page.locator("#retained-workspace .cgqa-composer-hidden").count(), 0);
@@ -486,16 +490,19 @@ async function checkExtensionInvalidation(browser) {
       }, scenario);
       await page.locator(".cgqa-quick-ask-dock").waitFor({ state: "detached", timeout: 5000 });
       await page.waitForFunction(() => fixtureTimeouts.size === 0, undefined, { timeout: 2000 });
-      assert.equal(await page.locator(".cgqa-root, .cgqa-quote-mark, .cgqa-quote-chip, .cgqa-composer-hidden, .cgqa-main-turn-hidden, .cgqa-native-control-hidden").count(), 0);
+      assert.equal(await page.locator(".cgqa-root, .cgqa-quote-mark, .cgqa-quote-chip, .cgqa-highlight-chip-layer, .cgqa-composer-hidden, .cgqa-main-turn-hidden, .cgqa-native-control-hidden").count(), 0);
       assert.deepEqual(await page.evaluate(() => ({
         observers: fixtureObservers.size,
         intervals: fixtureIntervals.size,
         timers: fixtureTimeouts.size,
         storageListeners: fixtureStorageListeners.size,
         messageListeners: fixtureRuntimeListeners.size,
+        connectListeners: fixtureConnectListeners.size,
+        highlightThreads: CGQAQuoteHighlights.getStats().threadCount,
+        cssHighlightsSize: CSS.highlights.size,
         restoredHistory: history.pushState === fixtureOriginalHistory.pushState
           && history.replaceState === fixtureOriginalHistory.replaceState
-      })), { observers: 0, intervals: 0, timers: 0, storageListeners: 0, messageListeners: 0, restoredHistory: true });
+      })), { observers: 0, intervals: 0, timers: 0, storageListeners: 0, messageListeners: 0, connectListeners: 0, highlightThreads: 0, cssHighlightsSize: 0, restoredHistory: true });
       assert.deepEqual(errors, []);
 
       await page.evaluate(() => {
@@ -527,12 +534,14 @@ async function checkLegacyTextReplyRefresh(browser) {
   const oldContent = `${lead}\n\n${conclusion}`;
   const scenarios = [
     { name: "missing signature", recover: true },
+    { name: "unbracketed legacy leaked citation", oldContent: `${lead} [MultiAI]MultiAI+3\n\n${conclusion}`, recover: true },
     { name: "obsolete signature", signature: "message:virtualized-reply", recover: true },
     { name: "duplicate answer", duplicate: true },
     { name: "unrelated answer", unrelated: true }
   ];
 
   for (const scenario of scenarios) {
+    const scenarioOldContent = scenario.oldContent || oldContent;
     const { page, errors, openDraft } = await createRuntimeFixture(browser);
     async function readSavedThread() {
       return page.evaluate(async () => (await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "cgqa-regression" }))[0]);
@@ -557,7 +566,7 @@ async function checkLegacyTextReplyRefresh(browser) {
         await CGQAStorage.saveThread(thread);
         CGQAApp.destroy();
         document.querySelector("#chat .transcriptContent-l_FOQD").insertAdjacentHTML("beforeend", nativeMarkup);
-      }, { oldContent, signature: scenario.signature, nativeMarkup });
+      }, { oldContent: scenarioOldContent, signature: scenario.signature, nativeMarkup });
 
       await page.addScriptTag({ path: path.join(project, "src/content.js") });
       await page.locator(".cgqa-quote-chip").waitFor();
@@ -572,7 +581,7 @@ async function checkLegacyTextReplyRefresh(browser) {
         const saved = await readSavedThread();
         assert.equal(saved.mainChatItems[0].assistantSignature, "message:native-research-answer");
         assert.ok(saved.messages[1].html.includes(sourceUrl), "refresh saves the recaptured link");
-        if (!scenario.signature) {
+        if (!scenario.signature && !scenario.oldContent) {
           await page.context().route(sourceUrl, (route) => route.fulfill({ body: "Fixture research source" }));
           const [sourcePage] = await Promise.all([page.waitForEvent("popup"), citation.click()]);
           assert.equal(await sourcePage.locator("body").textContent(), "Fixture research source");
@@ -581,7 +590,7 @@ async function checkLegacyTextReplyRefresh(browser) {
       } else {
         await page.locator(".cgqa-toast").waitFor({ timeout: 5000 });
         const saved = await readSavedThread();
-        assert.equal(saved.messages[1].content, oldContent, "unproven source must leave the saved text alone");
+        assert.equal(saved.messages[1].content, scenarioOldContent, "unproven source must leave the saved text alone");
         assert.equal(saved.mainChatItems[0].assistantSignature, undefined);
         assert.equal(await page.locator(".cgqa-message-html .cgqa-rich-citation").count(), 0);
       }
@@ -594,11 +603,120 @@ async function checkLegacyTextReplyRefresh(browser) {
   console.log("PASS legacy text refresh with virtualized prompt, clickable news citations and conservative source matching");
 }
 
+async function checkHiddenTurnRefreshPersistence(browser) {
+  const { page, errors, openDraft } = await createRuntimeFixture(browser);
+  const readSavedThread = () => page.evaluate(async () => (await CGQAStorage.listThreads({
+    providerId: "chatgpt", conversationId: "cgqa-regression"
+  }))[0]);
+  try {
+    await openDraft();
+    await page.locator(".cgqa-input").fill("First hidden question");
+    await page.locator(".cgqa-send-button").click();
+    await page.waitForFunction(() => Boolean(window.fixtureAnswer?.isConnected));
+    await page.evaluate(() => finishFixtureReply());
+    await page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
+
+    // Closing the panel must keep both prompt and reply CSS-hidden in DOM rather than removing them.
+    await page.locator(".cgqa-panel-header > .cgqa-icon-button").click();
+    const afterClose = await page.evaluate(() => {
+      const prompt = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='sent-message']");
+      const answer = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='answer-message']");
+      return {
+        promptConnected: Boolean(prompt?.isConnected),
+        promptHidden: Boolean(prompt?.classList.contains("cgqa-main-turn-hidden")),
+        answerConnected: Boolean(answer?.isConnected),
+        answerHidden: Boolean(answer?.classList.contains("cgqa-main-turn-hidden"))
+      };
+    });
+    assert.deepEqual(afterClose, {
+      promptConnected: true, promptHidden: true, answerConnected: true, answerHidden: true
+    }, "closing panel keeps hidden main-chat turns mounted in DOM");
+
+    // Simulate a legacy saved record (only promptToken, no signatures) + extension reload while panel is closed.
+    await page.evaluate(async () => {
+      const thread = (await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "cgqa-regression" }))[0];
+      delete thread.mainChatItems[0].assistantSignature;
+      delete thread.mainChatItems[0].nativePromptSignature;
+      thread.messages[1].content = "Outdated short summary captured by older extension.";
+      thread.messages[1].html = "<p>Outdated short summary captured by older extension.</p>";
+      await CGQAStorage.saveThread(thread);
+      CGQAApp.destroy();
+      delete globalThis.CGQAContentRuntime;
+      delete globalThis.CGQAApp;
+      const body = document.querySelector("#active-workspace [data-chatgpt-selection-message-id='answer-message'] [data-markdown-text-style]");
+      const upgraded = document.createElement("p");
+      upgraded.innerHTML = "Upgraded parser output with <span data-testid='webpage-citation-pill'><a href='https://example.org/upgraded'><span>UpdatedSource</span></a></span>.";
+      body.append(upgraded);
+    });
+
+    await page.addScriptTag({ path: path.join(project, "src/content.js") });
+    await page.waitForFunction(() => document.querySelectorAll(".cgqa-quote-chip").length === 1);
+    await page.waitForTimeout(350);
+
+    const afterRestart = await page.evaluate(() => {
+      const prompt = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='sent-message']");
+      const answer = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='answer-message']");
+      return {
+        promptConnected: Boolean(prompt?.isConnected),
+        promptHidden: Boolean(prompt?.classList.contains("cgqa-main-turn-hidden")),
+        answerConnected: Boolean(answer?.isConnected),
+        answerHidden: Boolean(answer?.classList.contains("cgqa-main-turn-hidden"))
+      };
+    });
+    assert.deepEqual(afterRestart, {
+      promptConnected: true, promptHidden: true, answerConnected: true, answerHidden: true
+    }, "runtime startup with closed panel hides historical turns without removing them");
+
+    await page.evaluate(() => CGQAApp.openThread(document.querySelector(".cgqa-quote-chip").dataset.threadId));
+    await page.locator(".cgqa-message[data-message-index='1'] .cgqa-message-refresh").click();
+    await page.waitForFunction(() => document.querySelector(".cgqa-toast")?.textContent === "已重新获取回复。");
+    const refreshed = await readSavedThread();
+    assert.ok(refreshed.messages[1].content.includes("Upgraded parser output"), "refresh re-extracts fuller content even when old prose differs");
+    assert.ok(refreshed.messages[1].html.includes("https://example.org/upgraded"));
+    assert.equal(refreshed.mainChatItems[0].nativePromptSignature, "message:sent-message");
+    assert.equal(refreshed.mainChatItems[0].assistantSignature, "message:answer-message");
+
+    await page.locator(".cgqa-message[data-message-index='1'] .cgqa-message-refresh").click();
+    await page.waitForFunction(() => document.querySelector(".cgqa-toast")?.textContent === "当前回复已是最新。");
+
+    // Sending a second follow-up must also leave the earlier follow-up mounted & refreshable.
+    await page.locator(".cgqa-input").fill("Second hidden question");
+    await page.locator(".cgqa-send-button").click();
+    await page.waitForFunction(() => Boolean(document.querySelector("#active-workspace [data-chatgpt-search-message-ids='answer-message-2']")));
+    await page.evaluate(() => finishFixtureReply());
+    await page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
+
+    await page.evaluate(() => {
+      const body = document.querySelector("#active-workspace [data-chatgpt-selection-message-id='answer-message'] [data-markdown-text-style]");
+      const extra = document.createElement("p");
+      extra.textContent = "Earlier turn still refreshable after follow-up.";
+      body.append(extra);
+    });
+    await page.locator(".cgqa-message[data-message-index='1'] .cgqa-message-refresh").click();
+    await page.waitForFunction(() => document.querySelector(".cgqa-message[data-message-index='1']").textContent.includes("Earlier turn still refreshable"));
+    const afterSecondFollowup = await page.evaluate(() => {
+      const firstPrompt = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='sent-message']");
+      const firstAnswer = document.querySelector("#active-workspace [data-chatgpt-search-message-ids='answer-message']");
+      return {
+        promptHidden: Boolean(firstPrompt?.classList.contains("cgqa-main-turn-hidden")),
+        answerHidden: Boolean(firstAnswer?.classList.contains("cgqa-main-turn-hidden"))
+      };
+    });
+    assert.deepEqual(afterSecondFollowup, { promptHidden: true, answerHidden: true });
+    assert.deepEqual(errors, []);
+    console.log("PASS hidden-turn refresh persistence: panel close, runtime restart with legacy token-only record, multi-turn earlier refresh and non-destructive hiding");
+  } finally {
+    await page.evaluate(() => CGQAApp?.destroy());
+    await page.close();
+  }
+}
+
 async function checkRuntimeFlow(browser, richContent) {
   const { page, errors, openDraft } = await createRuntimeFixture(browser, richContent);
   await openDraft();
   await page.locator(".cgqa-panel-header > .cgqa-icon-button").click();
-  assert.equal(await page.locator(".cgqa-quote-mark, .cgqa-quote-chip").count(), 0, "unsent draft cleanup");
+  assert.equal(await page.locator(".cgqa-quote-mark, .cgqa-quote-chip, .cgqa-highlight-chip-layer").count(), 0, "unsent draft cleanup");
+  assert.equal(await page.evaluate(() => CGQAQuoteHighlights.getStats().threadCount + CSS.highlights.size), 0, "unsent draft must clear CSS.highlights");
   await openDraft();
   await page.locator(".cgqa-input").fill("Explain this quote");
   await page.locator(".cgqa-send-button").click();
@@ -630,7 +748,8 @@ async function checkRuntimeFlow(browser, richContent) {
   }
   assert.ok(saved.threads[0].messages[1].html.includes("<table"));
   assert.equal(saved.threads[0].messages[1].content.includes("Thinking"), false);
-  assert.equal(await page.locator(".cgqa-quote-mark[data-draft]").count(), 0, "draft promoted after send");
+  assert.equal(await page.locator(".cgqa-quote-mark[data-draft], .cgqa-quote-chip[data-draft]").count(), 0, "draft promoted after send");
+  assert.equal(await page.evaluate(() => CGQAQuoteHighlights.getStats().rangeCounts["cgqa-quote-draft"]), 0, "draft CSS highlight promoted after send");
   assert.equal(await page.locator("#retained-workspace textarea").inputValue(), "Stale draft", "sending must not use a retained legacy composer");
   assert.equal(await page.locator("#retained-workspace .cgqa-quote-chip").count(), 0);
   await page.evaluate(() => {
@@ -674,7 +793,11 @@ async function checkRuntimeFlow(browser, richContent) {
   });
   await page.addScriptTag({ path: path.join(project, "src/content.js") });
   await page.waitForFunction(() => document.querySelectorAll(".cgqa-quote-chip").length === 1);
-  assert.equal(await page.locator("#active-workspace .cgqa-quote-chip").count(), 1, "restoration must choose the active message with the matching ID");
+  assert.equal(await page.evaluate(() => {
+    const hl = CSS.highlights.get("cgqa-quote");
+    const firstRange = hl && hl.size ? [...hl][0] : null;
+    return Boolean(firstRange && document.querySelector("#active-workspace").contains(firstRange.startContainer));
+  }), true, "restoration must anchor CSS.highlights inside the active message with the matching ID");
   assert.equal(await page.locator("#retained-workspace .cgqa-quote-chip").count(), 0);
   await page.evaluate(() => CGQAApp.openThread(document.querySelector(".cgqa-quote-chip").dataset.threadId));
   assert.ok((await page.locator(".cgqa-messages").textContent()).includes("Finished answer"));
@@ -839,7 +962,7 @@ async function checkImageGenerationFlow(browser) {
     }, modernMessage("assistant", "unrelated-message", "<p>Unrelated reply must never replace the saved image.</p>"));
     assert.equal(await page.evaluate(() => CGQAChatGPTDom.getAssistantMessageRecords().at(-1).messageId), "unrelated-message");
     await page.locator(".cgqa-message-refresh").click();
-    await page.waitForFunction(() => document.querySelector(".cgqa-toast")?.textContent === "暂未获取到更新内容。");
+    await page.waitForFunction(() => document.querySelector(".cgqa-toast")?.textContent === "未在当前主页面找到对应的原始回复（可能已被折叠或尚未加载）。");
     assert.equal((await readSavedReply()).content, restartedRefresh.reply.content, "an index-only association with no prompt cannot select an unrelated reply");
     assert.equal((await readSavedReply()).html, restartedRefresh.reply.html, "conservative refresh preserves the original saved image snapshot");
     await waitForRenderedImage(restartedRefresh.source);

@@ -130,7 +130,290 @@ async function run() {
       assert.match(html, /<span class="cgqa-rich-citation">Site<\/span>/);
       assert.equal(/javascript:|<img|cgqa-rich-placeholder/.test(html), false);
     }
-    console.log("PASS traditional and DIL inline citations, genuine source URLs, safe icons and closed-popup fallback");
+    // Modern DIL/React inline citation pill without data-testid or data-d-component=badge/favicon,
+    // including nested box/role=button wrappers and flex-row div inside <p>, both visible and hidden.
+    for (const hiddenTurn of [false, true]) {
+      await page.evaluate(async ({ favicon, hiddenTurn }) => {
+        const fixtureRoot = document.querySelector("#fixture");
+        fixtureRoot.innerHTML = `<div data-chatgpt-search-message-ids='answer' class='${hiddenTurn ? "cgqa-main-turn-hidden" : ""}' style='${hiddenTurn ? "display:none" : ""}'><div data-chatgpt-selection-message-id='answer'><div data-markdown-text-style='assistant-message'><div class='MarkdownRoot-opaque'><p id='modern-cite-p'>12 月 6 日，又有媒体对相关代码进行了调查。</p><div class='TextBase-opaque' id='modern-cite-div'>另一项公开调查也给出了线索。</div><p id='multi-cite-p'>多家媒体印证：<span id='shared-group'></span></p><p id='edge-cite-p'>单条与无图计数：<button id='aria-icon-btn' aria-haspopup='dialog'><img aria-hidden='true' src='${favicon}' width='16' height='16'><span>Reuters</span></button> <button id='count-only-btn'><svg viewBox='0 0 16 16'><circle cx='8' cy='8' r='6'/></svg><span>The Verge</span><span>+2</span></button> <a id='large-banner-link' href='https://example.org/banner'><img src='${favicon}' width='240' height='160' alt='Banner'>Banner</a> <span data-d-component='box' id='plain-inline-box'><em>保留内联强调</em></span></p><button aria-label='参考来源'><img src='${favicon}' width='16' height='16'><span>参考来源</span></button></div></div></div></div>`;
+        const p = document.getElementById("modern-cite-p");
+        const outer = document.createElement("span"); outer.setAttribute("data-d-component", "box");
+        const inner = document.createElement("span"); inner.setAttribute("role", "button"); inner.setAttribute("tabindex", "0");
+        const row = document.createElement("div"); row.style.display = "flex"; row.style.flexDirection = "row";
+        const img = document.createElement("img"); img.src = favicon; img.alt = "i10X News";
+        await img.decode();
+        const s1 = document.createElement("span"); s1.textContent = "i10X News";
+        const s2 = document.createElement("span"); s2.textContent = "+1";
+        row.append(img, s1, s2); inner.append(row); outer.append(inner); p.append(outer);
+        const plainDiv = document.getElementById("modern-cite-div");
+        const divBtn = document.createElement("span"); divBtn.setAttribute("role", "button");
+        divBtn.innerHTML = `<div style="display:flex;flex-direction:row"><img src="https://t2.gstatic.com/faviconV2?url=https://i10x.ai&size=32"><span>i10X News</span><span>+1</span></div>`;
+        plainDiv.append(divBtn);
+        const shared = document.getElementById("shared-group");
+        shared.innerHTML = `<span role="button"><img src="${favicon}" width="16" height="16"><span>First Source</span><span>+1</span></span><span role="button"><img src="${favicon}" width="16" height="16"><span>Second Source</span></span>`;
+      }, { favicon, hiddenTurn });
+      for (const { text, html } of await records()) {
+        const parsed = await page.evaluate((html) => {
+          const box = document.createElement("div"); box.innerHTML = html;
+          const citations = [...box.querySelectorAll(".cgqa-rich-citation")].map((node) => ({
+            tag: node.tagName.toLowerCase(),
+            text: node.textContent,
+            hasImg: Boolean(node.querySelector("img")),
+            inP: Boolean(node.closest("p"))
+          }));
+          return {
+            citations,
+            cards: box.querySelectorAll(".cgqa-rich-card").length,
+            rows: box.querySelectorAll(".cgqa-rich-row").length,
+            bannerLink: box.querySelector("a[href='https://example.org/banner']")?.className || "",
+            inlineEmInP: Boolean(box.querySelector("p em")),
+            hasSourcesButtonText: box.textContent.includes("参考来源"),
+            stable: CGQASanitize.sanitizeMessageHtml(html) === html
+          };
+        }, html);
+        assert.ok(text.includes("又有媒体对相关代码进行了调查。[i10X News +1]"), `hidden=${hiddenTurn}`);
+        assert.equal(parsed.cards, 0, `hidden=${hiddenTurn}: inline citations and Sources drawer button must not produce cgqa-rich-card`);
+        assert.equal(parsed.rows, 0, `hidden=${hiddenTurn}: citation flex-row div must not leak outside <p>`);
+        assert.equal(parsed.citations.length, 6, `hidden=${hiddenTurn}: expected 6 distinct citations, got ${JSON.stringify(parsed.citations)}`);
+        assert.deepEqual(parsed.citations.map((item) => item.text), [
+          "i10X News +1", "i10X News +1", "First Source +1", "Second Source", "Reuters", "The Verge +2"
+        ]);
+        assert.equal(parsed.citations[0].inP, true, "modern nested citation must stay inline inside <p>");
+        assert.equal(parsed.citations[0].hasImg, true);
+        assert.equal(parsed.citations[4].hasImg, true, "aria-hidden citation favicon must survive normalization");
+        assert.equal(parsed.bannerLink, "", "large-image links must not become citation pills");
+        assert.equal(parsed.inlineEmInP, true, "ordinary inline box inside <p> keeps its inline content inside <p>");
+        assert.equal(parsed.hasSourcesButtonText, false, "standalone Sources drawer button must be excluded");
+        assert.equal(parsed.stable, true);
+      }
+    }
+    // Adversarial modern citation edge cases: hidden w-full favicons, quote-mark-wrapped citations,
+    // two sibling badges, plain div opaque pills, single-source SVG globe pills, single text node "+N",
+    // plus strict exclusion of ordinary inline icon spans/links, aria-hidden citations and action bars.
+    await page.evaluate(async (favicon) => {
+      const fixtureRoot = document.querySelector("#fixture");
+      fixtureRoot.innerHTML = `<div data-chatgpt-search-message-ids='adv' class='cgqa-main-turn-hidden' style='display:none'><div data-chatgpt-selection-message-id='adv'><div data-markdown-text-style='assistant-message'><div class='MarkdownRoot-adv'><p id='adv-p1'>隐藏容器百分比图标：</p><p id='adv-p2'>已划选引用：</p><p id='adv-p3'>普通图标<span><img src='${favicon}' width='16' height='16' alt='ok'> 已完成</span>与普通链接<a id='ordinary-icon-link' href='https://github.com/org/repo'><img src='${favicon}' width='16' height='16' alt='gh'> GitHub</a>，以及隐藏假引用<span aria-hidden='true' role='button'><img src='${favicon}' width='16' height='16'><span>Ghost Source</span><span>+1</span></span>。</p><p id='adv-p4'>双徽章：<span data-d-component='popover-trigger'><span data-d-component='badge'><img data-d-component='favicon' src='${favicon}' width='16' height='16'>Dual News</span><span data-d-component='badge'>+2</span></span>；单文本计数：<button aria-haspopup='dialog'><svg width='14' height='14' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6'/></svg><span>Single Text +3</span></button>；无图单来源：<a href='https://i10x.ai/story?utm_source=chatgpt.com' style='display:inline-flex;border-radius:9999px'><svg width='14' height='14' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6'/></svg><span>UTM Source</span></a> <span data-d-component='popover-trigger' aria-haspopup='dialog'><svg width='14' height='14' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6'/></svg><span>Globe Source</span></span></p><div class='TextBase-adv'>纯容器丸状引用：<span class='OpaquePill' style='display:inline-flex;border-radius:9999px;background:#f3f3f3'><img src='${favicon}' width='14' height='14'><span>Opaque Pill</span><span>+1</span></span></div></div></div><div aria-label='回复操作'><button><img src='${favicon}' width='16' height='16'><span>Action Leak</span><span>+4</span></button></div></div></div>`;
+      const p1 = document.getElementById("adv-p1");
+      const o1 = document.createElement("span"); o1.setAttribute("data-d-component", "box");
+      const i1 = document.createElement("span"); i1.setAttribute("role", "button");
+      const r1 = document.createElement("div"); r1.style.display = "flex"; r1.style.flexDirection = "row";
+      const wrap = document.createElement("span"); wrap.style.cssText = "display:inline-block;width:14px;height:14px";
+      const img1 = document.createElement("img"); img1.src = favicon; img1.style.cssText = "width:100%;height:100%"; img1.alt = "Hidden Full";
+      await img1.decode();
+      wrap.append(img1);
+      r1.append(wrap, Object.assign(document.createElement("span"), { textContent: "Hidden Full" }), Object.assign(document.createElement("span"), { textContent: "+1" }));
+      i1.append(r1); o1.append(i1); p1.append(o1);
+
+      const p2 = document.getElementById("adv-p2");
+      const mark = document.createElement("span"); mark.className = "cgqa-quote-mark";
+      const o2 = document.createElement("span"); o2.setAttribute("data-d-component", "box");
+      const i2 = document.createElement("span"); i2.setAttribute("role", "button");
+      const r2 = document.createElement("div"); r2.style.display = "flex"; r2.style.flexDirection = "row";
+      const img2 = document.createElement("img"); img2.src = favicon; img2.width = 16; img2.height = 16; img2.alt = "Marked Cite";
+      await img2.decode();
+      r2.append(img2, Object.assign(document.createElement("span"), { textContent: "Marked Cite" }), Object.assign(document.createElement("span"), { textContent: "+1" }));
+      i2.append(r2); o2.append(i2); mark.append(o2); p2.append(mark);
+    }, favicon);
+    for (const { text, html } of await records()) {
+      const adv = await page.evaluate((html) => {
+        const box = document.createElement("div"); box.innerHTML = html;
+        return {
+          citations: [...box.querySelectorAll(".cgqa-rich-citation")].map((node) => ({
+            tag: node.tagName.toLowerCase(),
+            text: node.textContent,
+            href: node.getAttribute("href") || "",
+            hasImg: Boolean(node.querySelector("img"))
+          })),
+          ordinaryLinkClass: box.querySelector("a[href='https://github.com/org/repo']")?.className || "",
+          hasGhost: box.textContent.includes("Ghost Source"),
+          hasActionLeak: box.textContent.includes("Action Leak"),
+          stable: CGQASanitize.sanitizeMessageHtml(html) === html
+        };
+      }, html);
+      assert.deepEqual(adv.citations.map((item) => item.text), [
+        "Hidden Full +1", "Marked Cite +1", "Dual News +2", "Single Text +3", "UTM Source", "Globe Source", "Opaque Pill +1"
+      ], JSON.stringify(adv));
+      assert.equal(adv.citations[0].hasImg, true, "hidden w-full favicon inside 14px wrapper must normalize");
+      assert.equal(adv.citations[1].hasImg, true, "quote-mark-wrapped citation must survive unwrapping");
+      assert.equal(adv.citations[4].tag, "a", "utm_source=chatgpt.com SVG citation stays clickable");
+      assert.equal(adv.ordinaryLinkClass, "", "ordinary inline icon link must not become a citation pill");
+      assert.equal(adv.hasGhost, false, "aria-hidden citation must not leak");
+      assert.equal(adv.hasActionLeak, false, "action-bar button must not leak as citation");
+      assert.equal(text.includes("[已完成]") || text.includes("[GitHub]"), false, text);
+      assert.equal(adv.stable, true);
+    }
+
+    // Hidden-turn CSS unit variants (em, Tailwind v4 calc(...) & infinity radius, deep 4-level icon
+    // wrappers, 192x192 / 256x256 HD square icons), DIL sibling-<span> prose, stacked 2~3 favicons
+    // without bare image leakage, plus negative controls for 512px/banner images & flex-column cards.
+    await page.evaluate(async () => {
+      const makePng = (width, height, color) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, width, height);
+        return canvas.toDataURL("image/png");
+      };
+      const icon16 = makePng(16, 16, "#10b981");
+      const icon192 = makePng(192, 192, "#3b82f6");
+      const icon256 = makePng(256, 256, "#f59e0b");
+      const photo512 = makePng(512, 512, "#ef4444");
+      const banner240 = makePng(240, 160, "#8b5cf6");
+
+      const fixtureRoot = document.querySelector("#fixture");
+      fixtureRoot.innerHTML = `<div data-chatgpt-search-message-ids='hidden-variants' class='cgqa-main-turn-hidden' style='display:none'>
+        <div data-chatgpt-selection-message-id='hidden-variants'>
+          <div data-markdown-text-style='assistant-message'>
+            <div class='MarkdownRoot-hidden-variants'>
+              <p id='calc-em-p'>隐藏回合 CSS 单位变体：
+                <span class='tw4-pill' style='display:inline-flex;border-radius:calc(infinity * 1px)'>
+                  <span style='display:inline-flex;width:calc(0.25rem * 3.5);height:calc(0.25rem * 3.5)'>
+                    <span><span><img id='img-deep-calc' src='${photo512}' style='width:100%;height:100%' alt='Deep Calc'></span></span>
+                  </span>
+                  <span>Calc Deep News</span><span>+1</span>
+                </span>
+                <span class='em-pill' style='display:inline-flex;font-size:14px;border-radius:1em'>
+                  <span style='display:inline-block;width:1em;height:1em'><img id='img-em' src='${photo512}' style='width:100%;height:100%' alt='Em Icon'></span>
+                  <span>Em Unit Daily</span>
+                </span>
+              </p>
+              <p id='hd-icon-p'>高清站点图标与大图排除：
+                <span role='button'><img id='img-192' src='${icon192}' alt='HD 192'><span>HD192 News</span><span>+1</span></span>
+                <span role='button'><img id='img-256' src='${icon256}' alt='HD 256'><span>HD256 Press</span></span>
+                <a id='large-512-link' href='https://example.org/photo'><img id='img-512' src='${photo512}' alt='Large Photo'>Large Photo</a>
+                <span role='button' id='banner-card-btn'><img id='img-banner' src='${banner240}' alt='Banner Card'><span>Banner Card</span></span>
+              </p>
+              <div class='TextBase-dil' id='dil-span-prose'>
+                <span>12 月 6 日，又有媒体对相关代码进行了调查。</span>
+                <span data-d-component='box'>
+                  <span role='button'>
+                    <div style='display:flex;flex-direction:row'>
+                      <span style='display:inline-flex;height:calc(4 * 0.25rem)'>
+                        <img id='img-stack-1' src='${icon16}' style='height:100%' alt='S1'>
+                        <img id='img-stack-2' src='${icon192}' style='height:100%' alt='S2'>
+                        <img id='img-stack-3' src='${icon256}' style='height:100%' alt='S3'>
+                      </span>
+                      <span>i10X News</span><span>+2</span>
+                    </div>
+                  </span>
+                </span>
+              </div>
+              <p id='sibling-icon-p'>分离图标叠放：
+                <span class='citation-outer-wrap'>
+                  <span class='icon-stack' style='display:inline-flex;height:16px'>
+                    <img id='img-sib-1' src='${icon16}' width='14' height='14' alt='A'>
+                    <img id='img-sib-2' src='${icon192}' width='14' height='14' alt='B'>
+                  </span>
+                  <button type='button'><span>Sibling Stack</span><span>+1</span></button>
+                </span>
+              </p>
+              <div id='flex-col-card' style='display:flex;flex-direction:column'>
+                <span>Card Heading</span>
+                <button type='button'><img id='img-card-btn' src='${icon16}' width='14' height='14' alt='Card'><span>Open Card</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+      await Promise.all([...fixtureRoot.querySelectorAll("img")].map((img) => img.decode()));
+    });
+    for (const { text, html } of await records()) {
+      const variants = await page.evaluate((html) => {
+        const box = document.createElement("div");
+        box.innerHTML = html;
+        const citations = [...box.querySelectorAll(".cgqa-rich-citation")].map((node) => ({
+          text: node.textContent,
+          imgCount: node.querySelectorAll("img").length
+        }));
+        const leakedSmallImgs = [...box.querySelectorAll("img")].filter((img) => {
+          return !img.closest(".cgqa-rich-citation") && !["Large Photo", "Banner Card", "Card"].includes(img.getAttribute("alt"));
+        }).length;
+        const cardBtnImgInCard = Boolean(box.querySelector(".cgqa-rich-card img[alt='Card']"));
+        return {
+          citations,
+          leakedSmallImgs,
+          cardBtnImgInCard,
+          largePhotoLinkClass: box.querySelector("a[href='https://example.org/photo']")?.className || "",
+          stable: CGQASanitize.sanitizeMessageHtml(html) === html
+        };
+      }, html);
+      assert.deepEqual(variants.citations, [
+        { text: "Calc Deep News +1", imgCount: 1 },
+        { text: "Em Unit Daily", imgCount: 1 },
+        { text: "HD192 News +1", imgCount: 1 },
+        { text: "HD256 Press", imgCount: 1 },
+        { text: "i10X News +2", imgCount: 3 },
+        { text: "Sibling Stack +1", imgCount: 2 }
+      ], `hidden-turn variants failed: ${JSON.stringify(variants)}`);
+      assert.equal(variants.leakedSmallImgs, 0, "multi-icon citation must not leak bare favicon images");
+      assert.equal(variants.cardBtnImgInCard, true, "flex-column card button must stay a card rather than becoming a citation pill");
+      assert.equal(variants.largePhotoLinkClass, "", "512x512 photo link must not become a citation pill");
+      assert.match(text, /又有媒体对相关代码进行了调查。\s*\[i10X News \+2\]/, text);
+      assert.equal(variants.stable, true);
+    }
+
+    // Host prose max-width/max-height rules under display:none, Tailwind v4 var(--spacing) & lh units,
+    // hidden light/dark duplicate favicons, and block-card button exclusion (non-flex block cards).
+    await page.addStyleTag({ content: ":root { --spacing: 0.25rem; } .prose-limit img { max-width: 600px; max-height: 480px; } .tw4-ico { width: calc(var(--spacing) * 3.5); height: calc(var(--spacing) * 3.5); } .lh-ico { width: 1lh; height: 1lh; line-height: 16px; } .ellip-pill { border-radius: calc(0.5rem + 4px) / calc(0.5rem + 4px); }" });
+    await page.evaluate(async () => {
+      const makePng = (w, h, c) => {
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d"); ctx.fillStyle = c; ctx.fillRect(0, 0, w, h);
+        return cv.toDataURL("image/png");
+      };
+      const icon16 = makePng(16, 16, "#10b981");
+      const icon64 = makePng(64, 64, "#3b82f6");
+      const photo512 = makePng(512, 512, "#ef4444");
+      document.querySelector("#fixture").innerHTML = `<div data-chatgpt-search-message-ids='prose-limit-turn' class='cgqa-main-turn-hidden' style='display:none'>
+        <div data-chatgpt-selection-message-id='prose-limit-turn'>
+          <div data-markdown-text-style='assistant-message' class='prose-limit'>
+            <p>限宽下的引用：
+              <span role='button'><span style='display:inline-block;width:14px;height:14px'><img src='${photo512}' style='width:100%;height:100%' alt='Bounded'></span><span>MaxW Bounded</span><span>+1</span></span>
+              <span role='button'><img src='${icon64}' alt='Auto64'><span>MaxW Auto64</span></span>
+              <span class='ellip-pill' style='display:inline-flex'><span class='tw4-ico' style='display:inline-block'><img src='${photo512}' style='width:100%;height:100%' alt='TW4'></span><span>TW4 Spacing</span></span>
+              <span style='display:inline-flex;border-radius:9999px'><span class='lh-ico' style='display:inline-block'><img src='${photo512}' style='width:100%;height:100%' alt='LH'></span><span>LH Unit</span></span>
+              <span role='button'><img src='${icon16}' width='14' height='14' alt='Vis'><img src='${icon16}' width='14' height='14' style='display:none' alt='HiddenCss'><img src='${icon16}' width='14' height='14' hidden alt='HiddenAttr'><span>Single Visible Icon</span><span>+1</span></span>
+              <a href='https://example.org/huge-pic'><img src='${photo512}' alt='HugePic'>HugePic</a>
+            </p>
+            <div data-d-component='box'>
+              <div data-d-component='text'>DIL block card summary text.</div>
+              <button type='button'><img src='${icon16}' width='16' height='16' alt='CardIco1'><span>Open report</span></button>
+            </div>
+            <div class='plain-block-card'>
+              <span style='display:block'>Plain Block Heading</span>
+              <button type='button'><img src='${icon16}' width='16' height='16' alt='CardIco2'><span>View item</span></button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+      await Promise.all([...document.querySelectorAll("#fixture img")].map((img) => img.decode()));
+    });
+    for (const { html } of await records()) {
+      const check = await page.evaluate((html) => {
+        const box = document.createElement("div");
+        box.innerHTML = html;
+        return {
+          citations: [...box.querySelectorAll(".cgqa-rich-citation")].map((node) => ({
+            text: node.textContent,
+            imgCount: node.querySelectorAll("img").length
+          })),
+          hugePicClass: box.querySelector("a[href='https://example.org/huge-pic']")?.className || "",
+          stable: CGQASanitize.sanitizeMessageHtml(html) === html
+        };
+      }, html);
+      assert.deepEqual(check.citations, [
+        { text: "MaxW Bounded +1", imgCount: 1 },
+        { text: "MaxW Auto64", imgCount: 1 },
+        { text: "TW4 Spacing", imgCount: 1 },
+        { text: "LH Unit", imgCount: 1 },
+        { text: "Single Visible Icon +1", imgCount: 1 }
+      ], `prose max-width/theme-hidden/block-card check failed: ${JSON.stringify(check)}`);
+      assert.equal(check.hugePicClass, "", "512x512 prose image under max-width must not become a citation");
+      assert.equal(check.stable, true);
+    }
+    console.log("PASS traditional, DIL and modern opaque/nested inline citations, hidden calc/em/lh/max-width/HD/stacked icons, theme-hidden icon dedupe, sibling-span DIL prose, block-card exclusion, genuine source URLs and closed-popup fallback");
 
     await fixture("<div class='markdown'><div data-d-component='box' style='background:red'><div data-d-component='title'>Routes</div><div data-d-component='row'><span>A</span><span>B</span></div><div data-d-component='grid'><p>C</p><p>D</p></div><div data-d-component='list'><div data-d-component='text'>E</div></div></div><div style='display:grid'><div>F</div><div>G</div></div><a href='/sources/example'>Source</a></div>");
     for (const record of await records()) {
@@ -311,6 +594,149 @@ async function run() {
       assert.ok(record.html.includes("cgqa-rich-math") && record.html.includes("x squared"));
     }
     console.log("PASS native MathML, one formula text representation and readable formula fallback");
+
+    // Static link recovery for wrapped/split/Radix/data-href citations and live on-demand popover probing
+    await page.evaluate((favicon) => {
+      document.querySelector("#fixture").innerHTML = `
+        <div id="turn-static" data-chatgpt-search-message-ids="static-cite">
+          <div data-chatgpt-selection-message-id="static-cite">
+            <div data-markdown-text-style="assistant-message">
+              <div class="MarkdownRoot-opaque">
+                <p>
+                  Enclosing link:
+                  <a href="https://modelbrief.com/enclosing?utm_source=chatgpt.com">
+                    <span class="pill-wrap" style="display:inline-flex;border-radius:9999px">
+                      <img src="${favicon}" width="14" height="14"><span>ModelBrief</span><span>+1</span>
+                    </span>
+                    <span aria-hidden="true"></span>
+                  </a>
+                  Split count button:
+                  <span class="split-wrap">
+                    <a href="https://modelbrief.com/split?utm_source=chatgpt.com">
+                      <img src="${favicon}" width="14" height="14"><span>ModelBrief</span>
+                    </a>
+                    <button type="button">+1</button>
+                  </span>
+                  Radix ancestor aria-controls:
+                  <span aria-controls="radix-cite-pop">
+                    <span role="button" style="display:inline-flex;border-radius:9999px">
+                      <img src="${favicon}" width="14" height="14"><span>Radix News</span><span>+1</span>
+                    </span>
+                  </span>
+                  Data-url attr:
+                  <span role="button" data-url="https://modelbrief.com/data-url" style="display:inline-flex;border-radius:9999px">
+                    <img src="${favicon}" width="14" height="14"><span>AttrBrief</span>
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="radix-cite-pop" data-radix-popper-content-wrapper>
+          <a href="https://radix.example.org/story">Radix Story</a>
+        </div>`;
+    }, favicon);
+    for (const { html } of await records()) {
+      const links = await page.evaluate((html) => {
+        const box = document.createElement("div");
+        box.innerHTML = html;
+        return [...box.querySelectorAll(".cgqa-rich-citation")].map((node) => ({
+          tag: node.tagName.toLowerCase(),
+          href: node.getAttribute("href") || "",
+          text: node.textContent
+        }));
+      }, html);
+      assert.deepEqual(links, [
+        { tag: "a", href: "https://modelbrief.com/enclosing?utm_source=chatgpt.com", text: "ModelBrief +1" },
+        { tag: "a", href: "https://modelbrief.com/split?utm_source=chatgpt.com", text: "ModelBrief +1" },
+        { tag: "a", href: "https://radix.example.org/story", text: "Radix News +1" },
+        { tag: "a", href: "https://modelbrief.com/data-url", text: "AttrBrief" }
+      ], "static wrapped/split/Radix/data-url citations must all preserve clickable HTTP(S) links");
+    }
+
+    // Live on-demand probe for closed DIL popover-trigger inside a hidden turn (hover + click fallback)
+    const liveProbeResult = await page.evaluate(async (favicon) => {
+      document.querySelector("#fixture").innerHTML = `
+        <div id="turn-lazy" class="cgqa-main-turn-hidden" style="display:none" data-chatgpt-search-message-ids="lazy-cite">
+          <div data-chatgpt-selection-message-id="lazy-cite">
+            <div data-markdown-text-style="assistant-message">
+              <div class="MarkdownRoot-opaque">
+                <p>
+                  Krypton 归入 Pro 档。
+                  <span id="lazy-hover-trigger" role="button" data-d-component="popover-trigger" tabindex="0">
+                    <span data-d-component="badge">
+                      <img data-d-component="favicon" src="${favicon}" width="14" height="14">
+                      <span>ModelBrief</span><span>+1</span>
+                    </span>
+                  </span>
+                  另有报道：
+                  <button id="lazy-click-trigger" type="button" aria-haspopup="dialog">
+                    <img src="${favicon}" width="14" height="14"><span>ClickWire</span>
+                  </button>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+      let hoverPopover = null;
+      const hoverTrigger = document.getElementById("lazy-hover-trigger");
+      hoverTrigger.addEventListener("pointerenter", () => {
+        if (hoverPopover) return;
+        hoverPopover = document.createElement("div");
+        hoverPopover.setAttribute("data-radix-popper-content-wrapper", "");
+        hoverPopover.innerHTML = `
+          <a href="https://other.example.org/leak">Other Leak Analysis</a>
+          <a href="https://modelbrief.com/krypton-pro">ModelBrief: Krypton Pro Report</a>`;
+        document.body.append(hoverPopover);
+      });
+      hoverTrigger.addEventListener("pointerleave", () => {
+        hoverPopover?.remove();
+        hoverPopover = null;
+      });
+
+      let clickPortal = null;
+      const clickTrigger = document.getElementById("lazy-click-trigger");
+      clickTrigger.addEventListener("click", () => {
+        if (clickPortal) return;
+        clickPortal = document.createElement("div");
+        clickPortal.className = "unmarked-floating-portal";
+        clickPortal.innerHTML = `<a href="https://clickwire.example.org/article">ClickWire Exclusive</a>`;
+        document.body.append(clickPortal);
+      });
+      const onEsc = (event) => {
+        if (event.key === "Escape") {
+          clickPortal?.remove();
+          clickPortal = null;
+        }
+      };
+      document.addEventListener("keydown", onEsc);
+
+      const turn = document.getElementById("turn-lazy");
+      const hoverResolved = await CGQAChatGPTDom.resolveCitationLinks(turn, { citationIndex: 0, label: "ModelBrief +1" });
+      const clickResolved = await CGQAChatGPTDom.resolveCitationLinks(turn, { citationIndex: 1, label: "ClickWire" });
+      document.removeEventListener("keydown", onEsc);
+      return {
+        hoverResolved,
+        clickResolved,
+        stillHidden: turn.classList.contains("cgqa-main-turn-hidden"),
+        probeHostCleaned: !turn.classList.contains("cgqa-citation-probe-host"),
+        probingClassCleaned: !document.documentElement.classList.contains("cgqa-citation-probing"),
+        remainingPortals: document.querySelectorAll("[data-radix-popper-content-wrapper], .unmarked-floating-portal").length
+      };
+    }, favicon);
+
+    assert.equal(liveProbeResult.hoverResolved.ok, true);
+    assert.equal(liveProbeResult.hoverResolved.links.length, 2);
+    assert.equal(liveProbeResult.hoverResolved.links[0].href, "https://modelbrief.com/krypton-pro", "matching publisher link must rank first");
+    assert.equal(liveProbeResult.hoverResolved.links[1].href, "https://other.example.org/leak");
+    assert.equal(liveProbeResult.clickResolved.ok, true);
+    assert.equal(liveProbeResult.clickResolved.links[0].href, "https://clickwire.example.org/article");
+    assert.equal(liveProbeResult.stillHidden, true, "hidden turn must remain hidden after probing");
+    assert.equal(liveProbeResult.probeHostCleaned, true);
+    assert.equal(liveProbeResult.probingClassCleaned, true);
+    assert.equal(liveProbeResult.remainingPortals, 0, "probed popovers/portals must be cleanly dismissed");
+    console.log("PASS static wrapped/split/Radix/data-url citation links and hidden-turn live popover resolution");
   } finally {
     await browser.close();
   }
