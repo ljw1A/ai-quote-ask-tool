@@ -31,26 +31,28 @@
 
 | 模块 / 文件 | 导出对象 | 职责范围与约束 |
 | --- | --- | --- |
-| `src/content.js` | `CGQAApp` | 页面运行时状态、线程生命周期、持久化时机、Provider 无关的发送与捕获编排。 |
+| `src/content.js` | `CGQAApp` | 页面运行时状态、线程生命周期、持久化时机、Provider 无关的发送与捕获编排，以及悬浮窗/侧边栏双模式路由与 `cgqa-sidepanel-bridge` 双向状态同步。 |
 | `src/provider.js` | `CGQAProvider` | 根据当前 `location` 从 `CGQAProviders` 解析激活的站点 Provider。 |
-| `src/providers/*.js` | 追加至 `CGQAProviders` | 站点注册与元数据（`chatgpt.js`、`gemini.js`、`deepseek.js`）。新增站点在此扩展，禁止向 `src/content.js` 添加域名判断分支。 |
-| `src/providers/*-dom.js` | `CGQA<Site>Dom` | 单站点 DOM 驱动：DOM 查询、选区校验、引用锚定、高亮/芯片渲染、选区按钮附着、主输入框操作、助手回复提取、站点级生成中副作用与主对话隐藏。 |
+| `src/providers/*.js` | 追加至 `CGQAProviders` | 站点注册与元数据（`chatgpt.js`、`gemini.js`、`deepseek.js`，含 `matchesLocation` 与 `matchesHost`）。新增站点在此扩展，禁止向 `src/content.js` 添加域名判断分支。 |
+| `src/providers/*-dom.js` | `CGQA<Site>Dom` | 单站点 DOM 驱动：DOM 查询、选区校验、引用锚定、高亮/芯片渲染（优先委托 `CGQAQuoteHighlights`，不支持时降级 DOM 包装）、选区按钮附着、主输入框操作、助手回复提取、站点级生成中副作用与主对话隐藏。 |
 | `src/provider-input-blocker.js` | `CGQAProviderInputBlocker` | 共享的生成中遮罩层，供各站点 DOM 驱动覆盖在原生输入框上防止误输入。 |
-| `src/scroll-lock.js` | `CGQAScrollLock` | 共享的页面滚动位置锁定器；在面板打开或追问捕获期间锁定滚动，并自动响应 `.cgqa-root` 之外的真实用户滚轮/触摸/键盘滚动手势。 |
-| `src/sidebar.js` | `CGQASidebar` | 插件页内 UI 渲染与交互（悬浮追问面板、拖拽缩放、悬浮球列表与快捷设置浮层、通用悬浮选区按钮）。站点原生选区工具栏附着归属各自 DOM 驱动。 |
-| `src/storage.js` | `CGQAStorage` | Provider 感知的本地持久化结构（`cgqa:v3:*` 会话数据、`cgqa:index:v3` 会话索引、`cgqa:settings:v1` 全局设置）及迁移/重置策略。 |
+| `src/scroll-lock.js` | `CGQAScrollLock` | 共享的页面滚动位置锁定器；在面板打开或追问捕获期间锁定滚动，并自动响应插件 UI 之外的真实用户滚轮/触摸/键盘滚动手势。 |
+| `src/quote-highlights.js` | `CGQAQuoteHighlights` | 非侵入式 CSS Custom Highlight API（`CSS.highlights`）引用高亮引擎：管理普通/重叠/草稿/激活四层 `Highlight`、`Range.getClientRects()` 点击命中检测，以及挂载在 `document.body` 的顶层悬浮 `提问 N` 芯片层（含自动避让与滚动容器裁剪）。 |
+| `src/sidebar.js` | `CGQASidebar` | 插件聊天面板 UI 渲染与交互（支持页内悬浮追问面板与 `embedded: true` 嵌入式侧边栏复用、拖拽缩放、悬浮球列表与含面板模式切换的快捷设置浮层、通用悬浮选区按钮）。站点原生选区工具栏附着归属各自 DOM 驱动。 |
+| `src/storage.js` | `CGQAStorage` | Provider 感知的本地持久化结构（`cgqa:v3:*` 会话数据、`cgqa:index:v3` 会话索引、`cgqa:settings:v1` 全局设置含 `panelMode`）及迁移/重置策略。 |
 | `src/sanitize.js` | `CGQASanitize` | 助手回复共享安全 HTML 消毒与流式 Markdown 渲染（`sanitizeMessageHtml`、`renderStreamingMarkdown`）。严禁在站点模块中重复维护消毒白名单。 |
-| `src/theme.js` / `src/theme.css` | `CGQATheme` | 共享主题色定义（`green`、`pink`、`blue`、`gold`、`slate`）与 CSS 变量。功能模块禁止硬编码强调色，仅通过 `src/storage.js` 持久化主题 key。 |
-| `src/styles.css` | — | 页内插件视觉状态样式；禁止在缺乏 JS 状态拥有者的情况下用 CSS class 技巧编码业务逻辑。 |
-| `src/background.js` | — | MV3 Service Worker，负责处理扩展级消息（如接收 `CGQA_OPEN_MANAGER` 打开独立管理页）。 |
-| `popup.html` / `src/popup.js` / `src/popup.css` | — | 扩展图标弹窗菜单：打开管理页、触发“整理当前页面”、站点开关、兼容选项与主题切换。 |
+| `src/theme.js` / `src/theme.css` | `CGQATheme` | 共享主题色定义（`green`、`pink`、`blue`、`gold`、`slate`）、浅色/深色宿主同步（含 `::highlight(...)` 高亮色变量）与 CSS 变量。功能模块禁止硬编码强调色，仅通过 `src/storage.js` 持久化主题 key。 |
+| `src/styles.css` | — | 页内与嵌入式面板共享视觉状态样式（含 `::highlight(cgqa-quote*)`、`.cgqa-highlight-chip-layer` 与 `.cgqa-root.is-embedded`）；禁止在缺乏 JS 状态拥有者的情况下用 CSS class 技巧编码业务逻辑。 |
+| `src/background.js` | — | MV3 Service Worker，负责处理扩展级消息（`CGQA_OPEN_MANAGER`、保活用户手势的 `CGQA_OPEN_SIDEPANEL`、`CGQA_CONTENT_READY`）与按 `windowId`/`tabId` 严格隔离的侧边栏长连接桥接。 |
+| `sidepanel.html` / `src/sidepanel.js` / `src/sidepanel.css` | — | 浏览器原生侧边栏视图：通过长连接按 `tabId` 同步当前会话线程列表与嵌入式 `CGQASidebar` 追问界面，复用共享主题/消毒/富内容排版，非支持站点或未激活路由展示空态引导。 |
+| `popup.html` / `src/popup.js` / `src/popup.css` | — | 扩展图标弹窗菜单：打开管理页、触发“整理当前页面”、面板模式切换（页内悬浮窗/浏览器侧边栏）、站点开关、兼容选项与主题切换。 |
 | `manager.html` / `src/manager.js` / `src/manager.css` | — | 独立提问管理页：仅读取结构化存储数据展示历史，不扫描 AI 网页 DOM。 |
 
 ### 2.4 `manifest.json` 加载顺序
 
 由于扩展使用原生脚本注入而非 ES Module，`manifest.json` 中 `content_scripts.js` 的顺序代表依赖关系，调整或新增文件时必须严格保持：
 
-1. 基础能力：`src/theme.js` → `src/storage.js` → `src/sanitize.js` → `src/provider-input-blocker.js` → `src/scroll-lock.js`
+1. 基础能力：`src/theme.js` → `src/storage.js` → `src/sanitize.js` → `src/provider-input-blocker.js` → `src/scroll-lock.js` → `src/quote-highlights.js`
 2. 站点驱动与注册（**每个 `*-dom.js` 必须在对应 `*.js` 之前**）：`chatgpt-dom.js` → `chatgpt.js` → `gemini-dom.js` → `gemini.js` → `deepseek-dom.js` → `deepseek.js`
 3. 编排与 UI：`src/provider.js` → `src/sidebar.js` → `src/content.js`
 4. 样式：`src/theme.css` → `src/styles.css`
@@ -81,9 +83,10 @@
   - 立即渲染草稿标记，并与正式标记保持视觉一致；
   - 用户未发送即关闭或放弃面板时，立即移除草稿标记；
   - 发送第一条问题后，将草稿标记晋升为正式持久化标记。
-- **标记与芯片解耦**：行内引用芯片必须是 `.cgqa-quote-mark` 之后的**兄弟节点**，严禁作为子节点嵌套在其内部——文本标记只负责高亮样式，芯片只负责按钮样式。
+- **非侵入式高亮优先与优雅降级**：在支持 CSS Custom Highlight API（`CSS.highlights` + `Highlight`）的 Chrome/Edge 环境中，普通正文、行内代码以及公式表面（包含 DeepSeek 完整公式选区）优先通过 `CGQAQuoteHighlights` 以只读 `Range` 渲染四层高亮（`cgqa-quote` / `cgqa-quote-overlap` / `cgqa-quote-draft` / `cgqa-quote-active`），并将 `提问 N` 芯片挂载于 `document.body` 顶层 `.cgqa-highlight-chip-layer`，严禁拆分宿主正文文本节点或向正文内插入包裹 `<span>`。代码块与表格继续沿用块级引用栏；不支持 `CSS.highlights` 的环境自动优雅降级回传统 DOM 包装（且 DeepSeek 公式保持安全无侵入策略）。
+- **标记与芯片解耦**：非侵入模式下芯片位于独立悬浮层；降级 DOM 模式下行内引用芯片必须是 `.cgqa-quote-mark` 之后的**兄弟节点**，严禁作为子节点嵌套在其内部——文本标记只负责高亮样式，芯片只负责按钮样式。
 - **保守增量恢复**：常规 DOM 变化恢复只应补全缺失的持久化标记；避免每次变化都清空并重绘全部标记，以免把完好的实时标记降级为脆弱的锚点恢复。
-- **允许全量清空的时机**：仅限初始化、会话切换、运行时销毁或显式删除操作。
+- **允许全量清空的时机**：仅限初始化、会话切换、运行时销毁或显式删除操作；清理时须同步移除全部 `Range`、`CSS.highlights` 注册项、`.cgqa-highlight-chip-layer` 及滚动/缩放监听。
 
 ## 6. 捕获与渲染规则
 
@@ -123,7 +126,7 @@
 
 ### 8.1 自动化回归脚本（仅开发期使用）
 
-`tools/` 下包含 4 个基于 Node + 外部 Playwright 的浏览器受控回归测试（不向扩展增加依赖），支持以下环境变量：
+`tools/` 下包含 6 个基于 Node + 外部 Playwright 的浏览器受控回归测试（不向扩展增加依赖），支持以下环境变量：
 
 - `CGQA_PLAYWRIGHT_MODULE`：已有 Playwright 模块路径（默认 `"playwright"`）。
 - `CGQA_BROWSER_PATH`：可选的本机 Chromium/Chrome/Edge 可执行文件路径（未设置时使用 Playwright 默认浏览器）。
@@ -137,14 +140,18 @@ node tools/chatgpt-dom-regression.cjs
 node tools/chatgpt-code-block-regression.cjs
 node tools/chatgpt-rich-capture-regression.cjs
 node tools/rich-rendering-regression.cjs
+node tools/quote-highlights-regression.cjs
+node tools/sidepanel-regression.cjs
 ```
 
 | 脚本 | 验证重点 |
 | --- | --- |
-| `tools/chatgpt-dom-regression.cjs` | ChatGPT 新/旧消息边界、DIL/`MarkdownRoot-*` 选区与正文解析、隐藏旧工作区排除、选区工具栏附着、图片/流式/刷新/上下文失效等核心回归。 |
+| `tools/chatgpt-dom-regression.cjs` | ChatGPT 新/旧消息边界、DIL/`MarkdownRoot-*` 选区与正文解析、隐藏旧工作区排除、选区工具栏附着、非侵入式高亮运行时生命周期、图片/流式/刷新/上下文失效等核心回归。 |
 | `tools/chatgpt-code-block-regression.cjs` | 原生 `pre`、块级 `code`、CodeMirror/DIL 行容器、带工具栏的未识别外壳代码块捕获与空行/缩进/Tab 保留及块级引用栏边界。 |
 | `tools/chatgpt-rich-capture-regression.cjs` | 普通 `details/summary` 与显式思考边界区分、可点击内容卡片、网页引用芯片、纯媒体/SVG/Canvas/MathML 捕获及控件排除。 |
 | `tools/rich-rendering-regression.cjs` | `src/sanitize.js` 白名单消毒、恶意脚本/危险协议/SVG 外部引用拦截、流式 Markdown 渲染以及侧栏与管理页富内容排版。 |
+| `tools/quote-highlights-regression.cjs` | ChatGPT DIL / Gemini / DeepSeek（含完整公式只读高亮）零 DOM 侵入高亮、5 套主题浅/深色 `::highlight(...)` 对比度与重叠分层、点击命中与拖拽/多击防误触、滚动裁剪清理及 `CSS.highlights` 缺失时的优雅降级。 |
+| `tools/sidepanel-regression.cjs` | 弹窗与悬浮球快捷设置面板模式切换持久化、同步用户手势 `chrome.sidePanel.open({ tabId })` 及失败降级、嵌入式 `sidepanel.html` 全流程（草稿/隐藏提问/流式富内容/停止/刷新/重生成/回复风格/删除/拒绝发送草稿保留/深色同步）、多标签页严格隔离与非支持/禁用页面空态，以及关闭侧边栏释放输入框隐藏与滚动锁。 |
 
 ### 8.2 只读 DevTools 诊断探针
 
@@ -169,8 +176,10 @@ node tools/rich-rendering-regression.cjs
 - 宿主保留的隐藏旧工作区不得提供消息、锚点匹配、输入框、滚动容器或生成控件；当前活跃工作区中被插件隐藏的回复仍可捕获，被隐藏的活跃输入框仍可提交。
 - 已连接但透明、被裁剪、离屏或不可交互的 ChatGPT 原生选区工具栏不得抑制悬浮按钮；选区清理须取消有界附着重试并撤回对工具栏的样式修改。
 - 未发送即关闭草稿面板时草稿标记消失；发送首条问题后草稿标记保留、晋升为正式标记并更新芯片计数；刷新页面后持久化标记保守恢复且无重复芯片。
-- 划选整行或列表项时，芯片位于选中文本之后且不被文本高亮包裹；行内代码（如 `<code>mypipe 数组长度太短</code>`）渲染为普通高亮加芯片，而 `pre` 块级代码保持保守策略（块级引用栏）。
-- 删除线程时，对应文本标记与兄弟芯片同步移除。
+- 划选整行或列表项时，在支持 `CSS.highlights` 的环境中零 DOM 侵入渲染高亮（不拆分文本节点、不向宿主正文插入 `.cgqa-quote-mark`）并通过顶层 `.cgqa-highlight-chip-layer` 渲染可点击且随滚动自动裁剪的 `提问 N` 芯片；重叠选区通过 `cgqa-quote-overlap` 分层高亮并在点击重叠处展示线程选择菜单；在已有高亮内拖拽划选/复制文本或多击不得误打开原线程；行内代码使用非侵入高亮，代码块/表格保持块级引用栏；DeepSeek 完整公式选区在支持 `CSS.highlights` 时启用只读高亮（不修改 `.katex` DOM）；不支持 `CSS.highlights` 时优雅降级为传统 DOM 包装且芯片位于最外层 `.cgqa-quote-mark` 之后的兄弟节点。
+- 5 套主题色在浅色与深色宿主页面（含 `html.dark` 与 `body.dark`）下均为 `::highlight(cgqa-quote*)` 提供可区分且高对比度的高亮配色；草稿放弃、删除线程、会话切换、扩展上下文失效及 `destroy()` 均彻底清空 `CSS.highlights` 注册项与芯片层。
+- 删除线程时，对应文本标记与兄弟芯片同步移除，且已隐藏的主对话临时提示词保持隐藏不被暴露。
+- Gemini 与 DeepSeek 刷新后从代码块/表格/公式第 0 字符开始的引用可正确恢复，ChatGPT 分段索引偏移时回退扫描同回合其余正文分段；Gemini 多账号路径 `/u/<n>/app/*` 正常激活。
 
 ### 9.2 代码块与纯文本图谱
 
@@ -194,7 +203,11 @@ node tools/rich-rendering-regression.cjs
 - Provider 仍报告生成中但正文停顿超过 6 秒后再追加新区域时，面板维持生成态、捕获新增区域，并在生成结束且内容稳定后落盘保存；手动停止仍保存部分回答并释放定时器与观察器。
 - 发送追问时可自动滚动到底部一次，但流式输出期间不得持续强行下拉，允许用户自由滚动查看上方内容。
 - 生成期间发送按钮显示方形停止图标，内容溢出时生成中显示省略圆点、完成后显示向下箭头；点击方形停止按钮可中止宿主回复并保存部分回答，不遗留生成中状态。
-- 点击助手回复的环形箭头重新抓取当前页面对应回复；点击星形按钮基于前一条用户问题重新生成该回复。
+- 点击助手回复的环形箭头重新抓取当前页面对应回复（按保存正文反查兜底时严禁劫持并隐藏前一条为普通用户消息的正常主对话回复）；点击星形按钮基于前一条用户问题重新生成指定消息（非末条重生成不得覆盖或错绑至末条消息）。
+- 空白新会话页（`/app`、`/c`、`/g/<slug>`）首次隐藏提问后宿主分配会话 ID 时，原地晋升会话 ID 并迁移存储记录，不中止捕获也不关闭面板。
+- 视口滚动容器回退（`document.scrollingElement`/`<html>`）、提交时的合成点击、操作悬浮球/浮层/遮罩以及后台标签页恢复均不得破坏滚动锁；回复完成后若面板仍打开继续维持滚动锁定。
+- 三端停止按钮检测排除所有插件 UI（含 `.cgqa-dock-menu`）与非生成控件，单次点击停止并过滤 `正在思考` 瞬态文案；思考控件与原生生成控件使用独立隐藏类互不覆盖；输入遮罩遵守 `[hidden]` 且离屏隐藏。
+- 插件发送到主对话的临时提问与回复采用 CSS 隐藏（`.cgqa-main-turn-hidden`）而非自动移除 DOM，确保关闭面板、切换线程、发送后续追问或刷新页面/更新扩展后，点击任意历史回复的「重新获取」仍可用最新解析逻辑重新抓取；若当前页面 DOM 中确实未找到对应原生回复，须明确提示未找到原始回复而非误导为无更新内容。
 - 捕获结果不得包含插件芯片、隐藏提示词或追踪 token。
 
 ### 9.5 悬浮面板、引用预览与悬浮球浮层
@@ -208,6 +221,13 @@ node tools/rich-rendering-regression.cjs
 
 ### 9.6 存储索引、管理页与全局设置
 
-- 保存或删除线程时同步更新管理页依赖的存储会话索引（`cgqa:index:v3`）。
+- 保存或删除线程时同步更新管理页依赖的存储会话索引（`cgqa:index:v3`）；存储写操作串行化，避免并发设置丢更新与流式保存复活已删线程；管理页在空索引时不得重复写入触发死循环，快速切换会话具备异步过期校验。
 - 管理页仅读取结构化存储数据，不得通过扫描宿主网页 DOM 重建提问历史。
 - 切换侧栏回复风格全局持久化，仅作用于后续生成的提示词，不改动已有线程历史。
+
+### 9.7 浏览器原生侧边栏模式（`sidePanel`）与多标签隔离
+
+- 弹窗（`popup.html`）与悬浮球右键快捷设置均提供「面板模式」切换项（`页内悬浮窗` / `浏览器侧边栏`），持久化到 `cgqa:settings:v1`（默认 `floating` 保持向后兼容）。
+- 侧边栏模式下，划选提问、点击高亮/芯片、悬浮球快捷设置或弹窗切换均在同步用户手势内触发 `chrome.sidePanel.open({ tabId })`；若浏览器拒绝自动打开，须优雅回退到页内悬浮窗并给出提示，不阻塞用户。
+- 浏览器侧边栏复用 `CGQASidebar` 嵌入式模式、`src/theme.css`、`src/styles.css` 与 `src/sanitize.js`，完整支持线程列表、新建草稿、隐藏提问、流式增量富内容/代码块/网页引用渲染、停止生成、重新获取（含图片预览选择）、重新生成、删除线程、回复风格切换、宿主深浅色同步，以及发送被主对话忙碌拒绝时恢复输入框并保留用户已输入草稿。
+- 多标签页按 `tabId` 严格隔离，切换标签页时丢弃旧标签页滞后事件，原标签页释放主输入框隐藏与页面滚动锁；切换到非支持站点、非会话路由或已关闭站点时展示清晰空态引导且无任何控制台报错；关闭侧边栏时同步丢弃未发送草稿并释放主输入框隐藏与页面滚动锁。

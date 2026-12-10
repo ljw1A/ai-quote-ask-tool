@@ -30,7 +30,7 @@ Clicking the extension icon opens a small popup:
 
 The popup opens the standalone local management page. It does not toggle the in-page panel.
 It also provides per-provider switches for ChatGPT, Gemini, and DeepSeek. A provider only activates on its supported pages when its switch is enabled. DeepSeek is marked as beta because its page DOM is less stable around formulas.
-The popup also includes `整理当前页面`, which asks the active supported tab to retry quote mark restoration and hide/unload plugin-generated temporary main-chat messages. The question-mark icon next to it explains the command in-place.
+The popup also includes `整理当前页面`, which asks the active supported tab to retry quote mark restoration and hide plugin-generated temporary main-chat messages. The question-mark icon next to it explains the command in-place.
 Compatibility options can keep provider-native messages visible during sending, or keep them visible only while generating and hide them automatically a few seconds after the sidebar captures the completed reply.
 
 ## Core Features
@@ -71,7 +71,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 - The native page composer is visually hidden while a panel is open, so the user naturally works through the panel.
 - Hidden quick-ask panels use the same send, capture, and temporary main-chat hiding flow without creating quote marks.
 - During a panel-sent response, a shared input blocker prevents accidental typing into the provider composer.
-- A compatibility option can keep the provider-native generated message visible during generation and hide or unload it automatically after capture completes.
+- A compatibility option can keep the provider-native generated message visible during generation and hide it automatically after capture completes.
 - Opening a follow-up panel locks the current page scroll position. Closing an unsent panel unlocks it; sent follow-ups keep the lock until response capture finishes.
 - The panel input is fixed-size, auto-wraps text, and scrolls after its maximum height.
 - Assistant messages render sanitized HTML when the provider's page DOM exposes Markdown-derived HTML.
@@ -90,8 +90,7 @@ Compatibility options can keep provider-native messages visible during sending, 
 - While the provider is generating, the sidebar mirrors the current assistant DOM response as a streaming runtime preview.
 - Streaming progress is checkpointed while the reply remains generating. The completed reply is saved after generation ends and the content settles.
 - Plugin-generated main-chat prompts and model replies are hidden from the main page while the quote thread exists.
-- The latest active thread reply is kept hidden, not unloaded, while the panel is open so the refresh button can re-read it from the page DOM.
-- When the panel is closed after a reply has been captured, hidden main-chat DOM can be unloaded to reduce page cost.
+- Plugin-generated main-chat prompts and model replies stay CSS-hidden (rather than removed from the DOM) after panel close, thread switching, or page reload so the refresh button can re-read any historical reply as long as the provider page keeps it mounted.
 - If a reply is still pending, the latest hidden DOM is kept until capture completes.
 - The manual refresh button re-extracts the corresponding assistant reply from the provider page DOM and updates the saved sidebar message when newer or fuller content is available.
 - The refresh button does not resend the question.
@@ -229,5 +228,5 @@ Provider-specific DOM behavior should stay inside `src/providers/*-dom.js`. Shar
 - DeepSeek formula marking is disabled entirely. Complete formulas can still be quoted and asked about, but no visible mark is rendered on the provider page.
 - ChatGPT and Gemini code blocks/tables are referenced by a bar before the block rather than by inline text marks, so selecting exact code/table text is preserved in storage but the visible page marker is block-level.
 - DeepSeek code blocks/tables follow the same block reference strategy; formula selections are stored without a page marker.
-- Already-unloaded hidden main-chat DOM cannot be manually refreshed until the provider page re-renders it, for example after a page refresh.
+- Historical hidden main-chat turns that have been virtualized or unmounted by the provider page itself cannot be manually refreshed until the provider page re-renders them (for example, after scrolling them back into view or refreshing the page).
 - If a saved quote cannot be matched safely after provider DOM changes, the extension keeps the saved thread but does not force-render an unsafe mark.
