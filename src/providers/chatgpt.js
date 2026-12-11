@@ -64,6 +64,7 @@
       updateMarkChip: CGQAChatGPTDom.updateMarkChip,
       getAllTurnRecords: CGQAChatGPTDom.getAllTurnRecords,
       getAssistantMessageRecords: CGQAChatGPTDom.getAssistantMessageRecords,
+      getAssistantTurnBySignature: CGQAChatGPTDom.getAssistantTurnBySignature,
       syncHiddenMainTurns: CGQAChatGPTDom.syncHiddenMainTurns,
       hideAddedPluginTurns: CGQAChatGPTDom.hideAddedPluginTurns,
       setMainComposerHidden: CGQAChatGPTDom.setMainComposerHidden,

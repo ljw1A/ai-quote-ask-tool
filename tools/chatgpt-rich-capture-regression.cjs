@@ -2101,6 +2101,106 @@ async function run() {
     assert.equal(remoteControlCase.obsStoppedCleanly, true, "observeInteractiveWidgetMutations cleanup must disconnect observer");
     assert.equal(remoteControlCase.hiddenTurnCleanedUp, true, "offscreen measure host class must be cleaned up after interactions");
     console.log("PASS learning_block remote control extraction, button/radio/play/pause, async 90ms step/observer helpers, and 3-tier slider driver on hidden turn");
+
+    // Verify codex-web Spotlight inside a scrolled main.thread-scroll-container + hidden shell +
+    // will-change/translate ancestors preserves scrollTop (zero overflow:visible reset), remains
+    // centered & clickable, and auto-closes cleanly if the virtualizer unmounts the turn.
+    const codexSpotlightCase = await page.evaluate(async () => {
+      document.querySelector("#fixture").innerHTML = `
+        <div id="app-shell-row" style="position:relative;isolation:isolate;height:520px;width:520px;">
+          <main id="codex-scroller" class="thread-scroll-container" style="height:520px;width:520px;overflow-y:auto;overflow-x:hidden;position:relative;">
+            <div id="codex-track" class="relative shrink-0" style="height:1850px;">
+              <div id="codex-win" class="flex flex-col" style="display:flex;flex-direction:column;">
+                <div style="height:1800px;contain:size;overflow-y:clip;">
+                  <div data-turn-key="vis-0" style="height:1800px;background:#f8fafc;">Top visible turn</div>
+                </div>
+                <div id="codex-hidden-shell" data-cgqa-hidden-turn-shell="true" style="height:1.33333px;margin-top:12px;contain:size;overflow-y:clip;">
+                  <div data-turn-key="hid-merge">
+                    <div id="codex-willchange-wrap" style="will-change:transform;translate:0px 0px;">
+                      <div id="codex-merge-turn" class="cgqa-main-turn-hidden" data-cgqa-hidden-turn="true" data-chatgpt-search-message-ids="merge-a1">
+                        <div data-chatgpt-selection-message-id="merge-a1">
+                          <div data-client-defined-widget="learning_block" style="container-type:inline-size;">
+                            <div id="codex-merge-widget" data-learning-block="true" data-conversation-learning-type="MERGE_SORT" style="background:#fff;padding:16px;min-height:240px;">
+                              <div class="learning-block-wide-playback"><div role="img" aria-label="Merge sort">Merge Sort Stage</div></div>
+                              <div class="control-panel"><button id="codex-merge-btn" type="button">Shuffle and restart</button></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>`;
+
+      const scroller = document.getElementById("codex-scroller");
+      const turn = document.getElementById("codex-merge-turn");
+      const widget = document.getElementById("codex-merge-widget");
+      const btn = document.getElementById("codex-merge-btn");
+      scroller.scrollTop = 1200;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const scrollBefore = scroller.scrollTop;
+      let scrollEventsDuringOpen = 0;
+      scroller.addEventListener("scroll", () => { scrollEventsDuringOpen += 1; });
+
+      const openRes = CGQAChatGPTDom.openInteractiveWidget(turn, { widgetIndex: 0, widgetType: "MERGE_SORT" });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const scrollDuring = scroller.scrollTop;
+      const overflowYDuring = getComputedStyle(scroller).overflowY;
+      const scrollerUntouched = !scroller.classList.contains("cgqa-widget-spotlight-uncontain");
+      const rect = widget.getBoundingClientRect();
+      const centered = Math.abs((rect.left + rect.width / 2) - window.innerWidth / 2) < 4
+        && Math.abs((rect.top + rect.height / 2) - window.innerHeight / 2) < 4;
+      const centerHit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+      const clickableAtCenter = Boolean(centerHit && (centerHit === widget || widget.contains(centerHit)));
+      let buttonClicks = 0;
+      btn.addEventListener("click", () => { buttonClicks += 1; });
+      btn.click();
+
+      // Clicking outside on the dim backdrop closes Spotlight cleanly and preserves scrollTop
+      document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+      const closedOnBackdropClick = !document.querySelector(".cgqa-widget-spotlight-bar")
+        && !document.documentElement.classList.contains("cgqa-widget-spotlight-open")
+        && scroller.scrollTop === scrollBefore;
+
+      // Re-open and simulate virtualizer unmounting the hidden shell while Spotlight is open -> must auto-close cleanly!
+      CGQAChatGPTDom.openInteractiveWidget(turn, { widgetIndex: 0, widgetType: "MERGE_SORT" });
+      document.getElementById("codex-hidden-shell").remove();
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const autoClosedOnUnmount = !document.querySelector(".cgqa-widget-spotlight-bar")
+        && !document.documentElement.classList.contains("cgqa-widget-spotlight-open")
+        && !document.getElementById("app-shell-row").classList.contains("cgqa-widget-spotlight-elevated");
+
+      return {
+        ok: Boolean(openRes && openRes.ok),
+        scrollPreserved: scrollBefore > 1000 && scrollDuring === scrollBefore,
+        scrollEventsDuringOpen,
+        overflowYDuring,
+        scrollerUntouched,
+        centered,
+        clickableAtCenter,
+        buttonClicks,
+        closedOnBackdropClick,
+        autoClosedOnUnmount
+      };
+    });
+
+    assert.deepEqual(codexSpotlightCase, {
+      ok: true,
+      scrollPreserved: true,
+      scrollEventsDuringOpen: 0,
+      overflowYDuring: "auto",
+      scrollerUntouched: true,
+      centered: true,
+      clickableAtCenter: true,
+      buttonClicks: 1,
+      closedOnBackdropClick: true,
+      autoClosedOnUnmount: true
+    }, "codex-web Spotlight must preserve scroller overflow/scrollTop, neutralize will-change/translate ancestors, stay centered/clickable, close on backdrop click, and auto-close if virtualizer unmounts the turn");
+    console.log("PASS codex-web Spotlight: preserved scroller scrollTop, neutralized will-change/translate, centered clickable widget, and auto-cleanup on unmount");
   } finally {
     await browser.close();
   }

@@ -5414,30 +5414,64 @@
     closeInteractiveWidgetSpotlight();
 
     const widget = matched.block;
-    const isHiddenTurn = isPluginHiddenTurn(turn);
+    const spotlightTurn = findPluginHiddenTurn(turn) || turn;
+    const isHiddenTurn = isPluginHiddenTurn(spotlightTurn);
+    clearOffscreenMeasureHost(spotlightTurn);
+    if (spotlightTurn !== turn) {
+      clearOffscreenMeasureHost(turn);
+    }
+
+    // Activate spotlight turn visibility before scanning ancestors so any
+    // [data-cgqa-hidden-turn-shell="true"] flips to display:contents and
+    // descendants expose live computed styles.
+    spotlightTurn.classList.add(WIDGET_SPOTLIGHT_TURN_CLASS);
+
     const elevatedAncestors = [];
     for (let anc = widget.parentElement; anc && anc !== document.body && anc !== document.documentElement; anc = anc.parentElement) {
       const cs = getComputedStyle(anc);
-      const isOutsideTurn = anc !== turn && !turn.contains(anc);
-      const hasStackingContext = cs.isolation === "isolate" || cs.zIndex !== "auto" || cs.opacity !== "1"
-        || cs.transform !== "none" || cs.filter !== "none" || cs.backdropFilter !== "none"
-        || (cs.contain && cs.contain !== "none");
-      const hasContainmentOrClip = (cs.contain && cs.contain !== "none")
+      if (cs.display === "contents") {
+        continue;
+      }
+      const isOutsideTurn = anc !== spotlightTurn && !spotlightTurn.contains(anc);
+      const hasFixedTrappingContain = /(?:layout|paint|strict|content)/i.test(cs.contain || "");
+      const hasIndividualTransform = Boolean(
+        (cs.translate && cs.translate !== "none")
+        || (cs.rotate && cs.rotate !== "none")
+        || (cs.scale && cs.scale !== "none")
+      );
+      const hasFixedTrappingWillChange = /(?:transform|translate|rotate|scale|filter|backdrop-filter|perspective|contain|clip-path)/i.test(cs.willChange || "");
+      const hasStackingContext = cs.isolation === "isolate"
+        || cs.zIndex !== "auto"
+        || cs.opacity !== "1"
+        || cs.transform !== "none"
+        || hasIndividualTransform
+        || cs.filter !== "none"
+        || cs.backdropFilter !== "none"
+        || hasFixedTrappingContain
+        || hasFixedTrappingWillChange
+        || (cs.mixBlendMode && cs.mixBlendMode !== "normal")
+        || (cs.maskImage && cs.maskImage !== "none");
+      // Never override overflow on scroll containers (e.g. main/.thread-scroll-container):
+      // overflow:hidden/auto/clip never clips viewport-fixed descendants once fixed-trapping
+      // containment/transforms/clip-path are neutralized, whereas overflow:visible resets
+      // scrollTop to 0 and makes virtualizers unmount the spotlighted turn.
+      const hasContainmentOrClip = hasFixedTrappingContain
         || Boolean(cs.contentVisibility && cs.contentVisibility !== "visible")
-        || /(?:hidden|clip)/.test(`${cs.overflow || ""} ${cs.overflowX || ""} ${cs.overflowY || ""}`)
         || (cs.clipPath && cs.clipPath !== "none");
       const hasIdentityTransform = cs.transform === "matrix(1, 0, 0, 1, 0, 0)"
         || cs.transform === "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)";
       const needsUntransform = Boolean(
         (cs.transform !== "none" && (!isOutsideTurn || isHiddenTurn || hasIdentityTransform))
+        || hasIndividualTransform
         || cs.filter !== "none"
         || cs.backdropFilter !== "none"
         || (cs.perspective && cs.perspective !== "none")
+        || hasFixedTrappingWillChange
       );
-      const addedElevated = isOutsideTurn && hasStackingContext;
+      const addedElevated = hasStackingContext && !(anc === spotlightTurn && isHiddenTurn);
       const addedRel = addedElevated && cs.position === "static";
-      const addedUncontain = anc !== turn && hasContainmentOrClip;
-      const addedUntransform = anc !== turn && needsUntransform;
+      const addedUncontain = hasContainmentOrClip;
+      const addedUntransform = needsUntransform;
       if (addedElevated || addedUncontain || addedUntransform) {
         if (addedElevated) {
           anc.classList.add(WIDGET_SPOTLIGHT_ELEVATED_CLASS);
@@ -5455,17 +5489,21 @@
       }
     }
 
-    clearOffscreenMeasureHost(turn);
-    turn.classList.add(WIDGET_SPOTLIGHT_TURN_CLASS);
-    if (turn.isConnected) {
-      const turnCs = getComputedStyle(turn);
-      if ((turnCs.contain && turnCs.contain !== "none") || (turnCs.contentVisibility && turnCs.contentVisibility !== "visible")) {
-        turn.classList.add(WIDGET_SPOTLIGHT_UNCONTAIN_CLASS);
-        elevatedAncestors.push({ element: turn, addedElevated: false, addedRel: false, addedUncontain: true, addedUntransform: false });
-      }
-    }
     widget.classList.add(WIDGET_SPOTLIGHT_TARGET_CLASS);
     document.documentElement.classList.add(WIDGET_SPOTLIGHT_OPEN_CLASS);
+
+    if (!widget.isConnected || getComputedStyle(widget).display === "none") {
+      activeWidgetSpotlight = {
+        turn: spotlightTurn,
+        widget,
+        bar: null,
+        elevatedAncestors,
+        onClose: null,
+        cleanups: []
+      };
+      closeInteractiveWidgetSpotlight();
+      return { ok: false, reason: "widget-hidden" };
+    }
 
     const learningType = inferLearningBlockType(matched.shell, widget) || String(widgetInfo.widgetType || "").trim();
     const label = formatLearningBlockLabel(learningType);
@@ -5528,9 +5566,16 @@
       if (!activeWidgetSpotlight) {
         return;
       }
+      if (!widget.isConnected || !spotlightTurn.isConnected) {
+        closeInteractiveWidgetSpotlight();
+        return;
+      }
       const target = event.target;
+      const path = typeof event.composedPath === "function" ? event.composedPath() : [];
       if ((target && widget.contains(target))
         || (target && bar.contains(target))
+        || path.includes(widget)
+        || path.includes(bar)
         || (target && target.closest && target.closest("[data-radix-popper-content-wrapper], [role='listbox'], [role='menu']") && !target.closest(".cgqa-root"))) {
         return;
       }
@@ -5548,16 +5593,42 @@
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
 
+    const cleanups = [
+      () => document.removeEventListener("pointerdown", onPointerDown, true),
+      () => document.removeEventListener("keydown", onKeyDown, true)
+    ];
+
+    // Guard against React/virtualizer unmounting the spotlighted turn or widget
+    // while Spotlight is open so elevated classes and input listeners never strand the page.
+    if (typeof MutationObserver === "function") {
+      const watchRoots = uniqueElements([
+        widget.parentElement,
+        spotlightTurn.parentElement,
+        getExchangeShellForTurn(spotlightTurn)?.parentElement || null
+      ].filter((node) => node && node.isConnected && node !== document.body && node !== document.documentElement));
+      if (watchRoots.length) {
+        const detachObserver = new MutationObserver(() => {
+          if (!activeWidgetSpotlight) {
+            return;
+          }
+          if (!widget.isConnected || !spotlightTurn.isConnected) {
+            closeInteractiveWidgetSpotlight();
+          }
+        });
+        watchRoots.forEach((root) => {
+          detachObserver.observe(root, { childList: true });
+        });
+        cleanups.push(() => detachObserver.disconnect());
+      }
+    }
+
     activeWidgetSpotlight = {
-      turn,
+      turn: spotlightTurn,
       widget,
       bar,
       elevatedAncestors,
       onClose: options.onClose,
-      cleanups: [
-        () => document.removeEventListener("pointerdown", onPointerDown, true),
-        () => document.removeEventListener("keydown", onKeyDown, true)
-      ]
+      cleanups
     };
     return { ok: true, label, learningType };
   }
@@ -8669,6 +8740,7 @@
     updateMarkChip,
     getAllTurnRecords,
     getAssistantMessageRecords,
+    getAssistantTurnBySignature,
     syncHiddenMainTurns,
     hideAddedPluginTurns,
     setMainComposerHidden,

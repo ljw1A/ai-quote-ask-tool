@@ -2791,15 +2791,18 @@
 .cgqa-widget-spotlight-uncontain {
   contain: none !important;
   content-visibility: visible !important;
-  overflow: visible !important;
   clip-path: none !important;
 }
 
 .cgqa-widget-spotlight-untransform {
   transform: none !important;
+  translate: none !important;
+  rotate: none !important;
+  scale: none !important;
   filter: none !important;
   backdrop-filter: none !important;
   perspective: none !important;
+  will-change: auto !important;
 }
 
 :is(.cgqa-main-turn-hidden, [data-cgqa-hidden-turn="true"]).cgqa-widget-spotlight-turn {
@@ -2814,6 +2817,16 @@
   z-index: 2147483646 !important;
 }
 
+.cgqa-widget-spotlight-turn::before {
+  content: "" !important;
+  position: fixed !important;
+  inset: 0 !important;
+  background: rgba(15, 23, 42, 0.54) !important;
+  z-index: 2147483646 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
 .cgqa-widget-spotlight-target {
   position: fixed !important;
   left: 50% !important;
@@ -2825,8 +2838,12 @@
   z-index: 2147483646 !important;
   visibility: visible !important;
   pointer-events: auto !important;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34), 0 0 0 100vmax rgba(15, 23, 42, 0.54) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34) !important;
   border-radius: 28px !important;
+}
+
+html.cgqa-widget-spotlight-open [data-radix-popper-content-wrapper]:not(.cgqa-root *) {
+  z-index: 2147483647 !important;
 }
 
 .cgqa-widget-spotlight-bar {

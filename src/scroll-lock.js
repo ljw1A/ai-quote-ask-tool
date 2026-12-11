@@ -14,7 +14,9 @@
     ".cgqa-selection-attached-button",
     ".cgqa-provider-input-blocker",
     ".cgqa-highlight-chip-layer",
-    ".cgqa-toast"
+    ".cgqa-toast",
+    ".cgqa-widget-spotlight-target",
+    ".cgqa-widget-spotlight-bar"
   ].join(", ");
   const SCROLL_KEYS = new Set([
     "ArrowDown",

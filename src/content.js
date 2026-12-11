@@ -4520,6 +4520,111 @@
     stream.timerId = setInterval(sampleNativeFrame, WIDGET_STREAM_HEARTBEAT_MS);
   }
 
+  function getTurnDirectSignature(turn) {
+    if (!turn || !provider) {
+      return "";
+    }
+    const messageId = typeof provider.getMessageId === "function" ? provider.getMessageId(turn) : "";
+    if (messageId) {
+      return `message:${messageId}`;
+    }
+    const turnId = typeof provider.getTurnId === "function" ? provider.getTurnId(turn) : "";
+    return turnId ? `turn:${turnId}` : "";
+  }
+
+  function resolveAssistantTurnForWidget(thread, message, messageIndex) {
+    const item = getMainChatItemForAssistantMessage(thread, messageIndex);
+    const knownSignature = (item && /^(message|turn):.+/.test(item.assistantSignature || "") && item.assistantSignature)
+      || resolvedAssistantSignatures.get(message)
+      || "";
+
+    // 1. Reuse cached live DOM turn (O(1), zero HTML/SVG extraction).
+    const cachedTurn = state.widgetMessageTurns.get(message);
+    if (cachedTurn && cachedTurn.isConnected) {
+      return {
+        turn: cachedTurn,
+        sourceSignature: knownSignature || getTurnDirectSignature(cachedTurn),
+        item
+      };
+    }
+
+    // 2. Direct signature lookup without building HTML/SVG snapshots for every turn.
+    if (knownSignature && provider && typeof provider.getAssistantTurnBySignature === "function") {
+      const turnBySig = provider.getAssistantTurnBySignature(knownSignature, null);
+      if (turnBySig && turnBySig.isConnected) {
+        state.widgetMessageTurns.set(message, turnBySig);
+        return {
+          turn: turnBySig,
+          sourceSignature: knownSignature,
+          item
+        };
+      }
+    }
+
+    // 3. Lightweight prompt-token / nativePromptSignature turn scan (no HTML/SVG extraction).
+    if (item && (item.promptToken || item.nativePromptSignature) && provider && typeof provider.getAllTurnRecords === "function") {
+      const turnRecords = provider.getAllTurnRecords(null);
+      let promptIndex = item.promptToken ? findLastPromptUserRecordIndex(turnRecords, item.promptToken) : -1;
+      if (promptIndex < 0 && /^(message|turn):.+/.test(item.nativePromptSignature || "")) {
+        promptIndex = turnRecords.findIndex((rec) => rec.role === "user" && getAssistantRecordSignature(rec) === item.nativePromptSignature);
+      }
+      if (promptIndex >= 0) {
+        const promptSig = getAssistantRecordSignature(turnRecords[promptIndex]);
+        if (/^(message|turn):.+/.test(promptSig)) {
+          item.nativePromptSignature = promptSig;
+        }
+        const followingAssistants = [];
+        for (let i = promptIndex + 1; i < turnRecords.length; i += 1) {
+          if (turnRecords[i].role === "user") {
+            break;
+          }
+          if (turnRecords[i].role === "assistant" && turnRecords[i].turn && turnRecords[i].turn.isConnected) {
+            followingAssistants.push(turnRecords[i]);
+          }
+        }
+        if (followingAssistants.length === 1) {
+          const matchedRecord = followingAssistants[0];
+          rememberMainChatAssistantRecord(item, matchedRecord);
+          rememberMessageAssistantSignature(message, matchedRecord);
+          state.widgetMessageTurns.set(message, matchedRecord.turn);
+          return {
+            turn: matchedRecord.turn,
+            sourceSignature: getAssistantRecordSignature(matchedRecord),
+            item
+          };
+        }
+      }
+    }
+
+    // 4. Conservative fallback for legacy threads without mainChatItems / confirmed signature,
+    //    restricted to interactive-widget turns so prose turns are never re-extracted.
+    const widgetAssistantRecords = getAssistantMessageRecords(null, {
+      mode: "final",
+      onlyInteractiveWidgetTurns: true
+    });
+    const record = (item && resolveMainChatAssistantRecord(thread, item, {
+      mode: "final",
+      assistantRecords: widgetAssistantRecords
+    }))
+      || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
+      || findUniqueRefreshRecordBySavedProse(thread, message, item, {
+        assistantRecords: widgetAssistantRecords
+      });
+    if (!record || !record.turn) {
+      return null;
+    }
+    if (item) {
+      rememberMainChatAssistantRecord(item, record);
+    }
+    rememberMessageAssistantSignature(message, record);
+    state.widgetMessageTurns.set(message, record.turn);
+    return {
+      turn: record.turn,
+      sourceSignature: getAssistantRecordSignature(record),
+      item
+    };
+  }
+
   async function executeInteractAssistantWidget(threadId, messageIndex, widgetInfo = {}, controlAction = {}) {
     if (!canRun()) {
       return { ok: false, reason: "destroyed" };
@@ -4558,25 +4663,13 @@
 
     stopActiveWidgetStream({ persist: false, pauseHost: false, skipWarm: true });
 
-    const cachedTurn = state.widgetMessageTurns.get(message);
-    let targetTurn = cachedTurn && cachedTurn.isConnected ? cachedTurn : null;
-    if (!targetTurn) {
-      const item = getMainChatItemForAssistantMessage(thread, messageIndex);
-      const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
-        || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
-        || findUniqueRefreshRecordBySavedProse(thread, message, item);
-      if (!record || !record.turn) {
-        notifyUser("未在当前主页面找到对应的原始交互演示，请先滚动加载主对话或重新获取。");
-        reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
-        return { ok: false, reason: "missing-turn" };
-      }
-      if (item) {
-        rememberMainChatAssistantRecord(item, record);
-      }
-      rememberMessageAssistantSignature(message, record);
-      targetTurn = record.turn;
-      state.widgetMessageTurns.set(message, targetTurn);
+    const resolved = resolveAssistantTurnForWidget(thread, message, messageIndex);
+    if (!resolved || !resolved.turn) {
+      notifyUser("未在当前主页面找到对应的原始交互演示，请先滚动加载主对话或重新获取。");
+      reconcileInteractiveWidgetFromSaved(thread, message, messageIndex, Number(widgetInfo.widgetIndex) || 0);
+      return { ok: false, reason: "missing-turn" };
     }
+    const targetTurn = resolved.turn;
 
     // Hold warm offscreen measure lease BEFORE invoking host interaction so there is
     // ZERO display:none gap during Play start or across repeated slider/Step interactions.
@@ -4762,27 +4855,23 @@
     stopActiveWidgetStream({ persist: true, pauseHost: false, skipWarm: true });
     releaseActiveWidgetWarmLease();
 
-    const item = getMainChatItemForAssistantMessage(thread, messageIndex);
-    const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
-      || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
-      || findUniqueRefreshRecordBySavedProse(thread, message, item);
-    if (!record || !record.turn) {
+    const resolved = resolveAssistantTurnForWidget(thread, message, messageIndex);
+    if (!resolved || !resolved.turn) {
       notifyUser("未在当前主页面找到对应的原始交互演示，请先滚动加载主对话或重新获取。");
       return { ok: false };
     }
-    if (item) {
-      rememberMainChatAssistantRecord(item, record);
-    }
-    rememberMessageAssistantSignature(message, record);
 
-    const sourceSignature = getAssistantRecordSignature(record);
-    const sourceTurn = record.turn;
-    const result = provider.openInteractiveWidget(record.turn, widgetInfo, {
+    const sourceSignature = resolved.sourceSignature;
+    const sourceTurn = resolved.turn;
+    const result = provider.openInteractiveWidget(sourceTurn, widgetInfo, {
       onSyncSnapshot: async () => {
         await refreshAssistantMessage(threadId, messageIndex, { sourceSignature, sourceTurn });
       }
     });
     if (!result || !result.ok) {
+      if (result && (result.reason === "missing-turn" || result.reason === "missing-widget")) {
+        state.widgetMessageTurns.delete(message);
+      }
       notifyUser("未在该回复中找到可交互的演示组件。");
       return { ok: false };
     }
