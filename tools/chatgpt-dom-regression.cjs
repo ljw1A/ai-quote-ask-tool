@@ -769,12 +769,60 @@ async function checkHiddenTurnDurability(browser) {
           <button type="button" aria-label="朗读"><svg></svg></button>
           <button type="button" aria-label="更多操作"><svg></svg></button>
         </div>
-        <div id="normal-mention-user" data-chatgpt-search-message-ids="normal-u2">
-          <div data-user-message-bubble="true">请问日志里的 CGQA_PROMPT:example 是什么格式？</div>
+        <div data-turn-key="codex-turn-8">
+          <div data-content-search-turn-key="codex-turn-8" id="codex-exchange-outer">
+            <div id="codex-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:09</div>
+            <div class="relative flex flex-col gap-1.5">
+              <div data-talvt-turn-state="complete" class="group flex flex-col">
+                <div data-spacing="activity" id="codex-exchange-activity">
+                  <div class="BQZwFn7g" style="display:contents">
+                    <div id="codex-exchange-user" data-chatgpt-search-message-ids="codex-u8">
+                      <div data-user-message-bubble="true">围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_codex_008\n&lt;/tracking_token&gt;</div>
+                    </div>
+                  </div>
+                  <div id="codex-exchange-thought" class="BQZwFn7g"><button type="button">思考了 33s <svg></svg></button></div>
+                  <div class="BQZwFn7g" style="display:contents">
+                    <div id="codex-exchange-assistant" data-chatgpt-assistant-response="" data-chatgpt-search-message-ids="codex-a8">
+                      <div data-chatgpt-selection-message-id="codex-a8">
+                        <div data-markdown-text-style="assistant-message"><p>codex-web 问答组隐藏回复。</p></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <span class="pointer-events-none block h-0"></span>
+                <div id="codex-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
+                  <button type="button" aria-label="复制"><svg></svg></button>
+                  <button type="button" aria-label="反馈"><svg></svg></button>
+                  <button type="button" aria-label="朗读"><svg></svg></button>
+                  <button type="button" aria-label="分享"><svg></svg></button>
+                  <button type="button" aria-label="更多操作"><svg></svg></button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div id="normal-mention-assistant" data-chatgpt-search-message-ids="normal-a2">
-          <div data-chatgpt-selection-message-id="normal-a2">
-            <div data-markdown-text-style="assistant-message"><p>这是一个普通的示例回答。</p></div>
+        <div data-turn-key="normal-turn-2">
+          <div data-content-search-turn-key="normal-turn-2" id="normal-exchange-outer">
+            <div id="normal-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:15</div>
+            <div class="relative flex flex-col gap-1.5">
+              <div data-talvt-turn-state="complete" class="group flex flex-col">
+                <div data-spacing="activity">
+                  <div id="normal-mention-user" data-chatgpt-search-message-ids="normal-u2">
+                    <div data-user-message-bubble="true">请问日志里的 CGQA_PROMPT:example 是什么格式？</div>
+                  </div>
+                  <div id="normal-mention-assistant" data-chatgpt-search-message-ids="normal-a2">
+                    <div data-chatgpt-selection-message-id="normal-a2">
+                      <div data-markdown-text-style="assistant-message"><p>这是一个普通的示例回答。</p></div>
+                    </div>
+                  </div>
+                </div>
+                <span class="pointer-events-none block h-0"></span>
+                <div id="normal-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
+                  <button type="button" aria-label="复制"><svg></svg></button>
+                  <button type="button" aria-label="反馈"><svg></svg></button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       `);
@@ -795,8 +843,15 @@ async function checkHiddenTurnDurability(browser) {
         flatThoughtDisplay: displayOf("#flat-thought-before-assistant"),
         flatAssistantDisplay: displayOf("#flat-assistant-turn"),
         flatActionDisplay: displayOf("#flat-icon-action-bar"),
+        codexExchangeTimestampDisplay: displayOf("#codex-exchange-timestamp"),
+        codexExchangeUserDisplay: displayOf("#codex-exchange-user"),
+        codexExchangeThoughtDisplay: displayOf("#codex-exchange-thought"),
+        codexExchangeAssistantDisplay: displayOf("#codex-exchange-assistant"),
+        codexExchangeTurnActionsDisplay: displayOf("#codex-exchange-turn-actions"),
+        normalTimestampDisplay: displayOf("#normal-exchange-timestamp"),
         normalUserDisplay: displayOf("#normal-mention-user"),
-        normalAssistantDisplay: displayOf("#normal-mention-assistant")
+        normalAssistantDisplay: displayOf("#normal-mention-assistant"),
+        normalTurnActionsDisplay: displayOf("#normal-exchange-turn-actions")
       };
     });
     assert.deepEqual(afterInitialHide, {
@@ -809,9 +864,16 @@ async function checkHiddenTurnDurability(browser) {
       flatThoughtDisplay: "none",
       flatAssistantDisplay: "none",
       flatActionDisplay: "none",
+      codexExchangeTimestampDisplay: "none",
+      codexExchangeUserDisplay: "none",
+      codexExchangeThoughtDisplay: "none",
+      codexExchangeAssistantDisplay: "none",
+      codexExchangeTurnActionsDisplay: "none",
+      normalTimestampDisplay: "block",
       normalUserDisplay: "block",
-      normalAssistantDisplay: "block"
-    }, "untracked plugin turns and codex-web wrapped/flat sibling chrome hide cleanly while timestamps and normal mentions stay visible");
+      normalAssistantDisplay: "block",
+      normalTurnActionsDisplay: "block"
+    }, "untracked plugin turns, codex-web exchange timestamps, and sentinel-separated turn-action-controls hide cleanly while normal turns, timestamps and action bars stay visible");
 
     // 2. React className reconciliation wipe must not unhide the turn or its sibling chrome,
     //    and hidden turns must remain discoverable in active page branch for refresh/widgets.
@@ -947,6 +1009,7 @@ async function checkHiddenTurnDurability(browser) {
       // Remove CGQA_PROMPT-bearing turns so page has only normal turns, verify untracked fast path does 0 turn scans.
       document.querySelector("#deleted-user-turn")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#flat-user-turn")?.closest(".BQZwFn7g")?.remove();
+      document.querySelector("#codex-exchange-user")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#virtualized-user-turn")?.remove();
       document.querySelector("#collapsed-user-turn")?.remove();
       document.querySelector("#fast-scroll-u7")?.remove();
@@ -965,6 +1028,8 @@ async function checkHiddenTurnDurability(browser) {
       deletedActionDisplay: getComputedStyle(document.querySelector("#deleted-action-row")).display,
       flatThoughtDisplay: getComputedStyle(document.querySelector("#flat-thought-before-assistant")).display,
       flatActionDisplay: getComputedStyle(document.querySelector("#flat-icon-action-bar")).display,
+      codexExchangeTimestampDisplay: getComputedStyle(document.querySelector("#codex-exchange-timestamp")).display,
+      codexExchangeTurnActionsDisplay: getComputedStyle(document.querySelector("#codex-exchange-turn-actions")).display,
       deletedAssistantDisplay: getComputedStyle(document.querySelector("#deleted-assistant-turn")).display,
       deletedAssistantAttr: document.querySelector("#deleted-assistant-turn").getAttribute("data-cgqa-hidden-turn"),
       observers: fixtureObservers.size,
@@ -977,6 +1042,8 @@ async function checkHiddenTurnDurability(browser) {
       deletedActionDisplay: "block",
       flatThoughtDisplay: "block",
       flatActionDisplay: "block",
+      codexExchangeTimestampDisplay: "block",
+      codexExchangeTurnActionsDisplay: "block",
       deletedAssistantDisplay: "block",
       deletedAssistantAttr: null,
       observers: 0,

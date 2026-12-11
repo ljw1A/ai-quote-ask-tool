@@ -7250,8 +7250,14 @@
   function isAdjacentToHiddenTurn(node) {
     let cur = node;
     for (let depth = 0; depth < 3 && cur && cur.parentElement; depth += 1) {
-      const prev = cur.previousElementSibling;
-      const next = cur.nextElementSibling;
+      let prev = cur.previousElementSibling;
+      for (let steps = 0; steps < 3 && prev && isInertEmptySpacer(prev); steps += 1) {
+        prev = prev.previousElementSibling;
+      }
+      let next = cur.nextElementSibling;
+      for (let steps = 0; steps < 3 && next && isInertEmptySpacer(next); steps += 1) {
+        next = next.nextElementSibling;
+      }
       if ((prev && (isPluginHiddenTurn(prev) || prev.querySelector(HIDDEN_TURN_SELECTOR)))
         || (next && (isPluginHiddenTurn(next) || next.querySelector(HIDDEN_TURN_SELECTOR)))) {
         return true;
@@ -7519,8 +7525,8 @@
     if (isThoughtChromeNode(node)) {
       return false;
     }
-    const isExplicitToolbar = node.matches("[role='toolbar'], [aria-label='回复操作'], [aria-label='你的消息操作'], [data-markdown-copy='contents']")
-      || Boolean(node.querySelector("[role='toolbar'], [aria-label='回复操作'], [data-markdown-copy='contents']"));
+    const isExplicitToolbar = node.matches(".turn-action-controls, [role='toolbar'], [aria-label='回复操作'], [aria-label='你的消息操作'], [data-markdown-copy='contents']")
+      || Boolean(node.querySelector(".turn-action-controls, [role='toolbar'], [aria-label='回复操作'], [data-markdown-copy='contents']"));
     const controls = [...node.querySelectorAll("button, [role='button']")];
     if (!controls.length && !isExplicitToolbar) {
       return false;
@@ -7560,52 +7566,178 @@
     return !otherTurnBoundary;
   }
 
-  function getAssistantSiblingChromeCandidates(turn) {
-    if (!turn || getTurnRole(turn) !== "assistant") {
-      return [];
-    }
-    const chromeNodes = [];
-    let ownerWrapper = turn;
-    for (let depth = 0; depth < 5 && ownerWrapper.parentElement; depth += 1) {
-      const parent = ownerWrapper.parentElement;
-      if (!isSingleAssistantOwnerAncestor(parent, turn)) {
-        break;
-      }
-      for (const sibling of Array.from(parent.children)) {
-        if (sibling === ownerWrapper || sibling.closest(PLUGIN_UI_SELECTOR) || sibling.querySelector(PLUGIN_UI_SELECTOR)) {
-          continue;
-        }
-        if (isSafeAssistantChromeSibling(sibling)) {
-          chromeNodes.push(sibling);
-        }
-      }
-      ownerWrapper = parent;
-    }
+  const ASSISTANT_EXCHANGE_MARKER_SELECTOR = `[data-chatgpt-assistant-response], ${ASSISTANT_BODY_SELECTOR}, ${SELECTION_MESSAGE_SELECTOR}, [data-message-author-role='assistant'], [data-turn='assistant'], .agent-turn`;
+  const EXCHANGE_BOUNDARY_SELECTOR = "[data-turn-key], [data-content-search-turn-key]";
+  const EXCHANGE_TIMESTAMP_TEXT_RE = /^(?:(?:星期[一二三四五六日天]|周[一二三四五六日天]|今天|昨天|前天|today|yesterday|(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}\s*[年/-]\s*\d{1,2}\s*[月/-]\s*\d{1,2}\s*日?)(?:,?\s+\d{4})?(?:\s+\d{1,2}:\d{2}(?:\s*[ap]m)?)?|\d{1,2}:\d{2}(?:\s*[ap]m)?)$/i;
 
-    // Also handle flat transcript lists where thought toggles immediately precede
-    // and pure action bars immediately follow the turn (or its display:contents wrapper).
-    let prev = ownerWrapper.previousElementSibling;
-    for (let steps = 0; steps < 2 && prev; steps += 1, prev = prev.previousElementSibling) {
+  function isInertEmptySpacer(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(`${TURN_SELECTOR}, ${PLUGIN_UI_SELECTOR}, ${ASSISTANT_CHROME_FORBIDDEN_SELECTOR}, button, [role='button'], a[href], input, textarea, select, svg`)) {
+      return false;
+    }
+    if (node.childElementCount > 0) {
+      return false;
+    }
+    return !normalizeText(node.textContent || "").trim();
+  }
+
+  function isSafeExchangeTimestampSibling(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}, ${PLUGIN_UI_SELECTOR}`)
+      || node.querySelector(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}, ${PLUGIN_UI_SELECTOR}`)) {
+      return false;
+    }
+    if (node.matches(ASSISTANT_CHROME_FORBIDDEN_SELECTOR) || node.querySelector(ASSISTANT_CHROME_FORBIDDEN_SELECTOR)) {
+      return false;
+    }
+    if (node.querySelector("button, [role='button'], a[href], input, textarea, select")) {
+      return false;
+    }
+    const text = normalizeText(node.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 40) {
+      return false;
+    }
+    if (node.matches("time") || Boolean(node.querySelector("time"))) {
+      return true;
+    }
+    return EXCHANGE_TIMESTAMP_TEXT_RE.test(text);
+  }
+
+  function isSingleExchangeWrapper(ancestor, turn) {
+    if (!ancestor || ancestor === turn || ancestor === document.body || ancestor === document.documentElement
+      || ancestor.matches("main, .thread-scroll-container, [class*='group/scroll-root'], [class*='transcriptContent']")) {
+      return false;
+    }
+    if (ancestor.matches(PLUGIN_UI_SELECTOR) || ancestor.querySelector(PLUGIN_UI_SELECTOR)) {
+      return false;
+    }
+    // Never cross outside a single exchange boundary ([data-turn-key] / [data-content-search-turn-key])
+    // into a multi-exchange conversation container.
+    if (ancestor.querySelectorAll("[data-turn-key]").length > 1
+      || ancestor.querySelectorAll("[data-content-search-turn-key]").length > 1) {
+      return false;
+    }
+    const otherVisibleAssistant = [...ancestor.querySelectorAll(ASSISTANT_EXCHANGE_MARKER_SELECTOR)].find((node) => {
+      if (node === turn || turn.contains(node) || node.contains(turn) || node.closest(PLUGIN_UI_SELECTOR)) {
+        return false;
+      }
+      return !findPluginHiddenTurn(node);
+    });
+    if (otherVisibleAssistant) {
+      return false;
+    }
+    const visibleUsers = [...ancestor.querySelectorAll(`${USER_TURN_NODE_SELECTOR}, .user-turn`)].filter((node) => {
+      if (node === turn || turn.contains(node) || node.contains(turn) || node.closest(PLUGIN_UI_SELECTOR)) {
+        return false;
+      }
+      return !findPluginHiddenTurn(node);
+    });
+    return visibleUsers.length === 0;
+  }
+
+  function collectAdjacentTurnChrome(anchor, chromeNodes, options = {}) {
+    const includeThought = options.includeThought !== false;
+    const includeAction = options.includeAction !== false;
+    const includeTimestamp = Boolean(options.includeTimestamp);
+
+    let prev = anchor.previousElementSibling;
+    for (let steps = 0; steps < 4 && prev; steps += 1, prev = prev.previousElementSibling) {
       if (prev.closest(PLUGIN_UI_SELECTOR) || prev.querySelector(PLUGIN_UI_SELECTOR)) {
         break;
       }
-      if (isSafeAssistantThoughtSibling(prev)) {
+      if (isInertEmptySpacer(prev)) {
+        continue;
+      }
+      if (includeThought && isSafeAssistantThoughtSibling(prev)) {
+        chromeNodes.push(prev);
+      } else if (includeTimestamp && isSafeExchangeTimestampSibling(prev)) {
         chromeNodes.push(prev);
       } else {
         break;
       }
     }
 
-    let next = ownerWrapper.nextElementSibling;
-    for (let steps = 0; steps < 2 && next; steps += 1, next = next.nextElementSibling) {
+    if (!includeAction) {
+      return;
+    }
+
+    let next = anchor.nextElementSibling;
+    for (let steps = 0; steps < 4 && next; steps += 1, next = next.nextElementSibling) {
       if (next.closest(PLUGIN_UI_SELECTOR) || next.querySelector(PLUGIN_UI_SELECTOR)) {
         break;
+      }
+      if (isInertEmptySpacer(next)) {
+        continue;
       }
       if (isSafeAssistantActionSibling(next)) {
         chromeNodes.push(next);
       } else {
         break;
       }
+    }
+  }
+
+  function getAssistantSiblingChromeCandidates(turn) {
+    const role = turn ? getTurnRole(turn) : "";
+    if (!turn || (role !== "assistant" && role !== "user")) {
+      return [];
+    }
+    const chromeNodes = [];
+    let ownerWrapper = turn;
+
+    if (role === "assistant") {
+      for (let depth = 0; depth < 5 && ownerWrapper.parentElement; depth += 1) {
+        const parent = ownerWrapper.parentElement;
+        if (!isSingleAssistantOwnerAncestor(parent, turn)) {
+          break;
+        }
+        for (const sibling of Array.from(parent.children)) {
+          if (sibling === ownerWrapper || sibling.closest(PLUGIN_UI_SELECTOR) || sibling.querySelector(PLUGIN_UI_SELECTOR)) {
+            continue;
+          }
+          if (isSafeAssistantChromeSibling(sibling)) {
+            chromeNodes.push(sibling);
+          }
+        }
+        ownerWrapper = parent;
+      }
+
+      // Handle flat transcript lists where thought toggles immediately precede
+      // and pure action bars immediately follow the turn (or its display:contents wrapper).
+      collectAdjacentTurnChrome(ownerWrapper, chromeNodes);
+    }
+
+    // Handle codex-web exchange wrappers ([data-spacing="activity"] -> [data-talvt-turn-state]
+    // -> .relative.flex.flex-col -> [data-content-search-turn-key]) that group the hidden
+    // user/assistant turn while placing `.turn-action-controls` (possibly after an empty h-0
+    // sentinel span on the last turn) and the exchange's own timestamp divider as siblings.
+    let exchangeWrapper = ownerWrapper;
+    const stopAtBoundary = exchangeWrapper.closest(EXCHANGE_BOUNDARY_SELECTOR);
+    for (let depth = 0; depth < 4 && exchangeWrapper.parentElement; depth += 1) {
+      const parent = exchangeWrapper.parentElement;
+      if (!isSingleExchangeWrapper(parent, turn)) {
+        break;
+      }
+      if (stopAtBoundary && parent !== stopAtBoundary && !stopAtBoundary.contains(parent)) {
+        break;
+      }
+      const allowTimestamp = Boolean(
+        parent.parentElement
+        && (parent.parentElement.matches(EXCHANGE_BOUNDARY_SELECTOR) || parent.matches(EXCHANGE_BOUNDARY_SELECTOR))
+      );
+      collectAdjacentTurnChrome(parent, chromeNodes, {
+        includeThought: role === "assistant",
+        includeAction: role === "assistant",
+        includeTimestamp: allowTimestamp
+      });
+      if (parent === stopAtBoundary) {
+        break;
+      }
+      exchangeWrapper = parent;
     }
 
     return uniqueElements(chromeNodes);
