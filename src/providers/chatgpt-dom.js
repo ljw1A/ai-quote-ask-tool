@@ -4,9 +4,17 @@
   const MARK_SELECTOR = ".cgqa-quote-mark";
   const CHIP_SELECTOR = ".cgqa-quote-chip";
   const HIDDEN_TURN_CLASS = "cgqa-main-turn-hidden";
+  const HIDDEN_TURN_ATTR = "data-cgqa-hidden-turn";
+  const HIDDEN_TURN_SELECTOR = `.${HIDDEN_TURN_CLASS}, [${HIDDEN_TURN_ATTR}='true']`;
   const HIDDEN_COMPOSER_CLASS = "cgqa-composer-hidden";
   const HIDDEN_NATIVE_CONTROL_CLASS = "cgqa-native-control-hidden";
   const HIDDEN_THOUGHT_CONTROL_CLASS = "cgqa-thought-control-hidden";
+  const HIDDEN_THOUGHT_CONTROL_ATTR = "data-cgqa-hidden-thought-control";
+  const HIDDEN_TURN_CHROME_ATTR = "data-cgqa-hidden-turn-chrome";
+  const HIDDEN_CHROME_SELECTOR = `[${HIDDEN_THOUGHT_CONTROL_ATTR}='true'], [${HIDDEN_TURN_CHROME_ATTR}='true']`;
+  const PLUGIN_PROMPT_TAGGED_TOKEN_RE = /<tracking_token>\s*(CGQA_PROMPT:[\w:-]+)\s*<\/tracking_token>/i;
+  const PLUGIN_PROMPT_PREAMBLE_RE = /(?:围绕\s*提问\s*\d+\s*的批注提问|隐藏提问\s*\d+|这是插件生成的临时(?:批注追问|隐藏提问))/;
+  const ASSISTANT_ACTION_CONTROL_RE = /^(?:copy|copied|good response|bad response|like|dislike|upvote|downvote|thumbs? (?:up|down)|read aloud|listen|speak|voice|share|regenerate|try again|retry|switch model|more(?: actions)?|branch|edit|feedback|report|复制|已复制|赞|踩|满意|不满意|好评|差评|良好(?:的)?回复|不佳(?:的)?回复|不好(?:的)?回复|有帮助|没有帮助|朗读|播放|停止朗读|听取|语音|共享|分享|重新生成|重试|切换模型|更多(?:操作|选项)?|分支|反馈|举报)$/i;
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
   const ATTACHED_SELECTION_GROUP_CLASS = "cgqa-selection-button-group";
   const OFFICIAL_SELECTION_ATTACH_TIMEOUT_MS = 900;
@@ -106,6 +114,7 @@
   const learningBlockSnapshots = new WeakMap();
   const hydratedLearningBlocks = new WeakSet();
   const offscreenMeasureHostLeases = new WeakMap();
+  const hiddenTurnChromeNodes = new WeakMap();
   const normalizedColorCache = new Map();
   let colorProbeContext = null;
   let activeWidgetSpotlight = null;
@@ -448,8 +457,8 @@
     const compact = text.replace(/\s+/g, "").toLowerCase();
     return /^(thinking|reasoning|正在思考|思考中)[.。…]*$/.test(compact)
       || /^chatgpt(说|says)?[:：]?$/.test(compact)
-      || /^thoughtfor(acoupleof)?\d*(seconds?|s)?$/.test(compact)
-      || /^已思考\d*(秒|s)?$/.test(compact);
+      || /^thoughtfor(?:(?:acoupleof|afew)?seconds?|(?:\d+(?:hours?|h|minutes?|mins?|m|seconds?|secs?|s))+)?$/.test(compact)
+      || /^(?:已思考|思考了)(?:(?:\d+(?:小时|h|分钟|分|min|m|秒|s))+|片刻|几秒|一会儿?)?$/.test(compact);
   }
 
   function isTransientAssistantContent(root, text = getReadableText(root)) {
@@ -1716,8 +1725,7 @@
       && getComputedStyle(scope).visibility === "hidden"
     );
     for (let current = node; current && current !== scope; current = current.parentElement) {
-      if (current.hidden || current.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
-        || current.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)) {
+      if (current.hidden || isPluginHiddenControl(current)) {
         return true;
       }
       if (current.isConnected) {
@@ -2269,7 +2277,7 @@
 
     const beforePopovers = new Set(document.querySelectorAll(`${CITATION_POPOVER_WRAPPER_SELECTOR}, aside, [data-testid*='source' i], [data-testid*='citation' i]`));
     const beforeAnchors = new Set(document.querySelectorAll("a[href]"));
-    const wasHiddenTurn = turn.classList.contains(HIDDEN_TURN_CLASS);
+    const wasHiddenTurn = isPluginHiddenTurn(turn);
     const openedContainers = [];
     let didClick = false;
 
@@ -4087,7 +4095,7 @@
   }
 
   function acquireOffscreenMeasureHost(host) {
-    if (!host || !host.isConnected || !host.classList.contains(HIDDEN_TURN_CLASS)
+    if (!host || !host.isConnected || !isPluginHiddenTurn(host)
       || host.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
       return null;
     }
@@ -4180,7 +4188,7 @@
       candidateTurns.push(targetTurn);
     } else {
       for (const turn of getAssistantTurns()) {
-        const hiddenHost = turn.closest(`.${HIDDEN_TURN_CLASS}`);
+        const hiddenHost = findPluginHiddenTurn(turn);
         if (hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
           candidateTurns.push(turn);
         }
@@ -4194,7 +4202,7 @@
     let observer = null;
     try {
       for (const turn of candidateTurns) {
-        const hiddenHost = turn && turn.isConnected ? turn.closest(`.${HIDDEN_TURN_CLASS}`) : null;
+        const hiddenHost = turn && turn.isConnected ? findPluginHiddenTurn(turn) : null;
         if (!hiddenHost || hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
           continue;
         }
@@ -4299,7 +4307,7 @@
   }
 
   function withMeasuredLearningBlock(block, callback) {
-    const hiddenHost = block?.closest?.(`.${HIDDEN_TURN_CLASS}`);
+    const hiddenHost = findPluginHiddenTurn(block);
     const spotlightTurn = block?.closest?.(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`);
     const releaseHost = hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
       ? acquireOffscreenMeasureHost(hiddenHost)
@@ -4985,7 +4993,7 @@
       return { ok: false, reason: "missing-widget" };
     }
     const block = matched.block;
-    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const hiddenHost = findPluginHiddenTurn(block);
     const wasCold = Boolean(options && options.justWarmed) || Boolean(
       hiddenHost
       && !hiddenHost.classList.contains(OFFSCREEN_MEASURE_HOST_CLASS)
@@ -5102,7 +5110,7 @@
       return { isHiddenTurn: false, isPlayTrigger: false, canStep: false, playControlIndex: 0, playOptionIndex: -1 };
     }
     const block = matched.block;
-    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const hiddenHost = findPluginHiddenTurn(block);
     const isHiddenTurn = Boolean(hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS));
     const kind = String(controlAction.kind || "").trim().toLowerCase();
     if (kind !== "action") {
@@ -5140,7 +5148,7 @@
       return { ok: false, reason: "missing-widget" };
     }
     const block = matched.block;
-    const hiddenHost = block.closest(`.${HIDDEN_TURN_CLASS}`);
+    const hiddenHost = findPluginHiddenTurn(block);
     const releaseHost = hiddenHost && !hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)
       ? acquireOffscreenMeasureHost(hiddenHost)
       : null;
@@ -5311,7 +5319,7 @@
   }
 
   function holdInteractiveWidgetMeasureHost(turn) {
-    const hiddenHost = turn && turn.isConnected ? turn.closest(`.${HIDDEN_TURN_CLASS}`) : null;
+    const hiddenHost = turn && turn.isConnected ? findPluginHiddenTurn(turn) : null;
     if (!hiddenHost || hiddenHost.classList.contains(WIDGET_SPOTLIGHT_TURN_CLASS)) {
       return () => {};
     }
@@ -5400,7 +5408,7 @@
     closeInteractiveWidgetSpotlight();
 
     const widget = matched.block;
-    const isHiddenTurn = turn.classList.contains(HIDDEN_TURN_CLASS);
+    const isHiddenTurn = isPluginHiddenTurn(turn);
     const elevatedAncestors = [];
     for (let anc = widget.parentElement; anc && anc !== document.body && anc !== document.documentElement; anc = anc.parentElement) {
       const cs = getComputedStyle(anc);
@@ -6646,8 +6654,12 @@
     return elements;
   }
 
+  const USER_TEXT_NOISE_SELECTOR = "button, [role='button'], [role='toolbar'], [role='menu'], [role='status'], [role='alert'], .sr-only, [hidden], [aria-hidden='true'], script, style, .cgqa-quote-chip, .cgqa-block-reference-bar";
+
   function getAllTurns(root = document) {
-    const turns = queryElements(root, TURN_SELECTOR).filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node))
+    const activeBranchCache = new Map();
+    const turns = queryElements(root, TURN_SELECTOR)
+      .filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node, activeBranchCache))
       .map(getTurnContainerForMessageNode);
     const uniqueTurns = uniqueElements(turns).filter((turn) => getTurnRole(turn));
     return sortElementsByDocumentOrder(uniqueTurns.filter((turn) => !uniqueTurns.some((other) => other !== turn && turn.contains(other))));
@@ -6715,13 +6727,25 @@
     return context ? getTurnsFromScanContext(context) || [] : getAllTurns();
   }
 
+  function getUserMessageText(message) {
+    if (!message) {
+      return "";
+    }
+    if (!message.querySelector(USER_TEXT_NOISE_SELECTOR)) {
+      return normalizeText(message.textContent || "").trim();
+    }
+    const clone = message.cloneNode(true);
+    clone.querySelectorAll(USER_TEXT_NOISE_SELECTOR).forEach((node) => node.remove());
+    return normalizeText(clone.textContent || "").trim();
+  }
+
   function getTurnText(turn) {
     const role = getTurnRole(turn);
     const message = getMessageNodeByRole(turn, role) || turn;
     if (role === "assistant") {
       return getAssistantContentText(getResponseContentRoots(turn));
     }
-    return getReadableText(message, { allowUserContent: true }).trim();
+    return getUserMessageText(message);
   }
 
   function getThoughtBoundaryNodes(root) {
@@ -6926,21 +6950,131 @@
       return record && record.text ? [record] : [];
     }
 
-    const turns = context ? getTurnScope(context).filter((turn) => getTurnRole(turn) === "assistant") : getAssistantTurns();
+    let turns = context ? getTurnScope(context).filter((turn) => getTurnRole(turn) === "assistant") : getAssistantTurns();
+    if (options.onlyInteractiveWidgetTurns) {
+      turns = turns.filter((turn) => getTurnLearningBlocks(turn).length > 0);
+    }
     return turns.map((turn, index) => {
       return buildAssistantMessageRecord(turn, index, options);
     }).filter((record) => record.text);
   }
 
-  function syncHiddenMainTurns(targets, context) {
+  function isPluginHiddenTurn(node) {
+    return Boolean(
+      node
+      && node.nodeType === Node.ELEMENT_NODE
+      && (node.classList.contains(HIDDEN_TURN_CLASS) || node.getAttribute(HIDDEN_TURN_ATTR) === "true")
+    );
+  }
+
+  function findPluginHiddenTurn(node) {
+    return node && typeof node.closest === "function" ? node.closest(HIDDEN_TURN_SELECTOR) : null;
+  }
+
+  function isPluginHiddenControl(node) {
+    return Boolean(
+      node
+      && node.nodeType === Node.ELEMENT_NODE
+      && (
+        node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
+        || node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)
+        || node.getAttribute(HIDDEN_THOUGHT_CONTROL_ATTR) === "true"
+        || node.getAttribute(HIDDEN_TURN_CHROME_ATTR) === "true"
+      )
+    );
+  }
+
+  function extractPluginPromptTokenFromUserText(text) {
+    const raw = String(text || "");
+    if (!raw || !raw.includes("CGQA_PROMPT:")) {
+      return "";
+    }
+    const taggedMatch = raw.match(PLUGIN_PROMPT_TAGGED_TOKEN_RE);
+    if (taggedMatch) {
+      return taggedMatch[1];
+    }
+    if (PLUGIN_PROMPT_PREAMBLE_RE.test(raw)) {
+      const tokenMatch = raw.match(/\b(CGQA_PROMPT:[\w:-]+)/);
+      if (tokenMatch) {
+        return tokenMatch[1];
+      }
+    }
+    return "";
+  }
+
+  function hasPotentialPluginPromptTextOnPage() {
+    const userNodes = document.querySelectorAll(`${USER_TURN_NODE_SELECTOR}, .user-turn`);
+    if (userNodes.length > 0) {
+      for (let i = 0; i < userNodes.length; i += 1) {
+        const text = userNodes[i].textContent;
+        if (text && text.includes("CGQA_PROMPT:")) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const legacyTurns = document.querySelectorAll(CONVERSATION_TURN_SELECTOR);
+    for (let i = 0; i < legacyTurns.length; i += 1) {
+      const text = legacyTurns[i].textContent;
+      if (text && text.includes("CGQA_PROMPT:")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function clearOrphanHiddenChrome() {
+    document.querySelectorAll(HIDDEN_CHROME_SELECTOR).forEach((node) => {
+      node.classList.remove(HIDDEN_THOUGHT_CONTROL_CLASS);
+      delete node.dataset.cgqaHiddenThoughtControl;
+      delete node.dataset.cgqaHiddenTurnChrome;
+    });
+  }
+
+  function syncHiddenMainTurns(targets, context, options = {}) {
     const normalizedTargets = normalizeHiddenTargets(targets);
+    const includeUntracked = Boolean(options && options.includeUntrackedPluginPrompts);
+
+    // Fast path: teardown / empty sync without untracked scanning — never scan all turns.
+    if (normalizedTargets.length === 0 && !includeUntracked) {
+      const scopedTurns = getTurnsFromScanContext(context);
+      const hiddenTurns = scopedTurns
+        ? scopedTurns.filter(isPluginHiddenTurn)
+        : Array.from(document.querySelectorAll(HIDDEN_TURN_SELECTOR));
+      hiddenTurns.forEach((turn) => unhideMainTurn(turn));
+      if (!scopedTurns) {
+        clearOrphanHiddenChrome();
+      }
+      return {
+        local: Boolean(scopedTurns),
+        matched: false,
+        scanned: 0
+      };
+    }
+
+    // Fast path: normal conversations with 0 tracked targets and 0 CGQA_PROMPT tokens on page.
+    if (normalizedTargets.length === 0 && includeUntracked && !context && !hasPotentialPluginPromptTextOnPage()) {
+      const hiddenTurns = document.querySelectorAll(HIDDEN_TURN_SELECTOR);
+      if (hiddenTurns.length > 0) {
+        hiddenTurns.forEach((turn) => unhideMainTurn(turn));
+      }
+      if (document.querySelector(HIDDEN_CHROME_SELECTOR)) {
+        clearOrphanHiddenChrome();
+      }
+      return {
+        local: false,
+        matched: false,
+        scanned: 0
+      };
+    }
+
     const scopedTurns = getTurnsFromScanContext(context);
     const records = buildAllTurnRecords(scopedTurns || getAllTurns());
     const turnsToDecorate = new Map();
 
     records.forEach((record, index) => {
       if (record.role === "user") {
-        const target = findHideTargetForUserRecord(record, normalizedTargets);
+        const target = findHideTargetForUserRecord(record, normalizedTargets, options);
         if (!target) {
           return;
         }
@@ -6959,8 +7093,8 @@
     });
 
     const hiddenTurns = scopedTurns
-      ? scopedTurns.filter((turn) => turn.classList.contains(HIDDEN_TURN_CLASS))
-      : Array.from(document.querySelectorAll(`.${HIDDEN_TURN_CLASS}`));
+      ? scopedTurns.filter(isPluginHiddenTurn)
+      : Array.from(document.querySelectorAll(HIDDEN_TURN_SELECTOR));
     hiddenTurns.forEach((turn) => {
       if (!turnsToDecorate.has(turn)) {
         unhideMainTurn(turn);
@@ -6972,6 +7106,11 @@
     turnsToDecorate.forEach((target, turn) => {
       hideMainTurn(turn, target);
     });
+
+    if (!scopedTurns && turnsToDecorate.size === 0) {
+      clearOrphanHiddenChrome();
+    }
+
     return {
       local: Boolean(scopedTurns),
       matched: turnsToDecorate.size > 0,
@@ -7009,13 +7148,31 @@
     return "";
   }
 
-  function findHideTargetForUserRecord(record, targets) {
+  function findHideTargetForUserRecord(record, targets, options = {}) {
     const text = record && record.text || "";
     const signature = getTurnRecordSignature(record);
-    return targets.find((target) => {
+    const excludedToken = options && options.excludePromptToken || "";
+    const tracked = targets.find((target) => {
+      if (excludedToken && target.promptToken === excludedToken) {
+        return false;
+      }
       return Boolean(text && text.includes(target.promptToken))
         || Boolean(signature && target.nativePromptSignature && signature === target.nativePromptSignature);
     }) || null;
+    if (tracked || !options || !options.includeUntrackedPluginPrompts) {
+      return tracked;
+    }
+    const detectedToken = extractPluginPromptTokenFromUserText(text);
+    if (!detectedToken || (excludedToken && detectedToken === excludedToken)) {
+      return null;
+    }
+    return {
+      threadId: "",
+      promptToken: detectedToken,
+      nativePromptSignature: "",
+      assistantSignature: "",
+      untracked: true
+    };
   }
 
   function findHideTargetForAssistantRecord(record, targets) {
@@ -7044,7 +7201,11 @@
     if (!turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.add(HIDDEN_TURN_CLASS);
     }
+    if (turn.getAttribute(HIDDEN_TURN_ATTR) !== "true") {
+      turn.setAttribute(HIDDEN_TURN_ATTR, "true");
+    }
     hideThoughtControlsForTurn(turn);
+    hideSiblingChromeForTurn(turn);
     if (turn.dataset.cgqaHiddenThreadId !== (target.threadId || "")) {
       turn.dataset.cgqaHiddenThreadId = target.threadId || "";
     }
@@ -7058,6 +7219,9 @@
     if (turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.remove(HIDDEN_TURN_CLASS);
     }
+    if (turn.hasAttribute(HIDDEN_TURN_ATTR)) {
+      turn.removeAttribute(HIDDEN_TURN_ATTR);
+    }
     if (turn.dataset.cgqaHiddenThreadId !== undefined) {
       delete turn.dataset.cgqaHiddenThreadId;
     }
@@ -7065,6 +7229,7 @@
       delete turn.dataset.cgqaHiddenPromptToken;
     }
     unhideThoughtControlsForTurn(turn);
+    unhideSiblingChromeForTurn(turn);
   }
 
   function hideThoughtControlsForTurn(turn) {
@@ -7091,6 +7256,224 @@
     return Array.from(shell.querySelectorAll("button")).filter(isThoughtControl);
   }
 
+  function hasNonEmptyTextOutside(root, skipSelector) {
+    for (let child = root.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        if (normalizeText(child.nodeValue || "").trim()) {
+          return true;
+        }
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        if (child.matches(skipSelector)) {
+          continue;
+        }
+        if (hasNonEmptyTextOutside(child, skipSelector)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isThoughtChromeNode(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(THOUGHT_SECTION_SELECTOR) || isThoughtSection(node)) {
+      return true;
+    }
+    const thoughtControls = [...node.querySelectorAll("button, [role='button'], details, summary")]
+      .filter((control) => isThoughtSection(control) || isThoughtControl(control));
+    if (!thoughtControls.length) {
+      return false;
+    }
+    return !hasNonEmptyTextOutside(node, "button, [role='button'], details, summary, svg, style, script");
+  }
+
+  function isActionButtonControl(control) {
+    if (!control || control.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (control.matches("[data-testid*='copy' i], [data-testid*='feedback' i], [data-testid*='share' i], [data-testid*='good-response' i], [data-testid*='bad-response' i], [data-testid*='voice' i], [data-testid*='audio' i], [data-testid*='regenerate' i], [data-testid*='more' i]")) {
+      return true;
+    }
+    const labels = [
+      control.getAttribute("aria-label"),
+      control.getAttribute("title"),
+      control.textContent
+    ].filter(Boolean).map((value) => String(value).replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (!labels.length) {
+      return Boolean(control.querySelector("svg") && control.closest("[role='toolbar'], [data-markdown-copy='contents'], [aria-label='回复操作'], [aria-label='你的消息操作']"));
+    }
+    return labels.some((label) => ASSISTANT_ACTION_CONTROL_RE.test(label));
+  }
+
+  const ASSISTANT_CHROME_FORBIDDEN_SELECTOR = `${BODY_BLOCK_SELECTOR}, ${CODE_BLOCK_SHELL_SELECTOR}, img, canvas, math, .katex, iframe, video, audio, figure`;
+
+  function isSafeAssistantThoughtSibling(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}`)
+      || node.querySelector(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}`)) {
+      return false;
+    }
+    if (node.matches(THOUGHT_SECTION_SELECTOR) || isThoughtSection(node)) {
+      return true;
+    }
+    if (node.matches(ASSISTANT_CHROME_FORBIDDEN_SELECTOR) || node.querySelector(ASSISTANT_CHROME_FORBIDDEN_SELECTOR)) {
+      return false;
+    }
+    return isThoughtChromeNode(node);
+  }
+
+  function isPureIconActionButton(control) {
+    return Boolean(
+      control
+      && control.nodeType === Node.ELEMENT_NODE
+      && control.querySelector("svg")
+      && !normalizeText(control.textContent || "").trim()
+    );
+  }
+
+  function isSafeAssistantActionSibling(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return false;
+    }
+    if (node.matches(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}`)
+      || node.querySelector(`${TURN_SELECTOR}, ${LEARNING_BLOCK_EXPLICIT_SELECTOR}`)) {
+      return false;
+    }
+    if (node.matches(ASSISTANT_CHROME_FORBIDDEN_SELECTOR) || node.querySelector(ASSISTANT_CHROME_FORBIDDEN_SELECTOR)) {
+      return false;
+    }
+    if (isThoughtChromeNode(node)) {
+      return false;
+    }
+    const isExplicitToolbar = node.matches("[role='toolbar'], [aria-label='回复操作'], [aria-label='你的消息操作'], [data-markdown-copy='contents']")
+      || Boolean(node.querySelector("[role='toolbar'], [aria-label='回复操作'], [data-markdown-copy='contents']"));
+    const controls = [...node.querySelectorAll("button, [role='button']")];
+    if (!controls.length && !isExplicitToolbar) {
+      return false;
+    }
+    if (hasNonEmptyTextOutside(node, "button, [role='button'], [role='toolbar'], svg, style, script")) {
+      return false;
+    }
+    if (isExplicitToolbar) {
+      return true;
+    }
+    if (controls.length >= 2 && controls.every((ctrl) => isActionButtonControl(ctrl) || isPureIconActionButton(ctrl))) {
+      return true;
+    }
+    return controls.every(isActionButtonControl);
+  }
+
+  function isSafeAssistantChromeSibling(node) {
+    return isSafeAssistantThoughtSibling(node) || isSafeAssistantActionSibling(node);
+  }
+
+  function isSingleAssistantOwnerAncestor(ancestor, turn) {
+    if (!ancestor || ancestor === turn || ancestor === document.body || ancestor === document.documentElement || ancestor.matches("main")) {
+      return false;
+    }
+    if (ancestor.matches(PLUGIN_UI_SELECTOR) || ancestor.querySelector(PLUGIN_UI_SELECTOR)) {
+      return false;
+    }
+    if (ancestor.querySelector(`${USER_TURN_NODE_SELECTOR}, .user-turn`)) {
+      return false;
+    }
+    const otherTurnBoundary = [...ancestor.querySelectorAll(TURN_SELECTOR)].find((node) => {
+      if (node === turn || turn.contains(node) || node.contains(turn)) {
+        return false;
+      }
+      return !node.closest(PLUGIN_UI_SELECTOR);
+    });
+    return !otherTurnBoundary;
+  }
+
+  function getAssistantSiblingChromeCandidates(turn) {
+    if (!turn || getTurnRole(turn) !== "assistant") {
+      return [];
+    }
+    const chromeNodes = [];
+    let ownerWrapper = turn;
+    for (let depth = 0; depth < 5 && ownerWrapper.parentElement; depth += 1) {
+      const parent = ownerWrapper.parentElement;
+      if (!isSingleAssistantOwnerAncestor(parent, turn)) {
+        break;
+      }
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === ownerWrapper || sibling.closest(PLUGIN_UI_SELECTOR) || sibling.querySelector(PLUGIN_UI_SELECTOR)) {
+          continue;
+        }
+        if (isSafeAssistantChromeSibling(sibling)) {
+          chromeNodes.push(sibling);
+        }
+      }
+      ownerWrapper = parent;
+    }
+
+    // Also handle flat transcript lists where thought toggles immediately precede
+    // and pure action bars immediately follow the turn (or its display:contents wrapper).
+    let prev = ownerWrapper.previousElementSibling;
+    for (let steps = 0; steps < 2 && prev; steps += 1, prev = prev.previousElementSibling) {
+      if (prev.closest(PLUGIN_UI_SELECTOR) || prev.querySelector(PLUGIN_UI_SELECTOR)) {
+        break;
+      }
+      if (isSafeAssistantThoughtSibling(prev)) {
+        chromeNodes.push(prev);
+      } else {
+        break;
+      }
+    }
+
+    let next = ownerWrapper.nextElementSibling;
+    for (let steps = 0; steps < 2 && next; steps += 1, next = next.nextElementSibling) {
+      if (next.closest(PLUGIN_UI_SELECTOR) || next.querySelector(PLUGIN_UI_SELECTOR)) {
+        break;
+      }
+      if (isSafeAssistantActionSibling(next)) {
+        chromeNodes.push(next);
+      } else {
+        break;
+      }
+    }
+
+    return uniqueElements(chromeNodes);
+  }
+
+  function hideSiblingChromeForTurn(turn) {
+    const candidates = getAssistantSiblingChromeCandidates(turn);
+    if (!candidates.length) {
+      return;
+    }
+    let tracked = hiddenTurnChromeNodes.get(turn);
+    if (!tracked) {
+      tracked = new Set();
+      hiddenTurnChromeNodes.set(turn, tracked);
+    }
+    candidates.forEach((node) => {
+      if (!node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)) {
+        node.classList.add(HIDDEN_THOUGHT_CONTROL_CLASS);
+      }
+      if (node.dataset.cgqaHiddenTurnChrome !== "true") {
+        node.dataset.cgqaHiddenTurnChrome = "true";
+      }
+      tracked.add(node);
+    });
+  }
+
+  function unhideSiblingChromeForTurn(turn) {
+    const nodes = new Set(hiddenTurnChromeNodes.get(turn) || []);
+    getAssistantSiblingChromeCandidates(turn).forEach((node) => nodes.add(node));
+    hiddenTurnChromeNodes.delete(turn);
+    nodes.forEach((node) => {
+      if (node.dataset.cgqaHiddenTurnChrome === "true") {
+        node.classList.remove(HIDDEN_THOUGHT_CONTROL_CLASS);
+        delete node.dataset.cgqaHiddenTurnChrome;
+      }
+    });
+  }
+
   function isThoughtControl(button) {
     const labels = [button.getAttribute("aria-label"), button.getAttribute("title"), button.textContent];
     return labels.filter(Boolean).some((label) => {
@@ -7098,7 +7481,7 @@
       return /^thought for\b/i.test(text)
       || /^thoughts?$/i.test(text)
       || /^(thinking|reasoning)(\.{1,3}|…)?$/i.test(text)
-      || /^已思考(?:\s*\d+\s*(?:秒|s))?$/.test(text)
+      || /^(?:已思考|思考了)(?:\s*(?:\d+\s*(?:小时|h|分钟|分|m|min|秒|s)\s*)+|\s*(?:片刻|几秒|一会|一会儿))?(?:\s*[>›»❯])?$/i.test(text)
       || /^(思考(过程|详情|中)?|正在思考|推理(过程|详情)?)$/.test(text);
     });
   }
@@ -7127,24 +7510,48 @@
     return roots.find(isScrollableElement) || roots[0] || null;
   }
 
-  function isInActivePageBranch(element) {
+  function isInActivePageBranch(element, cache = null) {
     if (!element || !element.isConnected) {
       return false;
     }
-    const insideSpotlightTurn = Boolean(element.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`));
+    const useCache = Boolean(cache instanceof Map && !document.documentElement.classList.contains(WIDGET_SPOTLIGHT_OPEN_CLASS));
+    const insideSpotlightTurn = !useCache && Boolean(element.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`));
+    const visited = useCache ? [] : null;
     for (let node = element; node; node = node.parentElement) {
-      const style = getComputedStyle(node);
+      if (useCache && cache.has(node)) {
+        const cached = cache.get(node);
+        for (let i = 0; i < visited.length; i += 1) {
+          cache.set(visited[i], cached);
+        }
+        return cached;
+      }
       // Plugin-hidden main-chat replies still belong to the current branch
       // and must remain capturable. A hidden host workspace never does.
-      const pluginHidden = node.classList.contains(HIDDEN_TURN_CLASS)
-        || node.classList.contains(HIDDEN_NATIVE_CONTROL_CLASS)
-        || node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS);
+      const pluginHidden = isPluginHiddenTurn(node) || isPluginHiddenControl(node);
       const spotlightInheritedHidden = insideSpotlightTurn && Boolean(node.closest(`.${WIDGET_SPOTLIGHT_TURN_CLASS}`));
-      if (node.hidden || node.matches(HIDDEN_UI_SELECTOR)
-        || style.display === "none" && !pluginHidden
-        || (style.visibility === "hidden" && !spotlightInheritedHidden)
-        || style.visibility === "collapse") {
+      let inactive = Boolean(node.hidden || node.matches(HIDDEN_UI_SELECTOR));
+      if (!inactive) {
+        const style = getComputedStyle(node);
+        inactive = (style.display === "none" && !pluginHidden)
+          || (style.visibility === "hidden" && !spotlightInheritedHidden)
+          || style.visibility === "collapse";
+      }
+      if (inactive) {
+        if (useCache) {
+          cache.set(node, false);
+          for (let i = 0; i < visited.length; i += 1) {
+            cache.set(visited[i], false);
+          }
+        }
         return false;
+      }
+      if (useCache) {
+        visited.push(node);
+      }
+    }
+    if (useCache) {
+      for (let i = 0; i < visited.length; i += 1) {
+        cache.set(visited[i], true);
       }
     }
     return true;

@@ -13,6 +13,7 @@
     viewMode: "auto", // "auto" | "list"
     renderedThreadId: "",
     renderedThreadKey: "",
+    renderedListKey: "",
     port: null,
     reconnecting: false,
     reconnectAttempts: 0,
@@ -171,6 +172,7 @@
     state.viewMode = "auto";
     state.renderedThreadId = "";
     state.renderedThreadKey = "";
+    state.renderedListKey = "";
     sidebar.render(null);
     applyColorScheme("");
     render();
@@ -308,6 +310,11 @@
   }
 
   function renderThreadList(items, activeThreadId, loading) {
+    const nextListKey = JSON.stringify({ loading: Boolean(loading), activeThreadId: activeThreadId || "", items });
+    if (nextListKey === state.renderedListKey && threadListEl.childElementCount > 0) {
+      return;
+    }
+    state.renderedListKey = nextListKey;
     listCountEl.textContent = loading ? "加载中" : `${items.length} 个提问`;
     threadListEl.replaceChildren();
     if (!items.length) {
@@ -404,6 +411,7 @@
       if (state.tabStatus !== "connecting") {
         state.snapshot = null;
         state.renderedThreadKey = "";
+        state.renderedListKey = "";
       }
       render();
       return;

@@ -308,6 +308,7 @@ async function run() {
     await checkExtensionInvalidation(browser);
     await checkLegacyTextReplyRefresh(browser);
     await checkHiddenTurnRefreshPersistence(browser);
+    await checkHiddenTurnDurability(browser);
     await checkRuntimeFlow(browser, cardAnswer);
     await checkImageGenerationFlow(browser);
     await checkNativeImageCapture(browser);
@@ -707,6 +708,215 @@ async function checkHiddenTurnRefreshPersistence(browser) {
     console.log("PASS hidden-turn refresh persistence: panel close, runtime restart with legacy token-only record, multi-turn earlier refresh and non-destructive hiding");
   } finally {
     await page.evaluate(() => CGQAApp?.destroy());
+    await page.close();
+  }
+}
+
+async function checkHiddenTurnDurability(browser) {
+  const { page, errors } = await createRuntimeFixture(browser);
+  try {
+    // 1. Storage has 0 threads (e.g. deleted thread after refresh / cleared storage):
+    //    real codex-web prompt envelope + paired assistant turn with sibling thought ("思考了 33s")
+    //    and sibling action bar must still be hidden, while a normal user message merely mentioning
+    //    "CGQA_PROMPT:example" stays visible.
+    await page.evaluate(() => {
+      const container = document.querySelector("#active-workspace .transcriptContent-l_FOQD");
+      container.insertAdjacentHTML("beforeend", `
+        <div class="BQZwFn7g" style="display:contents">
+          <div id="deleted-user-turn" class="group/user-message flex flex-col items-end gap-2" data-chatgpt-search-message-ids="deleted-u1" data-accepted-prompt-id="deleted-u1">
+            <div class="w-full" data-content-search-unit-key="deleted-u1:0:user">
+              <div class="group/user-message flex w-full flex-col gap-1 items-end">
+                <div data-user-message-bubble="true" data-user-message-has-prompt="true" class="bg-user-message">
+                  <div class="line-clamp-1"><div class="text-size-chat whitespace-pre-wrap">围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问，用于围绕当前引用片段继续提问。\n\n&lt;quote&gt;\nCarbon High\n&lt;/quote&gt;\n\n&lt;user_question&gt;\n归并排序是什么\n&lt;/user_question&gt;\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_deleted_001\n&lt;/tracking_token&gt;</div></div>
+                </div>
+                <div data-markdown-copy="contents" class="flex flex-row-reverse items-center gap-1"><button aria-label="复制">复制</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div data-spacing="activity" id="deleted-assistant-group">
+          <div id="deleted-thought-row"><button type="button" aria-expanded="false">思考了 33s <svg></svg></button></div>
+          <div id="deleted-assistant-turn" data-chatgpt-search-message-ids="deleted-a1">
+            <div data-chatgpt-selection-message-id="deleted-a1">
+              <div data-markdown-text-style="assistant-message"><p>归并排序是一种分治排序算法。</p></div>
+            </div>
+          </div>
+          <div id="deleted-action-row" data-markdown-copy="contents" class="flex items-center gap-1">
+            <button type="button" aria-label="复制"><svg></svg></button>
+            <button type="button" aria-label="满意"><svg></svg></button>
+            <button type="button" aria-label="不满意"><svg></svg></button>
+          </div>
+        </div>
+        <div id="flat-timestamp-divider" class="text-center text-xs">昨天 23:09</div>
+        <div id="flat-thought-sibling"><button type="button">思考了 33s ›</button></div>
+        <div class="BQZwFn7g" style="display:contents">
+          <div id="flat-user-turn" data-chatgpt-search-message-ids="flat-u4">
+            <div data-user-message-bubble="true">围绕 提问 2 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_flat_004\n&lt;/tracking_token&gt;</div>
+          </div>
+        </div>
+        <div id="flat-thought-before-assistant"><button type="button">思考了 12s &gt;</button></div>
+        <div class="BQZwFn7g" style="display:contents">
+          <div id="flat-assistant-turn" data-chatgpt-search-message-ids="flat-a4">
+            <div data-chatgpt-selection-message-id="flat-a4">
+              <div data-markdown-text-style="assistant-message"><p>平铺结构回复。</p></div>
+            </div>
+          </div>
+        </div>
+        <div id="flat-icon-action-bar" class="flex items-center gap-1">
+          <button type="button" aria-label="复制"><svg></svg></button>
+          <button type="button" aria-label="良好的回复"><svg></svg></button>
+          <button type="button" aria-label="不佳的回复"><svg></svg></button>
+          <button type="button" aria-label="朗读"><svg></svg></button>
+          <button type="button" aria-label="更多操作"><svg></svg></button>
+        </div>
+        <div id="normal-mention-user" data-chatgpt-search-message-ids="normal-u2">
+          <div data-user-message-bubble="true">请问日志里的 CGQA_PROMPT:example 是什么格式？</div>
+        </div>
+        <div id="normal-mention-assistant" data-chatgpt-search-message-ids="normal-a2">
+          <div data-chatgpt-selection-message-id="normal-a2">
+            <div data-markdown-text-style="assistant-message"><p>这是一个普通的示例回答。</p></div>
+          </div>
+        </div>
+      `);
+    });
+
+    // Wait for the scheduled restore pass to catch the newly added turns even with 0 stored threads.
+    await page.waitForFunction(() => document.querySelector("#deleted-user-turn")?.getAttribute("data-cgqa-hidden-turn") === "true");
+
+    const afterInitialHide = await page.evaluate(() => {
+      const displayOf = (sel) => getComputedStyle(document.querySelector(sel)).display;
+      return {
+        deletedUserDisplay: displayOf("#deleted-user-turn"),
+        deletedUserAttr: document.querySelector("#deleted-user-turn").getAttribute("data-cgqa-hidden-turn"),
+        deletedAssistantDisplay: displayOf("#deleted-assistant-turn"),
+        deletedThoughtDisplay: displayOf("#deleted-thought-row"),
+        deletedActionDisplay: displayOf("#deleted-action-row"),
+        flatTimestampDisplay: displayOf("#flat-timestamp-divider"),
+        flatThoughtDisplay: displayOf("#flat-thought-before-assistant"),
+        flatAssistantDisplay: displayOf("#flat-assistant-turn"),
+        flatActionDisplay: displayOf("#flat-icon-action-bar"),
+        normalUserDisplay: displayOf("#normal-mention-user"),
+        normalAssistantDisplay: displayOf("#normal-mention-assistant")
+      };
+    });
+    assert.deepEqual(afterInitialHide, {
+      deletedUserDisplay: "none",
+      deletedUserAttr: "true",
+      deletedAssistantDisplay: "none",
+      deletedThoughtDisplay: "none",
+      deletedActionDisplay: "none",
+      flatTimestampDisplay: "block",
+      flatThoughtDisplay: "none",
+      flatAssistantDisplay: "none",
+      flatActionDisplay: "none",
+      normalUserDisplay: "block",
+      normalAssistantDisplay: "block"
+    }, "untracked plugin turns and codex-web wrapped/flat sibling chrome hide cleanly while timestamps and normal mentions stay visible");
+
+    // 2. React className reconciliation wipe must not unhide the turn or its sibling chrome,
+    //    and hidden turns must remain discoverable in active page branch for refresh/widgets.
+    const afterClassWipe = await page.evaluate(() => {
+      const userTurn = document.querySelector("#deleted-user-turn");
+      const assistantTurn = document.querySelector("#deleted-assistant-turn");
+      const thoughtRow = document.querySelector("#deleted-thought-row");
+      userTurn.className = "group/user-message flex flex-col items-end gap-2";
+      assistantTurn.className = "rewritten-by-react";
+      thoughtRow.className = "rewritten-thought";
+      const ids = CGQAChatGPTDom.getAllTurnRecords().map((record) => record.messageId);
+      return {
+        userDisplay: getComputedStyle(userTurn).display,
+        assistantDisplay: getComputedStyle(assistantTurn).display,
+        thoughtDisplay: getComputedStyle(thoughtRow).display,
+        stillDiscoverable: ids.includes("deleted-u1") && ids.includes("deleted-a1")
+      };
+    });
+    assert.deepEqual(afterClassWipe, {
+      userDisplay: "none",
+      assistantDisplay: "none",
+      thoughtDisplay: "none",
+      stillDiscoverable: true
+    }, "data-attribute hiding survives React className reconciliation without breaking active-branch discovery");
+
+    // 3. Scroll-mounted virtualized turn after initial sync must be hidden automatically by debounced scroll sync,
+    //    while unrelated sidebar/code-block scroll events must be ignored.
+    const sidebarScrollDelta = await page.evaluate(() => {
+      const container = document.querySelector("#active-workspace .transcriptContent-l_FOQD");
+      container.insertAdjacentHTML("beforeend", `
+        <aside id="fixture-sidebar"><div id="fixture-sidebar-scroller"></div></aside>
+        <div id="virtualized-user-turn" data-chatgpt-search-message-ids="virt-u3">
+          <div data-user-message-bubble="true">隐藏提问 2\n\n这是插件生成的临时隐藏提问，用于通过侧栏向当前对话提问，同时避免污染主对话记录。\n\n&lt;user_question&gt;\n快排复杂度\n&lt;/user_question&gt;\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_virt_003\n&lt;/tracking_token&gt;</div>
+        </div>
+        <div id="virtualized-assistant-turn" data-chatgpt-search-message-ids="virt-a3">
+          <div data-chatgpt-selection-message-id="virt-a3">
+            <div data-markdown-text-style="assistant-message"><p>平均时间复杂度 O(n log n)。</p></div>
+          </div>
+        </div>
+      `);
+      const before = fixtureTimeouts.size;
+      document.querySelector("#fixture-sidebar-scroller").dispatchEvent(new Event("scroll", { bubbles: false }));
+      const after = fixtureTimeouts.size;
+      return after - before;
+    });
+    assert.equal(sidebarScrollDelta, 0, "sidebar scroll events must not schedule main-chat visibility scans");
+    await page.evaluate(() => {
+      document.querySelector("#chat").dispatchEvent(new Event("scroll", { bubbles: false }));
+    });
+    await page.waitForFunction(() => document.querySelector("#virtualized-user-turn")?.getAttribute("data-cgqa-hidden-turn") === "true", null, { timeout: 2000 });
+    const afterScrollMount = await page.evaluate(() => ({
+      virtUserDisplay: getComputedStyle(document.querySelector("#virtualized-user-turn")).display,
+      virtAssistantDisplay: getComputedStyle(document.querySelector("#virtualized-assistant-turn")).display,
+      rehydratedClass: document.querySelector("#deleted-user-turn").classList.contains("cgqa-main-turn-hidden")
+    }));
+    assert.deepEqual(afterScrollMount, {
+      virtUserDisplay: "none",
+      virtAssistantDisplay: "none",
+      rehydratedClass: true
+    }, "debounced scroll sync hides newly mounted virtualized plugin turns and repairs wiped classes");
+
+    // 4. Destroy / teardown must unhide all turns and sibling chrome via fast path (scanned === 0) and leak zero timers/observers.
+    const fastPathCheck = await page.evaluate(() => {
+      const teardownRes = CGQAChatGPTDom.syncHiddenMainTurns([]);
+      // Remove CGQA_PROMPT-bearing turns so page has only normal turns, verify untracked fast path does 0 turn scans.
+      document.querySelector("#deleted-user-turn")?.closest(".BQZwFn7g")?.remove();
+      document.querySelector("#flat-user-turn")?.closest(".BQZwFn7g")?.remove();
+      document.querySelector("#virtualized-user-turn")?.remove();
+      document.querySelector("#normal-mention-user")?.remove();
+      const normalRes = CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
+      return { teardownScanned: teardownRes.scanned, normalScanned: normalRes.scanned };
+    });
+    assert.deepEqual(fastPathCheck, { teardownScanned: 0, normalScanned: 0 }, "teardown and normal conversations without CGQA_PROMPT must hit zero-scan fast paths");
+
+    await page.evaluate(() => CGQAApp.destroy());
+    await page.waitForFunction(() => fixtureTimeouts.size === 0);
+    const afterTeardown = await page.evaluate(() => ({
+      deletedThoughtDisplay: getComputedStyle(document.querySelector("#deleted-thought-row")).display,
+      deletedThoughtAttr: document.querySelector("#deleted-thought-row").getAttribute("data-cgqa-hidden-turn-chrome"),
+      deletedActionDisplay: getComputedStyle(document.querySelector("#deleted-action-row")).display,
+      flatThoughtDisplay: getComputedStyle(document.querySelector("#flat-thought-before-assistant")).display,
+      flatActionDisplay: getComputedStyle(document.querySelector("#flat-icon-action-bar")).display,
+      deletedAssistantDisplay: getComputedStyle(document.querySelector("#deleted-assistant-turn")).display,
+      deletedAssistantAttr: document.querySelector("#deleted-assistant-turn").getAttribute("data-cgqa-hidden-turn"),
+      observers: fixtureObservers.size,
+      intervals: fixtureIntervals.size,
+      timeouts: fixtureTimeouts.size
+    }));
+    assert.deepEqual(afterTeardown, {
+      deletedThoughtDisplay: "block",
+      deletedThoughtAttr: null,
+      deletedActionDisplay: "block",
+      flatThoughtDisplay: "block",
+      flatActionDisplay: "block",
+      deletedAssistantDisplay: "block",
+      deletedAssistantAttr: null,
+      observers: 0,
+      intervals: 0,
+      timeouts: 0
+    }, "teardown unhides all turns and sibling chrome and releases all timers");
+
+    assert.deepEqual(errors, []);
+    console.log("PASS hidden-turn durability: untracked/deleted turns, codex-web sibling chrome, React class wipe resistance, scroll-mounted virtualization, zero-scan fast paths and clean teardown");
+  } finally {
+    await page.evaluate(() => globalThis.CGQAApp?.destroy());
     await page.close();
   }
 }

@@ -33,6 +33,7 @@
     pendingStreamSaveTimer: 0,
     pendingStreamSaveThreadId: "",
     delayedMainChatVisibilityTimer: 0,
+    scrollSyncTimer: 0,
     active: false,
     creatingThread: false,
     loadingConversation: false,
@@ -42,6 +43,8 @@
     deletedMainChatTargets: [],
     deletedThreadIds: new Set(),
     pendingAsyncWidgetUpgrades: new Set(),
+    widgetUpgradeTimers: new Map(),
+    checkedWidgetUpgradeMessages: new WeakSet(),
     attemptedWidgetControlUpgrades: new WeakSet(),
     widgetMessageTurns: new WeakMap(),
     widgetInteractInFlight: false,
@@ -89,7 +92,8 @@
   const WIDGET_STREAM_MAX_DURATION_MS = 60000;
   const WIDGET_STREAM_MAX_IDLE_MS = 3600;
   const WIDGET_SAVE_DEBOUNCE_MS = 500;
-  const RESTORE_DELAYS_MS = [250, 1000, 2500, 5000];
+  const RESTORE_DELAYS_MS = [300, 1200, 3000, 6000, 12000];
+  const SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS = 280;
   const LOCATION_CHECK_DELAYS_MS = [0, 250, 1000];
   const PROMPT_TOKEN_PREFIX = "CGQA_PROMPT";
 
@@ -345,6 +349,66 @@
     addActiveEvent(document, "mouseup", handleMouseUp, true);
     addActiveEvent(document, "keydown", handleKeydown, true);
     addActiveEvent(document, "click", handleQuoteMarkClick, true);
+    addActiveEvent(document, "scroll", handleDocumentScroll, { capture: true, passive: true });
+    addActiveEvent(document, "visibilitychange", handleVisibilityChange, false);
+  }
+
+  function shouldIgnoreScrollTarget(target) {
+    if (!target || target === document || target === document.documentElement || target === document.body) {
+      return false;
+    }
+    if (target.nodeType !== Node.ELEMENT_NODE || isPluginUi(target)) {
+      return true;
+    }
+    return Boolean(target.closest("aside, nav, pre, code, [role='dialog'], [role='menu'], [role='listbox'], [role='navigation']"));
+  }
+
+  function handleDocumentScroll(event) {
+    if (!state.active || !provider || state.loadingConversation || state.submittingPrompt || state.pendingResponse || !canRun()) {
+      return;
+    }
+    if (event && shouldIgnoreScrollTarget(event.target)) {
+      return;
+    }
+    scheduleScrollVisibilitySync();
+  }
+
+  function handleVisibilityChange() {
+    if (document.visibilityState !== "visible") {
+      return;
+    }
+    if (!state.active || !provider || state.loadingConversation || state.submittingPrompt || state.pendingResponse || !canRun()) {
+      return;
+    }
+    runScrollVisibilitySync();
+  }
+
+  function scheduleScrollVisibilitySync() {
+    clearScrollSyncTimer();
+    state.scrollSyncTimer = setTimeout(runScrollVisibilitySync, SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS);
+  }
+
+  function clearScrollSyncTimer() {
+    if (!state.scrollSyncTimer) {
+      return;
+    }
+    clearTimeout(state.scrollSyncTimer);
+    state.scrollSyncTimer = 0;
+  }
+
+  function runScrollVisibilitySync() {
+    clearScrollSyncTimer();
+    if (!state.active || !provider || state.loadingConversation || state.submittingPrompt || state.pendingResponse || !canRun()) {
+      return;
+    }
+    syncMainChatVisibility();
+    if (state.threads.length > 0) {
+      restorePersistedMarks();
+      if (state.activeThreadId) {
+        const activeThread = getThread(state.activeThreadId);
+        provider.setActiveMark(isQuoteThread(activeThread) ? state.activeThreadId : "");
+      }
+    }
   }
 
   function handlePointerDown(event) {
@@ -1061,9 +1125,12 @@
 
   async function switchConversation() {
     state.loadingConversation = true;
+    clearScrollSyncTimer();
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
+    clearWidgetUpgradeTimers();
     state.pendingAsyncWidgetUpgrades.clear();
+    state.checkedWidgetUpgradeMessages = new WeakSet();
     state.queuedWidgetInteract = null;
     stopActiveWidgetStream({ persist: false, pauseHost: true, skipWarm: true });
     releaseActiveWidgetWarmLease();
@@ -1096,9 +1163,12 @@
   function deactivateProvider() {
     clearSidePanelReconnectTimer();
     clearRestoreTimers();
+    clearScrollSyncTimer();
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
+    clearWidgetUpgradeTimers();
     state.pendingAsyncWidgetUpgrades.clear();
+    state.checkedWidgetUpgradeMessages = new WeakSet();
     state.queuedWidgetInteract = null;
     stopActiveWidgetStream({ persist: false, pauseHost: true, skipWarm: true });
     releaseActiveWidgetWarmLease();
@@ -1395,12 +1465,6 @@
     state.activeThreadId = threadId;
     state.suspendedSidePanelThreadId = "";
     state.pendingReplySourceAction = null;
-    if (upgradeLegacyWidgetMessagesInMemory(thread) && hasThreadStarted(thread)) {
-      CGQAStorage.saveThread(thread, getConversationMeta(), { allowCreate: false }).catch((error) => {
-        reportRuntimeError("save upgraded widget thread failed", error);
-      });
-    }
-    scheduleAsyncWidgetUpgrade(thread);
     lockPendingScroll({ resetPosition: true });
     provider.setActiveMark(isQuoteThread(thread) ? threadId : "");
 
@@ -1410,19 +1474,20 @@
       if (sidebar.isOpen()) {
         sidebar.render(null);
       }
-      syncPanelDecorations();
+      syncPanelDecorations({ skipSidePanelPush: true });
       if (state.sidePanelConnected) {
         pushSidePanelSnapshot(renderReason);
       } else {
         requestOpenSidePanel(threadId);
       }
+      scheduleAsyncWidgetUpgrade(thread);
       return;
     }
 
     renderSidebarThread(thread, { reason: renderReason });
     sidebar.focusInput();
-    syncPanelDecorations();
-    pushSidePanelSnapshot(renderReason);
+    syncPanelDecorations({ skipSidePanelPush: true });
+    scheduleAsyncWidgetUpgrade(thread);
   }
 
   function handleQuoteMarkClick(event) {
@@ -2219,7 +2284,13 @@
     // A confirmed native identity survives prompt virtualization. Global
     // position-based indices never identify a saved reply after a DOM rebuild.
     if (!record && promptIndex < 0 && /^(message|turn):.+/.test(item.assistantSignature || "")) {
-      record = findAssistantRecordBySignature(item.assistantSignature, context, {mode: options.mode || "stream"});
+      const fromPrecomputed = Array.isArray(options.assistantRecords)
+        ? options.assistantRecords.find((candidate) => getAssistantRecordSignature(candidate) === item.assistantSignature) || null
+        : null;
+      record = fromPrecomputed
+        || (!options.skipSignatureDomFallback
+          ? findAssistantRecordBySignature(item.assistantSignature, context, {mode: options.mode || "stream"})
+          : null);
       if (!record || !isUsableAssistantAnswer(record.text, thread)) {
         record = null;
       }
@@ -2261,11 +2332,14 @@
       return;
     }
     const resolvedTargets = hasExplicitTargets ? targets : getMainChatHideTargets();
-    if (!hasExplicitTargets && resolvedTargets.length === 0) {
-      return;
-    }
+    const includeUntrackedPluginPrompts = hasExplicitTargets
+      ? Boolean(options.includeUntrackedPluginPrompts)
+      : true;
     const scanContext = options.scanContext || (!hasExplicitTargets ? getPendingScanContextForVisibility() : null);
-    const result = provider.syncHiddenMainTurns(resolvedTargets, scanContext);
+    const result = provider.syncHiddenMainTurns(resolvedTargets, scanContext, {
+      includeUntrackedPluginPrompts,
+      excludePromptToken: options.excludePromptToken || ""
+    });
     recordPendingVisibilityScanResult(result, scanContext);
   }
 
@@ -2350,7 +2424,12 @@
     }
 
     const targets = getMainChatHideTargets();
-    syncMainChatVisibility(targets);
+    syncMainChatVisibility(targets, {
+      includeUntrackedPluginPrompts: true,
+      excludePromptToken: shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt
+        ? (state.pendingResponse && state.pendingResponse.promptToken || "")
+        : ""
+    });
     restorePersistedMarks();
     scheduleRestoreBurst();
     syncPageDecorations();
@@ -2360,7 +2439,7 @@
     };
   }
 
-  function syncPanelDecorations() {
+  function syncPanelDecorations(options = {}) {
     syncMainComposerVisibility();
     syncNativeGenerationControlsVisibility();
     syncProviderPendingResponseState();
@@ -2368,7 +2447,9 @@
     if (globalThis.CGQAQuoteHighlights && typeof CGQAQuoteHighlights.syncLayout === "function") {
       CGQAQuoteHighlights.syncLayout();
     }
-    pushSidePanelSnapshot("update");
+    if (!options.skipSidePanelPush) {
+      pushSidePanelSnapshot("update");
+    }
   }
 
   function createTurnScanContext() {
@@ -2749,7 +2830,7 @@
       return;
     }
     const targets = getMainChatHideTargets();
-    syncMainChatVisibility(targets);
+    syncMainChatVisibility(targets, { includeUntrackedPluginPrompts: true });
   }
 
   function clearDelayedMainChatVisibilityTimer() {
@@ -3197,7 +3278,7 @@
     return matchedChars >= 40;
   }
 
-  function findUniqueRefreshRecordBySavedProse(thread, message, item) {
+  function findUniqueRefreshRecordBySavedProse(thread, message, item, options = {}) {
     if (!message || message.status === "failed" || message.content === "生成中...") {
       return null;
     }
@@ -3211,8 +3292,9 @@
       .filter((other) => other !== item).map((other) => other.assistantSignature).filter(Boolean));
     const knownPromptSignatures = new Set(allMainItems
       .map((other) => other.nativePromptSignature).filter(Boolean));
-    const allTurnRecords = getAllTurnRecords(null);
-    const matches = getAssistantMessageRecords(null, {mode: "final"}).filter((record) => {
+    const allTurnRecords = options.turnRecords || getAllTurnRecords(null);
+    const assistantRecords = options.assistantRecords || getAssistantMessageRecords(null, {mode: "final"});
+    const matches = assistantRecords.filter((record) => {
       const signature = getAssistantRecordSignature(record);
       if (!/^(message|turn):.+/.test(signature) || claimed.has(signature) || !isUsableAssistantAnswer(record.text, thread)) {
         return false;
@@ -3288,11 +3370,19 @@
       || (message.status !== "completed" && message.status !== "interrupted")) {
       return false;
     }
+    if (state.checkedWidgetUpgradeMessages.has(message)) {
+      return false;
+    }
     const html = String(message.html || "");
     if (!html.includes("cgqa-rich-widget") || isWidgetPlaceholderOnlyHtml(html) || isDegenerateWidgetStageHtml(html)) {
       return true;
     }
     return !html.includes("cgqa-rich-widget-controls") && !state.attemptedWidgetControlUpgrades.has(message);
+  }
+
+  function clearWidgetUpgradeTimers() {
+    state.widgetUpgradeTimers.forEach((timerId) => clearTimeout(timerId));
+    state.widgetUpgradeTimers.clear();
   }
 
   async function runWithHydratedWidgets(targetTurn, callback, options = {}) {
@@ -3311,7 +3401,7 @@
     return { hydrated: false, result: await callback(false) };
   }
 
-  function upgradeLegacyWidgetMessagesInMemory(thread) {
+  function upgradeLegacyWidgetMessagesInMemory(thread, options = {}) {
     if (!thread || !Array.isArray(thread.messages) || state.pendingResponse
       || !provider || typeof provider.hasInteractiveWidgets !== "function") {
       return false;
@@ -3329,11 +3419,37 @@
       if (!candidates.length) {
         return false;
       }
+      // Compute turn records and ONLY interactive-widget assistant records ONCE
+      // across all candidate messages (never re-extract the whole conversation per message).
+      const turnRecords = getAllTurnRecords(null);
+      const widgetAssistantRecords = getAssistantMessageRecords(null, {
+        mode: "final",
+        onlyInteractiveWidgetTurns: true
+      });
+      const postHydration = Boolean(options && options.postHydration);
+      const existingTurnSignatures = new Set(
+        turnRecords
+          .filter((record) => record.role === "assistant")
+          .map(getAssistantRecordSignature)
+          .filter(Boolean)
+      );
       let upgraded = false;
       for (const { message, messageIndex } of candidates) {
         const item = getMainChatItemForAssistantMessage(thread, messageIndex);
-        const record = (item && resolveMainChatAssistantRecord(thread, item, { mode: "final" }))
-          || findUniqueRefreshRecordBySavedProse(thread, message, item);
+        const record = widgetAssistantRecords.length > 0
+          ? (
+            (item && resolveMainChatAssistantRecord(thread, item, {
+              mode: "final",
+              turnRecords,
+              assistantRecords: widgetAssistantRecords,
+              skipSignatureDomFallback: true
+            }))
+            || findUniqueRefreshRecordBySavedProse(thread, message, item, {
+              turnRecords,
+              assistantRecords: widgetAssistantRecords
+            })
+          )
+          : null;
         const existingHtml = String(message.html || "");
         const existingHasWidget = existingHtml.includes("cgqa-rich-widget");
         const existingHasControls = existingHtml.includes("cgqa-rich-widget-controls");
@@ -3349,6 +3465,18 @@
         if (!record || !record.text || !improves) {
           if (record && existingHasWidget && hasRenderedWidgetStageHtml(existingHtml) && !existingHasControls && !nextHasControls) {
             state.attemptedWidgetControlUpgrades.add(message);
+          } else if (!existingHasWidget && !record) {
+            const turnPresentInDom = Boolean(
+              item && (
+                (item.assistantSignature && existingTurnSignatures.has(item.assistantSignature))
+                || (item.promptToken && findLastPromptUserRecordIndex(turnRecords, item.promptToken) >= 0)
+              )
+            );
+            if (turnPresentInDom || postHydration) {
+              state.checkedWidgetUpgradeMessages.add(message);
+            }
+          } else if (postHydration && existingHasWidget && hasRenderedWidgetStageHtml(existingHtml) && existingHasControls) {
+            state.checkedWidgetUpgradeMessages.add(message);
           }
           continue;
         }
@@ -3359,6 +3487,9 @@
         message.content = record.text;
         message.html = nextHtml;
         message.contentFormat = "html";
+        if (hasRenderedWidgetStageHtml(nextHtml) && nextHasControls) {
+          state.checkedWidgetUpgradeMessages.add(message);
+        }
         upgraded = true;
       }
       if (upgraded) {
@@ -3371,11 +3502,32 @@
     }
   }
 
+  function applyUpgradedWidgetThread(threadId, thread) {
+    if (!canRun() || state.pendingResponse) {
+      return;
+    }
+    const currentThread = getThread(threadId);
+    if (!currentThread || currentThread !== thread) {
+      return;
+    }
+    if (hasThreadStarted(currentThread)) {
+      CGQAStorage.saveThread(currentThread, getConversationMeta(), { allowCreate: false }).catch((error) => {
+        reportRuntimeError("save hydrated widget thread failed", error);
+      });
+    }
+    if (state.activeThreadId === threadId) {
+      renderSidebarThread(currentThread, { reason: "update", preserveInput: true });
+    } else {
+      pushSidePanelSnapshot("update");
+    }
+  }
+
   function scheduleAsyncWidgetUpgrade(thread) {
     if (!thread || !thread.threadId || state.pendingResponse || !canRun()
       || !provider || typeof provider.hasInteractiveWidgets !== "function"
       || typeof provider.hydrateInteractiveWidgets !== "function"
-      || state.pendingAsyncWidgetUpgrades.has(thread.threadId)) {
+      || state.pendingAsyncWidgetUpgrades.has(thread.threadId)
+      || state.widgetUpgradeTimers.has(thread.threadId)) {
       return;
     }
     if (!Array.isArray(thread.messages) || !thread.messages.some(messageNeedsWidgetUpgrade)) {
@@ -3385,42 +3537,42 @@
       return;
     }
     const threadId = thread.threadId;
-    state.pendingAsyncWidgetUpgrades.add(threadId);
-    runWithHydratedWidgets(null, (hydrated) => {
+    const timerId = setTimeout(() => {
+      state.widgetUpgradeTimers.delete(threadId);
       if (!canRun() || state.pendingResponse) {
-        return false;
-      }
-      const currentThread = getThread(threadId);
-      if (!currentThread || currentThread !== thread) {
-        return false;
-      }
-      if (!hydrated) {
-        return false;
-      }
-      return upgradeLegacyWidgetMessagesInMemory(currentThread);
-    }).then(({ result: upgraded }) => {
-      if (!upgraded || !canRun() || state.pendingResponse) {
         return;
       }
       const currentThread = getThread(threadId);
       if (!currentThread || currentThread !== thread) {
         return;
       }
-      if (hasThreadStarted(currentThread)) {
-        CGQAStorage.saveThread(currentThread, getConversationMeta(), { allowCreate: false }).catch((error) => {
-          reportRuntimeError("save hydrated widget thread failed", error);
-        });
+      if (upgradeLegacyWidgetMessagesInMemory(currentThread, { postHydration: false })) {
+        applyUpgradedWidgetThread(threadId, currentThread);
       }
-      if (state.activeThreadId === threadId) {
-        renderSidebarThread(currentThread, { reason: "update", preserveInput: true });
-      } else {
-        pushSidePanelSnapshot("update");
+      if (!currentThread.messages.some(messageNeedsWidgetUpgrade)) {
+        return;
       }
-    }).catch((error) => {
-      console.warn("[CGQA] async widget upgrade failed", error);
-    }).finally(() => {
-      state.pendingAsyncWidgetUpgrades.delete(threadId);
-    });
+      state.pendingAsyncWidgetUpgrades.add(threadId);
+      runWithHydratedWidgets(null, () => {
+        if (!canRun() || state.pendingResponse) {
+          return false;
+        }
+        const latestThread = getThread(threadId);
+        if (!latestThread || latestThread !== thread) {
+          return false;
+        }
+        return upgradeLegacyWidgetMessagesInMemory(latestThread, { postHydration: true });
+      }).then(({ result: upgraded }) => {
+        if (upgraded) {
+          applyUpgradedWidgetThread(threadId, thread);
+        }
+      }).catch((error) => {
+        console.warn("[CGQA] async widget upgrade failed", error);
+      }).finally(() => {
+        state.pendingAsyncWidgetUpgrades.delete(threadId);
+      });
+    }, 0);
+    state.widgetUpgradeTimers.set(threadId, timerId);
   }
 
   function showAssistantRefreshSourcePicker(thread, messageIndex, item) {
@@ -4723,14 +4875,6 @@
       const activeThread = getThread(state.activeThreadId);
       provider.setActiveMark(isQuoteThread(activeThread) ? state.activeThreadId : "");
       if (activeThread && !state.pendingResponse) {
-        if (upgradeLegacyWidgetMessagesInMemory(activeThread)) {
-          if (hasThreadStarted(activeThread)) {
-            CGQAStorage.saveThread(activeThread, getConversationMeta(), { allowCreate: false }).catch((error) => {
-              reportRuntimeError("save restored widget thread failed", error);
-            });
-          }
-          renderSidebarThread(activeThread, { reason: "update", preserveInput: true });
-        }
         scheduleAsyncWidgetUpgrade(activeThread);
       }
     }
@@ -4757,6 +4901,8 @@
     destroyed = true;
     clearLocationCheckTimers();
     clearRestoreTimers();
+    clearScrollSyncTimer();
+    clearWidgetUpgradeTimers();
     if (state.sidePanelPort) {
       const port = state.sidePanelPort;
       state.sidePanelPort = null;

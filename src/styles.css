@@ -2740,11 +2740,11 @@
   white-space: nowrap;
 }
 
-.cgqa-main-turn-hidden {
+:is(.cgqa-main-turn-hidden, [data-cgqa-hidden-turn="true"]) {
   display: none !important;
 }
 
-.cgqa-main-turn-hidden.cgqa-citation-probe-host {
+:is(.cgqa-main-turn-hidden, [data-cgqa-hidden-turn="true"]).cgqa-citation-probe-host {
   display: block !important;
   position: fixed !important;
   left: -99999px !important;
@@ -2754,7 +2754,7 @@
   pointer-events: none !important;
 }
 
-.cgqa-main-turn-hidden.cgqa-offscreen-measure-host {
+:is(.cgqa-main-turn-hidden, [data-cgqa-hidden-turn="true"]).cgqa-offscreen-measure-host {
   display: block !important;
   position: fixed !important;
   left: 0 !important;
@@ -2802,7 +2802,7 @@
   perspective: none !important;
 }
 
-.cgqa-main-turn-hidden.cgqa-widget-spotlight-turn {
+:is(.cgqa-main-turn-hidden, [data-cgqa-hidden-turn="true"]).cgqa-widget-spotlight-turn {
   display: block !important;
   position: fixed !important;
   inset: 0 !important;
@@ -2912,7 +2912,9 @@ html.cgqa-citation-probing [role="dialog"]:not(.cgqa-root *) {
 }
 
 .cgqa-native-control-hidden,
-.cgqa-thought-control-hidden {
+.cgqa-thought-control-hidden,
+[data-cgqa-hidden-thought-control="true"],
+[data-cgqa-hidden-turn-chrome="true"] {
   display: none !important;
 }
 
