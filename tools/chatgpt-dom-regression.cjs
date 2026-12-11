@@ -769,63 +769,101 @@ async function checkHiddenTurnDurability(browser) {
           <button type="button" aria-label="朗读"><svg></svg></button>
           <button type="button" aria-label="更多操作"><svg></svg></button>
         </div>
-        <div data-turn-key="codex-turn-8">
-          <div data-content-search-turn-key="codex-turn-8" id="codex-exchange-outer">
-            <div id="codex-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:09</div>
-            <div class="relative flex flex-col gap-1.5">
-              <div data-talvt-turn-state="complete" class="group flex flex-col">
-                <div data-spacing="activity" id="codex-exchange-activity">
-                  <div class="BQZwFn7g" style="display:contents">
-                    <div id="codex-exchange-user" data-chatgpt-search-message-ids="codex-u8">
-                      <div data-user-message-bubble="true">围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_codex_008\n&lt;/tracking_token&gt;</div>
-                    </div>
-                  </div>
-                  <div id="codex-exchange-thought" class="BQZwFn7g"><button type="button">思考了 33s <svg></svg></button></div>
-                  <div class="BQZwFn7g" style="display:contents">
-                    <div id="codex-exchange-assistant" data-chatgpt-assistant-response="" data-chatgpt-search-message-ids="codex-a8">
-                      <div data-chatgpt-selection-message-id="codex-a8">
-                        <div data-markdown-text-style="assistant-message"><p>codex-web 问答组隐藏回复。</p></div>
+        <div class="contents">
+          <div id="codex-virtual-track" class="relative shrink-0">
+            <div id="codex-gap-container" class="flex flex-col" style="display:flex;flex-direction:column;margin-top:160px;">
+              <div id="normal-exchange-flex-wrapper" style="margin-top:0px;">
+                <div id="normal-exchange-turn-key" data-turn-key="normal-turn-2">
+                  <div data-content-search-turn-key="normal-turn-2" id="normal-exchange-outer">
+                    <div id="normal-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:15</div>
+                    <div class="relative flex flex-col gap-1.5">
+                      <div data-talvt-turn-state="complete" class="group flex flex-col">
+                        <div data-spacing="activity">
+                          <div id="normal-mention-user" data-chatgpt-search-message-ids="normal-u2">
+                            <div data-user-message-bubble="true">请问日志里的 CGQA_PROMPT:example 是什么格式？</div>
+                          </div>
+                          <div id="normal-mention-assistant" data-chatgpt-search-message-ids="normal-a2">
+                            <div data-chatgpt-selection-message-id="normal-a2">
+                              <div data-markdown-text-style="assistant-message"><p>这是一个普通的示例回答。</p></div>
+                            </div>
+                          </div>
+                        </div>
+                        <span class="pointer-events-none block h-0"></span>
+                        <div id="normal-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
+                          <button type="button" aria-label="复制"><svg></svg></button>
+                          <button type="button" aria-label="反馈"><svg></svg></button>
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
-                <span class="pointer-events-none block h-0"></span>
-                <div id="codex-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
-                  <button type="button" aria-label="复制"><svg></svg></button>
-                  <button type="button" aria-label="反馈"><svg></svg></button>
-                  <button type="button" aria-label="朗读"><svg></svg></button>
-                  <button type="button" aria-label="分享"><svg></svg></button>
-                  <button type="button" aria-label="更多操作"><svg></svg></button>
-                </div>
               </div>
-            </div>
-          </div>
-        </div>
-        <div data-turn-key="normal-turn-2">
-          <div data-content-search-turn-key="normal-turn-2" id="normal-exchange-outer">
-            <div id="normal-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:15</div>
-            <div class="relative flex flex-col gap-1.5">
-              <div data-talvt-turn-state="complete" class="group flex flex-col">
-                <div data-spacing="activity">
-                  <div id="normal-mention-user" data-chatgpt-search-message-ids="normal-u2">
-                    <div data-user-message-bubble="true">请问日志里的 CGQA_PROMPT:example 是什么格式？</div>
-                  </div>
-                  <div id="normal-mention-assistant" data-chatgpt-search-message-ids="normal-a2">
-                    <div data-chatgpt-selection-message-id="normal-a2">
-                      <div data-markdown-text-style="assistant-message"><p>这是一个普通的示例回答。</p></div>
+              <div id="codex-exchange-flex-wrapper" style="height:1.33333px;margin-top:12px;contain:size;overflow-y:clip;">
+                <div id="codex-exchange-turn-key" data-turn-key="codex-turn-8" style="min-height:40px;padding-bottom:16px;">
+                  <div data-content-search-turn-key="codex-turn-8" id="codex-exchange-outer">
+                    <div id="codex-exchange-timestamp" data-markdown-copy="exclude" class="flex justify-center py-4"><span class="font-medium">星期四</span> 23:09</div>
+                    <div class="relative flex flex-col gap-1.5">
+                      <div data-talvt-turn-state="complete" class="group flex flex-col">
+                        <div data-spacing="activity" id="codex-exchange-activity">
+                          <div class="BQZwFn7g" style="display:contents">
+                            <div id="codex-exchange-user" data-chatgpt-search-message-ids="codex-u8">
+                              <div data-user-message-bubble="true">围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_codex_008\n&lt;/tracking_token&gt;</div>
+                            </div>
+                          </div>
+                          <div id="codex-exchange-thought" class="BQZwFn7g"><button type="button">思考了 33s <svg></svg></button></div>
+                          <div class="BQZwFn7g" style="display:contents">
+                            <div id="codex-exchange-assistant" data-chatgpt-assistant-response="" data-chatgpt-search-message-ids="codex-a8">
+                              <div data-chatgpt-selection-message-id="codex-a8">
+                                <div data-markdown-text-style="assistant-message"><p>codex-web 问答组隐藏回复。</p></div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        <span class="pointer-events-none block h-0"></span>
+                        <div id="codex-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
+                          <button type="button" aria-label="复制"><svg></svg></button>
+                          <button type="button" aria-label="反馈"><svg></svg></button>
+                          <button type="button" aria-label="朗读"><svg></svg></button>
+                          <button type="button" aria-label="分享"><svg></svg></button>
+                          <button type="button" aria-label="更多操作"><svg></svg></button>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
-                <span class="pointer-events-none block h-0"></span>
-                <div id="normal-exchange-turn-actions" data-markdown-copy="exclude" class="nqqZbm7s mt-1.5 flex turn-action-controls">
-                  <button type="button" aria-label="复制"><svg></svg></button>
-                  <button type="button" aria-label="反馈"><svg></svg></button>
+              </div>
+              <div id="codex-exchange-flex-wrapper-2" style="height:1.33333px;margin-top:12px;contain:size;overflow-y:clip;">
+                <div data-turn-key="codex-turn-9">
+                  <div data-content-search-turn-key="codex-turn-9">
+                    <div class="relative flex flex-col gap-1.5">
+                      <div data-talvt-turn-state="complete" class="group flex flex-col">
+                        <div data-spacing="activity">
+                          <div class="BQZwFn7g" style="display:contents">
+                            <div id="codex-exchange-user-2" data-chatgpt-search-message-ids="codex-u9">
+                              <div data-user-message-bubble="true">围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;tracking_token&gt;\nCGQA_PROMPT:prompt_codex_009\n&lt;/tracking_token&gt;</div>
+                            </div>
+                          </div>
+                          <div class="BQZwFn7g" style="display:contents">
+                            <div id="codex-exchange-assistant-2" data-chatgpt-assistant-response="" data-chatgpt-search-message-ids="codex-a9">
+                              <div data-chatgpt-selection-message-id="codex-a9">
+                                <div data-markdown-text-style="assistant-message"><p>codex-web 第二条隐藏回复。</p></div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
       `);
+      // Simulate ChatGPT talvt virtualizer computing track height = marginTop + visibleHeight + 2 * (1.33333 + 12)
+      const normalH = document.querySelector("#normal-exchange-flex-wrapper").getBoundingClientRect().height;
+      const track = document.querySelector("#codex-virtual-track");
+      track.style.height = `${(160 + normalH + 2 * (1.33333 + 12)).toFixed(2)}px`;
     });
 
     // Wait for the scheduled restore pass to catch the newly added turns even with 0 stored threads.
@@ -843,6 +881,34 @@ async function checkHiddenTurnDurability(browser) {
         flatThoughtDisplay: displayOf("#flat-thought-before-assistant"),
         flatAssistantDisplay: displayOf("#flat-assistant-turn"),
         flatActionDisplay: displayOf("#flat-icon-action-bar"),
+        codexExchangeShellDisplay: displayOf("#codex-exchange-flex-wrapper"),
+        codexExchangeZeroGap: Math.abs(
+          document.querySelector("#codex-gap-container").getBoundingClientRect().height
+          - document.querySelector("#normal-exchange-flex-wrapper").getBoundingClientRect().height
+        ) < 1,
+        codexTrackTrimAttr: document.querySelector("#codex-virtual-track").getAttribute("data-cgqa-hidden-track-trim"),
+        codexTrackTrimmedExactHeight: Math.abs(
+          document.querySelector("#codex-virtual-track").getBoundingClientRect().height
+          - (160 + document.querySelector("#normal-exchange-flex-wrapper").getBoundingClientRect().height)
+        ) < 1,
+        codexTrackSurvivesReactHeightWrite: (() => {
+          const track = document.querySelector("#codex-virtual-track");
+          const expected = 160 + document.querySelector("#normal-exchange-flex-wrapper").getBoundingClientRect().height;
+          const prevStyle = track.style.height;
+          track.style.height = `${(expected + 80).toFixed(2)}px`;
+          const afterWrite = track.getBoundingClientRect().height;
+          track.style.height = prevStyle;
+          return Math.abs(afterWrite - expected) < 1;
+        })(),
+        codexExchangeOffscreenMeasureWorks: (() => {
+          const turn = document.querySelector("#codex-exchange-assistant");
+          turn.classList.add("cgqa-offscreen-measure-host");
+          const measuredWidth = turn.getBoundingClientRect().width;
+          const shellDisplayWhileMeasuring = getComputedStyle(document.querySelector("#codex-exchange-flex-wrapper")).display;
+          turn.classList.remove("cgqa-offscreen-measure-host");
+          return measuredWidth >= 700 && shellDisplayWhileMeasuring === "contents";
+        })(),
+        codexExchangeDiscoverableInsideHiddenShell: CGQAChatGPTDom.getAssistantMessageRecords().some((rec) => rec.messageId === "codex-a8"),
         codexExchangeTimestampDisplay: displayOf("#codex-exchange-timestamp"),
         codexExchangeUserDisplay: displayOf("#codex-exchange-user"),
         codexExchangeThoughtDisplay: displayOf("#codex-exchange-thought"),
@@ -864,6 +930,13 @@ async function checkHiddenTurnDurability(browser) {
       flatThoughtDisplay: "none",
       flatAssistantDisplay: "none",
       flatActionDisplay: "none",
+      codexExchangeShellDisplay: "none",
+      codexExchangeZeroGap: true,
+      codexTrackTrimAttr: "flow-root",
+      codexTrackTrimmedExactHeight: true,
+      codexTrackSurvivesReactHeightWrite: true,
+      codexExchangeOffscreenMeasureWorks: true,
+      codexExchangeDiscoverableInsideHiddenShell: true,
       codexExchangeTimestampDisplay: "none",
       codexExchangeUserDisplay: "none",
       codexExchangeThoughtDisplay: "none",
@@ -874,6 +947,59 @@ async function checkHiddenTurnDurability(browser) {
       normalAssistantDisplay: "block",
       normalTurnActionsDisplay: "block"
     }, "untracked plugin turns, codex-web exchange timestamps, and sentinel-separated turn-action-controls hide cleanly while normal turns, timestamps and action bars stay visible");
+
+    // 1b. Mid-conversation virtualizer safety: when unmounted turns exist below the mounted window
+    //     (large surplus beyond hidden shells' virtual sum or non-zero margin-bottom), track trim must
+    //     release immediately so scrollbar range stays intact, and re-engage once back at the tail.
+    const virtualizerSafety = await page.evaluate(() => {
+      const track = document.querySelector("#codex-virtual-track");
+      const win = document.querySelector("#codex-gap-container");
+      const normalWrapper = document.querySelector("#normal-exchange-flex-wrapper");
+      const normalH = normalWrapper.getBoundingClientRect().height;
+      const tailStyleHeight = track.style.height;
+
+      // Case A: 20 unmounted turns below (+4000px surplus, non-trailing hidden turn + large surplus)
+      track.style.height = `${(160 + normalH + 4000).toFixed(2)}px`;
+      win.append(normalWrapper); // now visible turn is last, hidden shells are in the middle
+      CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
+      const midUnmountedAttr = track.getAttribute("data-cgqa-hidden-track-trim");
+      const midUnmountedHeight = Math.round(track.getBoundingClientRect().height);
+
+      // Case B: Hidden shells in the middle, NO unmounted turns below (surplus === 2 * 13.33333px)
+      track.style.height = `${(160 + normalH + 2 * (1.33333 + 12)).toFixed(2)}px`;
+      CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
+      const middleTailTrimAttr = track.getAttribute("data-cgqa-hidden-track-trim");
+      const middleTailTrimExact = Math.abs(track.getBoundingClientRect().height - (160 + normalH)) < 1;
+
+      // Case C: Non-zero margin-bottom on window reserves unmounted turns below -> never trim
+      win.style.marginBottom = "800px";
+      CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
+      const marginBottomGuardAttr = track.getAttribute("data-cgqa-hidden-track-trim");
+
+      // Restore original tail layout
+      win.style.marginBottom = "";
+      win.prepend(normalWrapper);
+      track.style.height = tailStyleHeight;
+      CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
+      const restoredTrimAttr = track.getAttribute("data-cgqa-hidden-track-trim");
+
+      return {
+        midUnmountedAttr,
+        midUnmountedPreservedHeight: midUnmountedHeight >= Math.round(160 + normalH + 3990),
+        middleTailTrimAttr,
+        middleTailTrimExact,
+        marginBottomGuardAttr,
+        restoredTrimAttr
+      };
+    });
+    assert.deepEqual(virtualizerSafety, {
+      midUnmountedAttr: null,
+      midUnmountedPreservedHeight: true,
+      middleTailTrimAttr: "flow-root",
+      middleTailTrimExact: true,
+      marginBottomGuardAttr: null,
+      restoredTrimAttr: "flow-root"
+    }, "virtualizer track trim preserves unmounted scroll height mid-conversation and removes phantom hidden-turn tail at conversation end");
 
     // 2. React className reconciliation wipe must not unhide the turn or its sibling chrome,
     //    and hidden turns must remain discoverable in active page branch for refresh/widgets.
@@ -1010,6 +1136,7 @@ async function checkHiddenTurnDurability(browser) {
       document.querySelector("#deleted-user-turn")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#flat-user-turn")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#codex-exchange-user")?.closest(".BQZwFn7g")?.remove();
+      document.querySelector("#codex-exchange-user-2")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#virtualized-user-turn")?.remove();
       document.querySelector("#collapsed-user-turn")?.remove();
       document.querySelector("#fast-scroll-u7")?.remove();
@@ -1028,6 +1155,8 @@ async function checkHiddenTurnDurability(browser) {
       deletedActionDisplay: getComputedStyle(document.querySelector("#deleted-action-row")).display,
       flatThoughtDisplay: getComputedStyle(document.querySelector("#flat-thought-before-assistant")).display,
       flatActionDisplay: getComputedStyle(document.querySelector("#flat-icon-action-bar")).display,
+      codexExchangeShellDisplay: getComputedStyle(document.querySelector("#codex-exchange-flex-wrapper")).display,
+      codexTrackTrimAttr: document.querySelector("#codex-virtual-track").getAttribute("data-cgqa-hidden-track-trim"),
       codexExchangeTimestampDisplay: getComputedStyle(document.querySelector("#codex-exchange-timestamp")).display,
       codexExchangeTurnActionsDisplay: getComputedStyle(document.querySelector("#codex-exchange-turn-actions")).display,
       deletedAssistantDisplay: getComputedStyle(document.querySelector("#deleted-assistant-turn")).display,
@@ -1042,6 +1171,8 @@ async function checkHiddenTurnDurability(browser) {
       deletedActionDisplay: "block",
       flatThoughtDisplay: "block",
       flatActionDisplay: "block",
+      codexExchangeShellDisplay: "block",
+      codexTrackTrimAttr: null,
       codexExchangeTimestampDisplay: "block",
       codexExchangeTurnActionsDisplay: "block",
       deletedAssistantDisplay: "block",

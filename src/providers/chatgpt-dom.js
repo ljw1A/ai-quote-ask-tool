@@ -11,7 +11,10 @@
   const HIDDEN_THOUGHT_CONTROL_CLASS = "cgqa-thought-control-hidden";
   const HIDDEN_THOUGHT_CONTROL_ATTR = "data-cgqa-hidden-thought-control";
   const HIDDEN_TURN_CHROME_ATTR = "data-cgqa-hidden-turn-chrome";
+  const HIDDEN_TURN_SHELL_ATTR = "data-cgqa-hidden-turn-shell";
+  const HIDDEN_TRACK_TRIM_ATTR = "data-cgqa-hidden-track-trim";
   const HIDDEN_CHROME_SELECTOR = `[${HIDDEN_THOUGHT_CONTROL_ATTR}='true'], [${HIDDEN_TURN_CHROME_ATTR}='true']`;
+  const HIDDEN_DECORATION_SELECTOR = `${HIDDEN_CHROME_SELECTOR}, [${HIDDEN_TURN_SHELL_ATTR}='true'], [${HIDDEN_TRACK_TRIM_ATTR}]`;
   const PLUGIN_PROMPT_TAGGED_TOKEN_RE = /<tracking_token>\s*(CGQA_PROMPT:[\w:-]+)\s*<\/tracking_token>/i;
   const PLUGIN_PROMPT_QUOTE_ENVELOPE_RE = /(?:^|\n)\s*围绕\s*提问\s*(\d+)\s*的批注提问[\s\S]{0,120}这是插件生成的临时批注追问/;
   const PLUGIN_PROMPT_QUICK_ENVELOPE_RE = /(?:^|\n)\s*隐藏提问\s*(\d+)[\s\S]{0,120}这是插件生成的临时隐藏提问/;
@@ -6983,6 +6986,7 @@
         || node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)
         || node.getAttribute(HIDDEN_THOUGHT_CONTROL_ATTR) === "true"
         || node.getAttribute(HIDDEN_TURN_CHROME_ATTR) === "true"
+        || node.getAttribute(HIDDEN_TURN_SHELL_ATTR) === "true"
       )
     );
   }
@@ -7051,6 +7055,12 @@
       delete node.dataset.cgqaHiddenThoughtControl;
       delete node.dataset.cgqaHiddenTurnChrome;
     });
+    document.querySelectorAll(`[${HIDDEN_TURN_SHELL_ATTR}='true']`).forEach((node) => {
+      node.removeAttribute(HIDDEN_TURN_SHELL_ATTR);
+    });
+    document.querySelectorAll(`[${HIDDEN_TRACK_TRIM_ATTR}]`).forEach((node) => {
+      node.removeAttribute(HIDDEN_TRACK_TRIM_ATTR);
+    });
   }
 
   function syncHiddenMainTurns(targets, context, options = {}) {
@@ -7082,7 +7092,7 @@
       if (hiddenTurns.length > 0) {
         hiddenTurns.forEach((turn) => unhideMainTurn(turn));
       }
-      if (document.querySelector(HIDDEN_CHROME_SELECTOR)) {
+      if (document.querySelector(HIDDEN_DECORATION_SELECTOR)) {
         clearOrphanHiddenChrome();
       }
       return {
@@ -7131,8 +7141,14 @@
       hideMainTurn(turn, target);
     });
 
+    if (!scopedTurns) {
+      reconcileHiddenTurnShells();
+    }
+
     if (!scopedTurns && turnsToDecorate.size === 0) {
       clearOrphanHiddenChrome();
+    } else if (!scopedTurns || document.querySelector(`[${HIDDEN_TURN_SHELL_ATTR}='true'], [${HIDDEN_TRACK_TRIM_ATTR}]`)) {
+      syncHiddenVirtualizerTracks();
     }
 
     return {
@@ -7335,6 +7351,9 @@
     }
 
     if (!needsSync) {
+      if (document.querySelector(`[${HIDDEN_TRACK_TRIM_ATTR}]`)) {
+        syncHiddenVirtualizerTracks();
+      }
       return false;
     }
     syncHiddenMainTurns(targets, null, options);
@@ -7382,6 +7401,7 @@
     }
     hideThoughtControlsForTurn(turn);
     hideSiblingChromeForTurn(turn);
+    syncHiddenTurnShellForTurn(turn);
     if (turn.dataset.cgqaHiddenThreadId !== (target.threadId || "")) {
       turn.dataset.cgqaHiddenThreadId = target.threadId || "";
     }
@@ -7392,6 +7412,10 @@
 
   function unhideMainTurn(turn) {
     clearOffscreenMeasureHost(turn);
+    const hiddenShell = turn.closest(`[${HIDDEN_TURN_SHELL_ATTR}='true']`);
+    if (hiddenShell) {
+      hiddenShell.removeAttribute(HIDDEN_TURN_SHELL_ATTR);
+    }
     if (turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.remove(HIDDEN_TURN_CLASS);
     }
@@ -7406,6 +7430,218 @@
     }
     unhideThoughtControlsForTurn(turn);
     unhideSiblingChromeForTurn(turn);
+  }
+
+  function hasOnlyOneContentChild(parent, targetChild) {
+    if (!parent || !targetChild || targetChild.parentElement !== parent) {
+      return false;
+    }
+    for (let index = 0; index < parent.children.length; index += 1) {
+      const child = parent.children[index];
+      if (child !== targetChild && !isInertEmptySpacer(child)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function parsePxNumber(value) {
+    if (typeof value === "number") {
+      return Number.isFinite(value) ? value : 0;
+    }
+    const text = String(value || "").trim();
+    if (!text) {
+      return 0;
+    }
+    const match = text.match(/^(-?\d+(?:\.\d+)?)px$/i);
+    return match ? Number(match[1]) : 0;
+  }
+
+  function getHiddenShellVirtualContribution(shell) {
+    if (!shell || shell.nodeType !== Node.ELEMENT_NODE) {
+      return 0;
+    }
+    const inlineHeight = Math.max(
+      0,
+      parsePxNumber(shell.style.height),
+      parsePxNumber(shell.style.minHeight)
+    );
+    const computed = getComputedStyle(shell);
+    const marginTop = Math.max(0, parsePxNumber(shell.style.marginTop) || parsePxNumber(computed.marginTop));
+    const marginBottom = Math.max(0, parsePxNumber(shell.style.marginBottom) || parsePxNumber(computed.marginBottom));
+    return inlineHeight + marginTop + marginBottom;
+  }
+
+  function getViewportBottomForTrack(trackEl) {
+    const winHeight = Number(window.innerHeight) || 0;
+    const scroller = (trackEl && trackEl.closest(".thread-scroll-container, [class*='group/scroll-root']"))
+      || getChatScrollRoot();
+    if (scroller && scroller !== document.body && scroller !== document.documentElement) {
+      const rect = scroller.getBoundingClientRect();
+      if (rect.height > 0) {
+        return winHeight > 0 ? Math.min(winHeight, rect.bottom) : rect.bottom;
+      }
+    }
+    return winHeight;
+  }
+
+  function isVirtualizerContainerCandidate(node) {
+    return Boolean(
+      node
+      && node.nodeType === Node.ELEMENT_NODE
+      && node !== document.body
+      && node !== document.documentElement
+      && !node.matches("main, .thread-scroll-container, [class*='group/scroll-root'], [class*='transcriptContent']")
+      && !node.matches(PLUGIN_UI_SELECTOR)
+      && !node.querySelector(PLUGIN_UI_SELECTOR)
+    );
+  }
+
+  function syncHiddenVirtualizerTracks() {
+    const desiredTracks = new Set();
+    const seenWindows = new Set();
+    const shells = document.querySelectorAll(`[${HIDDEN_TURN_SHELL_ATTR}='true']`);
+
+    for (let i = 0; i < shells.length; i += 1) {
+      const windowEl = shells[i].parentElement;
+      if (!windowEl || seenWindows.has(windowEl)) {
+        continue;
+      }
+      seenWindows.add(windowEl);
+      if (!isVirtualizerContainerCandidate(windowEl) || !isInActivePageBranch(windowEl)) {
+        continue;
+      }
+
+      const trackEl = windowEl.parentElement;
+      if (!isVirtualizerContainerCandidate(trackEl) || !hasOnlyOneContentChild(trackEl, windowEl)) {
+        continue;
+      }
+
+      const children = Array.from(windowEl.children);
+      const hiddenShells = [];
+      let lastNonSpacerChild = null;
+      for (let j = 0; j < children.length; j += 1) {
+        const child = children[j];
+        if (child.getAttribute(HIDDEN_TURN_SHELL_ATTR) === "true") {
+          hiddenShells.push(child);
+          lastNonSpacerChild = child;
+        } else if (!isInertEmptySpacer(child)) {
+          lastNonSpacerChild = child;
+        }
+      }
+      if (!hiddenShells.length) {
+        continue;
+      }
+
+      const windowComputed = getComputedStyle(windowEl);
+      const windowMarginBottom = parsePxNumber(windowEl.style.marginBottom) || parsePxNumber(windowComputed.marginBottom);
+      if (windowMarginBottom > 1) {
+        continue;
+      }
+
+      const windowMarginTop = Math.max(0, parsePxNumber(windowEl.style.marginTop) || parsePxNumber(windowComputed.marginTop));
+      const windowGap = Math.max(0, parsePxNumber(windowComputed.rowGap));
+      const hiddenVirtualSum = hiddenShells.reduce((sum, node) => {
+        return sum + getHiddenShellVirtualContribution(node) + windowGap;
+      }, 0);
+      const windowRect = windowEl.getBoundingClientRect();
+      const windowActualHeight = windowRect.height > 0 ? windowRect.height : windowEl.offsetHeight;
+      const windowActualSpan = windowMarginTop + windowActualHeight;
+
+      const trackStyledHeight = Math.max(
+        0,
+        parsePxNumber(trackEl.style.height),
+        parsePxNumber(trackEl.style.minHeight)
+      );
+      if (trackStyledHeight <= 0) {
+        continue;
+      }
+      const trackRect = trackEl.getBoundingClientRect();
+      const surplus = trackStyledHeight - windowActualSpan;
+      if (surplus <= 1) {
+        continue;
+      }
+
+      const hasTrailingHiddenShell = Boolean(
+        lastNonSpacerChild && lastNonSpacerChild.getAttribute(HIDDEN_TURN_SHELL_ATTR) === "true"
+      );
+      const viewportBottom = getViewportBottomForTrack(trackEl);
+      const nearViewportBottom = viewportBottom <= 0
+        || windowRect.height <= 0
+        || windowRect.bottom <= viewportBottom + 240;
+      const exactTolerance = Math.min(24, Math.max(8, hiddenShells.length * 3));
+      const matchesHiddenVirtualSum = hiddenVirtualSum > 0
+        && Math.abs(surplus - hiddenVirtualSum) <= exactTolerance;
+      const trailingFallbackMatch = hasTrailingHiddenShell
+        && nearViewportBottom
+        && (
+          (hiddenVirtualSum > 0 && surplus <= hiddenVirtualSum + Math.max(32, hiddenShells.length * 48))
+          || (viewportBottom > 0 && (trackRect.height > 0 || windowRect.height > 0) && windowRect.bottom <= viewportBottom + 40)
+        );
+
+      if (matchesHiddenVirtualSum || trailingFallbackMatch) {
+        desiredTracks.add(trackEl);
+      }
+    }
+
+    document.querySelectorAll(`[${HIDDEN_TRACK_TRIM_ATTR}]`).forEach((node) => {
+      if (!desiredTracks.has(node)) {
+        node.removeAttribute(HIDDEN_TRACK_TRIM_ATTR);
+      }
+    });
+
+    desiredTracks.forEach((trackEl) => {
+      const existingTrim = trackEl.getAttribute(HIDDEN_TRACK_TRIM_ATTR);
+      const trimValue = existingTrim || (getComputedStyle(trackEl).display === "block" ? "flow-root" : "true");
+      if (existingTrim !== trimValue) {
+        trackEl.setAttribute(HIDDEN_TRACK_TRIM_ATTR, trimValue);
+      }
+    });
+  }
+
+  function getExchangeShellForTurn(turn) {
+    if (!turn || typeof turn.closest !== "function") {
+      return null;
+    }
+    let shell = turn.closest("[data-turn-key]") || turn.closest("[data-content-search-turn-key]");
+    if (!shell || shell === turn || shell === document.body || shell === document.documentElement) {
+      return null;
+    }
+    // In ChatGPT codex-web, each [data-turn-key] sits inside an unnamed single-child
+    // <div> flex item carrying non-collapsing margin-top (e.g. 12px) inside `div.flex.flex-col`.
+    // Climb to that single-child wrapper so hidden exchanges contribute 0px of flex margin/gap.
+    const parent = shell.parentElement;
+    if (parent
+      && hasOnlyOneContentChild(parent, shell)
+      && isVirtualizerContainerCandidate(parent)
+      && parent.parentElement
+      && (parent.parentElement.children.length > 1 || parent.parentElement.classList.contains("flex-col"))) {
+      shell = parent;
+    }
+    return shell;
+  }
+
+  function syncHiddenTurnShellForTurn(turn) {
+    const shell = getExchangeShellForTurn(turn);
+    if (!shell) {
+      return;
+    }
+    if (isSingleExchangeWrapper(shell, turn)) {
+      if (shell.getAttribute(HIDDEN_TURN_SHELL_ATTR) !== "true") {
+        shell.setAttribute(HIDDEN_TURN_SHELL_ATTR, "true");
+      }
+    } else if (shell.hasAttribute(HIDDEN_TURN_SHELL_ATTR)) {
+      shell.removeAttribute(HIDDEN_TURN_SHELL_ATTR);
+    }
+  }
+
+  function reconcileHiddenTurnShells() {
+    document.querySelectorAll(`[${HIDDEN_TURN_SHELL_ATTR}='true']`).forEach((shell) => {
+      const hiddenTurn = shell.querySelector(HIDDEN_TURN_SELECTOR);
+      if (!hiddenTurn || !isSingleExchangeWrapper(shell, hiddenTurn)) {
+        shell.removeAttribute(HIDDEN_TURN_SHELL_ATTR);
+      }
+    });
   }
 
   function hideThoughtControlsForTurn(turn) {

@@ -2914,8 +2914,22 @@ html.cgqa-citation-probing [role="dialog"]:not(.cgqa-root *) {
 .cgqa-native-control-hidden,
 .cgqa-thought-control-hidden,
 [data-cgqa-hidden-thought-control="true"],
-[data-cgqa-hidden-turn-chrome="true"] {
+[data-cgqa-hidden-turn-chrome="true"],
+[data-cgqa-hidden-turn-shell="true"] {
   display: none !important;
+}
+
+[data-cgqa-hidden-turn-shell="true"]:has(.cgqa-offscreen-measure-host, .cgqa-citation-probe-host, .cgqa-widget-spotlight-turn) {
+  display: contents !important;
+}
+
+[data-cgqa-hidden-track-trim] {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+[data-cgqa-hidden-track-trim="flow-root"] {
+  display: flow-root !important;
 }
 
 .cgqa-provider-input-blocker[hidden] {
