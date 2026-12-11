@@ -11,7 +11,10 @@
   const HIDDEN_THOUGHT_CONTROL_CLASS = "cgqa-thought-control-hidden";
   const HIDDEN_THOUGHT_CONTROL_ATTR = "data-cgqa-hidden-thought-control";
   const PLUGIN_PROMPT_TAGGED_TOKEN_RE = /<tracking_token>\s*(CGQA_PROMPT:[\w:-]+)\s*<\/tracking_token>/i;
+  const PLUGIN_PROMPT_QUOTE_ENVELOPE_RE = /(?:^|\n)\s*围绕\s*提问\s*(\d+)\s*的批注提问[\s\S]{0,120}这是插件生成的临时批注追问/;
+  const PLUGIN_PROMPT_QUICK_ENVELOPE_RE = /(?:^|\n)\s*隐藏提问\s*(\d+)[\s\S]{0,120}这是插件生成的临时隐藏提问/;
   const PLUGIN_PROMPT_PREAMBLE_RE = /(?:围绕\s*提问\s*\d+\s*的批注提问|隐藏提问\s*\d+|这是插件生成的临时(?:批注追问|隐藏提问))/;
+  const rememberedHiddenSignatures = new Set();
   const PLUGIN_UI_SELECTOR = ".cgqa-root, .cgqa-quick-ask-dock, .cgqa-dock-menu, .cgqa-selection-menu, .cgqa-provider-input-blocker, .cgqa-highlight-chip-layer, .cgqa-toast";
   const BLOCK_REFERENCE_SELECTOR = "pre, table";
   const SURFACE_SELECTOR = "[data-math], .math, .katex-display, .katex, math";
@@ -1409,20 +1412,39 @@
     );
   }
 
+  function hasPluginPromptMarker(text) {
+    if (!text) {
+      return false;
+    }
+    return text.includes("CGQA_PROMPT:")
+      || text.includes("这是插件生成的临时批注追问")
+      || text.includes("这是插件生成的临时隐藏提问");
+  }
+
   function extractPluginPromptTokenFromUserText(text) {
     const raw = String(text || "");
-    if (!raw || !raw.includes("CGQA_PROMPT:")) {
+    if (!raw) {
       return "";
     }
-    const taggedMatch = raw.match(PLUGIN_PROMPT_TAGGED_TOKEN_RE);
-    if (taggedMatch) {
-      return taggedMatch[1];
-    }
-    if (PLUGIN_PROMPT_PREAMBLE_RE.test(raw)) {
-      const tokenMatch = raw.match(/\b(CGQA_PROMPT:[\w:-]+)/);
-      if (tokenMatch) {
-        return tokenMatch[1];
+    if (raw.includes("CGQA_PROMPT:")) {
+      const taggedMatch = raw.match(PLUGIN_PROMPT_TAGGED_TOKEN_RE);
+      if (taggedMatch) {
+        return taggedMatch[1];
       }
+      if (PLUGIN_PROMPT_PREAMBLE_RE.test(raw)) {
+        const tokenMatch = raw.match(/\b(CGQA_PROMPT:[\w:-]+)/);
+        if (tokenMatch) {
+          return tokenMatch[1];
+        }
+      }
+    }
+    const quoteEnvelopeMatch = raw.match(PLUGIN_PROMPT_QUOTE_ENVELOPE_RE);
+    if (quoteEnvelopeMatch) {
+      return `CGQA_PROMPT:collapsed-quote-${quoteEnvelopeMatch[1]}`;
+    }
+    const quickEnvelopeMatch = raw.match(PLUGIN_PROMPT_QUICK_ENVELOPE_RE);
+    if (quickEnvelopeMatch) {
+      return `CGQA_PROMPT:collapsed-quick-${quickEnvelopeMatch[1]}`;
     }
     return "";
   }
@@ -1431,8 +1453,7 @@
     const turns = document.querySelectorAll(TURN_SELECTOR);
     for (let i = 0; i < turns.length; i += 1) {
       const userNode = getUserNode(turns[i]);
-      const text = userNode && userNode.textContent;
-      if (text && text.includes("CGQA_PROMPT:")) {
+      if (hasPluginPromptMarker(userNode && userNode.textContent)) {
         return true;
       }
     }
@@ -1444,6 +1465,7 @@
     const includeUntracked = Boolean(options && options.includeUntrackedPluginPrompts);
 
     if (normalizedTargets.length === 0 && !includeUntracked) {
+      rememberedHiddenSignatures.clear();
       const scopedTurns = getTurnsFromScanContext(context);
       const hiddenTurns = scopedTurns
         ? scopedTurns.filter(isPluginHiddenTurn)
@@ -1456,7 +1478,8 @@
       };
     }
 
-    if (normalizedTargets.length === 0 && includeUntracked && !context && !hasPotentialPluginPromptTextOnPage()) {
+    if (normalizedTargets.length === 0 && includeUntracked && !context
+      && rememberedHiddenSignatures.size === 0 && !hasPotentialPluginPromptTextOnPage()) {
       const hiddenTurns = document.querySelectorAll(HIDDEN_TURN_SELECTOR);
       if (hiddenTurns.length > 0) {
         hiddenTurns.forEach((turn) => unhideMainTurn(turn));
@@ -1486,7 +1509,7 @@
         return;
       }
       if (record.role === "assistant" && !turnsToDecorate.has(record.turn)) {
-        const target = findHideTargetForAssistantRecord(record, normalizedTargets);
+        const target = findHideTargetForAssistantRecord(record, normalizedTargets, options);
         if (target) {
           turnsToDecorate.set(record.turn, target);
         }
@@ -1555,24 +1578,46 @@
       return tracked;
     }
     const detectedToken = extractPluginPromptTokenFromUserText(text);
-    if (!detectedToken || (excludedToken && detectedToken === excludedToken)) {
-      return null;
+    if (detectedToken && (!excludedToken || detectedToken !== excludedToken)) {
+      return {
+        threadId: "",
+        promptToken: detectedToken,
+        nativePromptSignature: "",
+        assistantSignature: "",
+        untracked: true
+      };
     }
-    return {
-      threadId: "",
-      promptToken: detectedToken,
-      nativePromptSignature: "",
-      assistantSignature: "",
-      untracked: true
-    };
+    if (signature && rememberedHiddenSignatures.has(signature)) {
+      return {
+        threadId: "",
+        promptToken: `CGQA_PROMPT:remembered-${signature}`,
+        nativePromptSignature: signature,
+        assistantSignature: "",
+        untracked: true
+      };
+    }
+    return null;
   }
 
-  function findHideTargetForAssistantRecord(record, targets) {
+  function findHideTargetForAssistantRecord(record, targets, options = {}) {
     const signature = getTurnRecordSignature(record);
     if (!signature) {
       return null;
     }
-    return targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
+    const tracked = targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
+    if (tracked || !options || !options.includeUntrackedPluginPrompts) {
+      return tracked;
+    }
+    if (rememberedHiddenSignatures.has(signature)) {
+      return {
+        threadId: "",
+        promptToken: `CGQA_PROMPT:remembered-${signature}`,
+        nativePromptSignature: "",
+        assistantSignature: signature,
+        untracked: true
+      };
+    }
+    return null;
   }
 
   function findNextAssistantRecord(records, startIndex) {
@@ -1588,6 +1633,11 @@
   }
 
   function hideMainTurn(turn, target) {
+    const turnId = getTurnId(turn);
+    if (turnId) {
+      rememberedHiddenSignatures.add(`message:${turnId}`);
+      rememberedHiddenSignatures.add(`turn:${turnId}`);
+    }
     if (!turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.add(HIDDEN_TURN_CLASS);
     }

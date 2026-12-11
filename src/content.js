@@ -34,6 +34,10 @@
     pendingStreamSaveThreadId: "",
     delayedMainChatVisibilityTimer: 0,
     scrollSyncTimer: 0,
+    lastScrollSyncAt: 0,
+    scrollObserver: null,
+    scrollObserverTarget: null,
+    scrollObserverTimer: 0,
     active: false,
     creatingThread: false,
     loadingConversation: false,
@@ -93,7 +97,9 @@
   const WIDGET_STREAM_MAX_IDLE_MS = 3600;
   const WIDGET_SAVE_DEBOUNCE_MS = 500;
   const RESTORE_DELAYS_MS = [300, 1200, 3000, 6000, 12000];
-  const SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS = 280;
+  const SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS = 220;
+  const SCROLL_VISIBILITY_SYNC_THROTTLE_MS = 240;
+  const SCROLL_OBSERVER_IDLE_MS = 650;
   const LOCATION_CHECK_DELAYS_MS = [0, 250, 1000];
   const PROMPT_TOKEN_PREFIX = "CGQA_PROMPT";
 
@@ -370,7 +376,114 @@
     if (event && shouldIgnoreScrollTarget(event.target)) {
       return;
     }
+    ensureScrollVisibilityObserver(event && event.target);
     scheduleScrollVisibilitySync();
+  }
+
+  function getScrollObserverTarget(scrollTarget) {
+    if (scrollTarget
+      && scrollTarget.nodeType === Node.ELEMENT_NODE
+      && scrollTarget !== document.documentElement
+      && scrollTarget !== document.body
+      && scrollTarget.isConnected
+      && !shouldIgnoreScrollTarget(scrollTarget)) {
+      return scrollTarget;
+    }
+    const providerScroller = provider && typeof provider.getScrollContainer === "function"
+      ? provider.getScrollContainer()
+      : null;
+    if (providerScroller
+      && providerScroller.nodeType === Node.ELEMENT_NODE
+      && providerScroller !== document.documentElement
+      && providerScroller !== document.body
+      && providerScroller.isConnected) {
+      return providerScroller;
+    }
+    const main = document.querySelector("main");
+    return main && main.isConnected ? main : null;
+  }
+
+  function ensureScrollVisibilityObserver(scrollTarget) {
+    if (typeof MutationObserver !== "function"
+      || !provider
+      || typeof provider.hideAddedPluginTurns !== "function") {
+      return;
+    }
+    const target = getScrollObserverTarget(scrollTarget);
+    if (!target) {
+      return;
+    }
+    if (state.scrollObserver && state.scrollObserverTarget !== target) {
+      clearScrollObserver();
+    }
+    if (!state.scrollObserver) {
+      const observer = new MutationObserver(handleScrollMutations);
+      observer.observe(target, { childList: true, subtree: true, characterData: true });
+      state.scrollObserver = observer;
+      state.scrollObserverTarget = target;
+    }
+    if (state.scrollObserverTimer) {
+      clearTimeout(state.scrollObserverTimer);
+    }
+    state.scrollObserverTimer = setTimeout(clearScrollObserver, SCROLL_OBSERVER_IDLE_MS);
+  }
+
+  function handleScrollMutations(mutations) {
+    if (!state.active || !provider || state.loadingConversation || state.submittingPrompt
+      || state.pendingResponse || shouldKeepProviderUiVisibleDuringSend() || !canRun()
+      || typeof provider.hideAddedPluginTurns !== "function") {
+      return;
+    }
+    const addedElements = [];
+    const seen = new Set();
+    for (let i = 0; i < mutations.length; i += 1) {
+      const mutation = mutations[i];
+      if (!mutation) {
+        continue;
+      }
+      if (mutation.type === "characterData") {
+        const parentEl = mutation.target && mutation.target.parentElement;
+        if (parentEl && !seen.has(parentEl) && !isPluginUi(parentEl)) {
+          seen.add(parentEl);
+          addedElements.push(parentEl);
+        }
+        continue;
+      }
+      if (!mutation.addedNodes || !mutation.addedNodes.length) {
+        continue;
+      }
+      for (let j = 0; j < mutation.addedNodes.length; j += 1) {
+        const added = mutation.addedNodes[j];
+        const el = added && added.nodeType === Node.ELEMENT_NODE
+          ? added
+          : (added && added.nodeType === Node.TEXT_NODE && mutation.target && mutation.target.nodeType === Node.ELEMENT_NODE
+            ? mutation.target
+            : null);
+        if (!el || seen.has(el) || isPluginUi(el)) {
+          continue;
+        }
+        seen.add(el);
+        addedElements.push(el);
+      }
+    }
+    if (!addedElements.length) {
+      return;
+    }
+    provider.hideAddedPluginTurns(addedElements, getMainChatHideTargets(), {
+      includeUntrackedPluginPrompts: true
+    });
+  }
+
+  function clearScrollObserver() {
+    if (state.scrollObserverTimer) {
+      clearTimeout(state.scrollObserverTimer);
+      state.scrollObserverTimer = 0;
+    }
+    if (state.scrollObserver) {
+      state.scrollObserver.disconnect();
+      state.scrollObserver = null;
+    }
+    state.scrollObserverTarget = null;
   }
 
   function handleVisibilityChange() {
@@ -384,6 +497,10 @@
   }
 
   function scheduleScrollVisibilitySync() {
+    const now = Date.now();
+    if (now - state.lastScrollSyncAt >= SCROLL_VISIBILITY_SYNC_THROTTLE_MS) {
+      runScrollVisibilitySync();
+    }
     clearScrollSyncTimer();
     state.scrollSyncTimer = setTimeout(runScrollVisibilitySync, SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS);
   }
@@ -396,11 +513,18 @@
     state.scrollSyncTimer = 0;
   }
 
+  function resetScrollSyncState() {
+    clearScrollSyncTimer();
+    clearScrollObserver();
+    state.lastScrollSyncAt = 0;
+  }
+
   function runScrollVisibilitySync() {
     clearScrollSyncTimer();
     if (!state.active || !provider || state.loadingConversation || state.submittingPrompt || state.pendingResponse || !canRun()) {
       return;
     }
+    state.lastScrollSyncAt = Date.now();
     syncMainChatVisibility();
     if (state.threads.length > 0) {
       restorePersistedMarks();
@@ -1125,7 +1249,7 @@
 
   async function switchConversation() {
     state.loadingConversation = true;
-    clearScrollSyncTimer();
+    resetScrollSyncState();
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
     clearWidgetUpgradeTimers();
@@ -1163,7 +1287,7 @@
   function deactivateProvider() {
     clearSidePanelReconnectTimer();
     clearRestoreTimers();
-    clearScrollSyncTimer();
+    resetScrollSyncState();
     state.deletedMainChatTargets = [];
     state.deletedThreadIds.clear();
     clearWidgetUpgradeTimers();
@@ -2080,6 +2204,7 @@
       scanContext,
       messageIndex >= 0 ? messageIndex : thread.messages.length - 1
     );
+    clearScrollObserver();
     state.pendingResponse = pending;
     state.submittingPrompt = shouldKeepProviderUiVisibleDuringSubmit();
     if (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt) {
@@ -4901,7 +5026,7 @@
     destroyed = true;
     clearLocationCheckTimers();
     clearRestoreTimers();
-    clearScrollSyncTimer();
+    resetScrollSyncState();
     clearWidgetUpgradeTimers();
     if (state.sidePanelPort) {
       const port = state.sidePanelPort;

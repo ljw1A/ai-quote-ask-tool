@@ -837,8 +837,9 @@ async function checkHiddenTurnDurability(browser) {
       stillDiscoverable: true
     }, "data-attribute hiding survives React className reconciliation without breaking active-branch discovery");
 
-    // 3. Scroll-mounted virtualized turn after initial sync must be hidden automatically by debounced scroll sync,
-    //    while unrelated sidebar/code-block scroll events must be ignored.
+    // 3. Scroll-mounted virtualized turn (including ChatGPT "显示更多 ∨" collapsed bubble
+    //    whose trailing <tracking_token> is truncated out of DOM!) must be hidden automatically
+    //    by scroll sync, while unrelated sidebar/code-block scroll events must be ignored.
     const sidebarScrollDelta = await page.evaluate(() => {
       const container = document.querySelector("#active-workspace .transcriptContent-l_FOQD");
       container.insertAdjacentHTML("beforeend", `
@@ -851,6 +852,17 @@ async function checkHiddenTurnDurability(browser) {
             <div data-markdown-text-style="assistant-message"><p>平均时间复杂度 O(n log n)。</p></div>
           </div>
         </div>
+        <div id="collapsed-user-turn" data-chatgpt-search-message-ids="collapsed-u5">
+          <div data-user-message-bubble="true"><div>围绕 提问 1 的批注提问\n\n这是插件生成的临时批注追问，用于围绕当前引用片段继续提问。\n请优先根据本次 &lt;quote&gt; 和 &lt;user_question&gt; 回答。\n\n&lt;quote&gt;\nCarbon High\n&lt;/quote&gt;\n\n&lt;user_question&gt;\n快速排序的代码怎么写...</div><button type="button">显示更多 ∨</button></div>
+        </div>
+        <div id="collapsed-assistant-turn" data-chatgpt-search-message-ids="collapsed-a5">
+          <div data-chatgpt-selection-message-id="collapsed-a5">
+            <div data-markdown-text-style="assistant-message"><p>快速排序实现如下。</p></div>
+          </div>
+        </div>
+        <div id="normal-preamble-mention" data-chatgpt-search-message-ids="normal-u6">
+          <div data-user-message-bubble="true">我想问一下，“这是插件生成的临时批注追问”这句话是什么意思？</div>
+        </div>
       `);
       const before = fixtureTimeouts.size;
       document.querySelector("#fixture-sidebar-scroller").dispatchEvent(new Event("scroll", { bubbles: false }));
@@ -861,17 +873,73 @@ async function checkHiddenTurnDurability(browser) {
     await page.evaluate(() => {
       document.querySelector("#chat").dispatchEvent(new Event("scroll", { bubbles: false }));
     });
-    await page.waitForFunction(() => document.querySelector("#virtualized-user-turn")?.getAttribute("data-cgqa-hidden-turn") === "true", null, { timeout: 2000 });
+    await page.waitForFunction(() => document.querySelector("#virtualized-user-turn")?.getAttribute("data-cgqa-hidden-turn") === "true"
+      && document.querySelector("#collapsed-user-turn")?.getAttribute("data-cgqa-hidden-turn") === "true", null, { timeout: 2000 });
     const afterScrollMount = await page.evaluate(() => ({
       virtUserDisplay: getComputedStyle(document.querySelector("#virtualized-user-turn")).display,
       virtAssistantDisplay: getComputedStyle(document.querySelector("#virtualized-assistant-turn")).display,
+      collapsedUserDisplay: getComputedStyle(document.querySelector("#collapsed-user-turn")).display,
+      collapsedAssistantDisplay: getComputedStyle(document.querySelector("#collapsed-assistant-turn")).display,
+      normalPreambleMentionDisplay: getComputedStyle(document.querySelector("#normal-preamble-mention")).display,
       rehydratedClass: document.querySelector("#deleted-user-turn").classList.contains("cgqa-main-turn-hidden")
     }));
     assert.deepEqual(afterScrollMount, {
       virtUserDisplay: "none",
       virtAssistantDisplay: "none",
+      collapsedUserDisplay: "none",
+      collapsedAssistantDisplay: "none",
+      normalPreambleMentionDisplay: "block",
       rehydratedClass: true
-    }, "debounced scroll sync hides newly mounted virtualized plugin turns and repairs wiped classes");
+    }, "scroll sync hides newly mounted virtualized and 显示更多-collapsed plugin turns while keeping normal mentions visible");
+
+    // 3b. Zero-frame fast-scroll hiding (pre-paint microtask via short-lived scroll observer)
+    //     + reverse up-scroll orphaned assistant turn hiding via rememberedHiddenSignatures
+    //     + automatic 650ms idle disconnect leaving 0 permanent MutationObservers.
+    const fastScrollCheck = await page.evaluate(async () => {
+      const container = document.querySelector("#active-workspace .transcriptContent-l_FOQD");
+      document.querySelector("#chat").dispatchEvent(new Event("scroll", { bubbles: false }));
+      const observerActiveDuringScroll = fixtureObservers.size > 0;
+      container.insertAdjacentHTML("beforeend", `
+        <div id="fast-scroll-u7" data-chatgpt-search-message-ids="fast-u7">
+          <div data-user-message-bubble="true"><div>围绕 提问 3 的批注提问\n\n这是插件生成的临时批注追问。\n\n&lt;user_question&gt;\n堆排序...</div><button type="button">显示更多 ∨</button></div>
+        </div>
+        <div id="fast-scroll-a7" data-chatgpt-search-message-ids="fast-a7">
+          <div data-chatgpt-selection-message-id="fast-a7">
+            <div data-markdown-text-style="assistant-message"><p>堆排序说明。</p></div>
+          </div>
+        </div>
+      `);
+      // Simulate virtualizer unmounting deleted pair and scrolling UP so ONLY the assistant turn remounts first.
+      const deletedGroup = document.querySelector("#deleted-assistant-group");
+      const deletedUserShell = document.querySelector("#deleted-user-turn")?.closest(".BQZwFn7g");
+      deletedUserShell?.remove();
+      document.querySelector("#deleted-assistant-turn")?.remove();
+      deletedGroup.insertAdjacentHTML("beforeend", `
+        <div id="deleted-assistant-turn" data-chatgpt-search-message-ids="deleted-a1">
+          <div data-chatgpt-selection-message-id="deleted-a1">
+            <div data-markdown-text-style="assistant-message"><p>归并排序是一种分治排序算法。</p></div>
+          </div>
+        </div>
+      `);
+      // Only wait microtasks (NO setTimeout / NO paint frame!) — scroll observer must hide BEFORE paint!
+      await Promise.resolve();
+      await Promise.resolve();
+      return {
+        observerActiveDuringScroll,
+        fastUserHiddenImmediate: getComputedStyle(document.querySelector("#fast-scroll-u7")).display === "none",
+        fastAssistantHiddenImmediate: getComputedStyle(document.querySelector("#fast-scroll-a7")).display === "none",
+        orphanUpScrollAssistantHiddenImmediate: getComputedStyle(document.querySelector("#deleted-assistant-turn")).display === "none"
+      };
+    });
+    assert.deepEqual(fastScrollCheck, {
+      observerActiveDuringScroll: true,
+      fastUserHiddenImmediate: true,
+      fastAssistantHiddenImmediate: true,
+      orphanUpScrollAssistantHiddenImmediate: true
+    }, "fast scroll hides newly virtualized collapsed turns and orphaned up-scroll assistant turns in pre-paint microtask");
+
+    // Verify bounded scroll observer disconnects automatically after idle cooldown (no permanent MutationObserver).
+    await page.waitForFunction(() => fixtureObservers.size === 0, null, { timeout: 2000 });
 
     // 4. Destroy / teardown must unhide all turns and sibling chrome via fast path (scanned === 0) and leak zero timers/observers.
     const fastPathCheck = await page.evaluate(() => {
@@ -880,7 +948,10 @@ async function checkHiddenTurnDurability(browser) {
       document.querySelector("#deleted-user-turn")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#flat-user-turn")?.closest(".BQZwFn7g")?.remove();
       document.querySelector("#virtualized-user-turn")?.remove();
+      document.querySelector("#collapsed-user-turn")?.remove();
+      document.querySelector("#fast-scroll-u7")?.remove();
       document.querySelector("#normal-mention-user")?.remove();
+      document.querySelector("#normal-preamble-mention")?.remove();
       const normalRes = CGQAChatGPTDom.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: true });
       return { teardownScanned: teardownRes.scanned, normalScanned: normalRes.scanned };
     });

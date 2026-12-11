@@ -13,6 +13,8 @@
   const HIDDEN_TURN_CHROME_ATTR = "data-cgqa-hidden-turn-chrome";
   const HIDDEN_CHROME_SELECTOR = `[${HIDDEN_THOUGHT_CONTROL_ATTR}='true'], [${HIDDEN_TURN_CHROME_ATTR}='true']`;
   const PLUGIN_PROMPT_TAGGED_TOKEN_RE = /<tracking_token>\s*(CGQA_PROMPT:[\w:-]+)\s*<\/tracking_token>/i;
+  const PLUGIN_PROMPT_QUOTE_ENVELOPE_RE = /(?:^|\n)\s*围绕\s*提问\s*(\d+)\s*的批注提问[\s\S]{0,120}这是插件生成的临时批注追问/;
+  const PLUGIN_PROMPT_QUICK_ENVELOPE_RE = /(?:^|\n)\s*隐藏提问\s*(\d+)[\s\S]{0,120}这是插件生成的临时隐藏提问/;
   const PLUGIN_PROMPT_PREAMBLE_RE = /(?:围绕\s*提问\s*\d+\s*的批注提问|隐藏提问\s*\d+|这是插件生成的临时(?:批注追问|隐藏提问))/;
   const ASSISTANT_ACTION_CONTROL_RE = /^(?:copy|copied|good response|bad response|like|dislike|upvote|downvote|thumbs? (?:up|down)|read aloud|listen|speak|voice|share|regenerate|try again|retry|switch model|more(?: actions)?|branch|edit|feedback|report|复制|已复制|赞|踩|满意|不满意|好评|差评|良好(?:的)?回复|不佳(?:的)?回复|不好(?:的)?回复|有帮助|没有帮助|朗读|播放|停止朗读|听取|语音|共享|分享|重新生成|重试|切换模型|更多(?:操作|选项)?|分支|反馈|举报)$/i;
   const ATTACHED_SELECTION_BUTTON_CLASS = "cgqa-selection-attached-button";
@@ -115,6 +117,7 @@
   const hydratedLearningBlocks = new WeakSet();
   const offscreenMeasureHostLeases = new WeakMap();
   const hiddenTurnChromeNodes = new WeakMap();
+  const rememberedHiddenSignatures = new Set();
   const normalizedColorCache = new Map();
   let colorProbeContext = null;
   let activeWidgetSpotlight = null;
@@ -6984,20 +6987,41 @@
     );
   }
 
+  function hasPluginPromptMarker(text) {
+    if (!text) {
+      return false;
+    }
+    return text.includes("CGQA_PROMPT:")
+      || text.includes("这是插件生成的临时批注追问")
+      || text.includes("这是插件生成的临时隐藏提问");
+  }
+
   function extractPluginPromptTokenFromUserText(text) {
     const raw = String(text || "");
-    if (!raw || !raw.includes("CGQA_PROMPT:")) {
+    if (!raw) {
       return "";
     }
-    const taggedMatch = raw.match(PLUGIN_PROMPT_TAGGED_TOKEN_RE);
-    if (taggedMatch) {
-      return taggedMatch[1];
-    }
-    if (PLUGIN_PROMPT_PREAMBLE_RE.test(raw)) {
-      const tokenMatch = raw.match(/\b(CGQA_PROMPT:[\w:-]+)/);
-      if (tokenMatch) {
-        return tokenMatch[1];
+    if (raw.includes("CGQA_PROMPT:")) {
+      const taggedMatch = raw.match(PLUGIN_PROMPT_TAGGED_TOKEN_RE);
+      if (taggedMatch) {
+        return taggedMatch[1];
       }
+      if (PLUGIN_PROMPT_PREAMBLE_RE.test(raw)) {
+        const tokenMatch = raw.match(/\b(CGQA_PROMPT:[\w:-]+)/);
+        if (tokenMatch) {
+          return tokenMatch[1];
+        }
+      }
+    }
+    // Host UIs (e.g. ChatGPT "显示更多 ∨") can truncate long user bubbles in DOM
+    // before the trailing <tracking_token>, while keeping the plugin header intact.
+    const quoteEnvelopeMatch = raw.match(PLUGIN_PROMPT_QUOTE_ENVELOPE_RE);
+    if (quoteEnvelopeMatch) {
+      return `CGQA_PROMPT:collapsed-quote-${quoteEnvelopeMatch[1]}`;
+    }
+    const quickEnvelopeMatch = raw.match(PLUGIN_PROMPT_QUICK_ENVELOPE_RE);
+    if (quickEnvelopeMatch) {
+      return `CGQA_PROMPT:collapsed-quick-${quickEnvelopeMatch[1]}`;
     }
     return "";
   }
@@ -7006,8 +7030,7 @@
     const userNodes = document.querySelectorAll(`${USER_TURN_NODE_SELECTOR}, .user-turn`);
     if (userNodes.length > 0) {
       for (let i = 0; i < userNodes.length; i += 1) {
-        const text = userNodes[i].textContent;
-        if (text && text.includes("CGQA_PROMPT:")) {
+        if (hasPluginPromptMarker(userNodes[i].textContent)) {
           return true;
         }
       }
@@ -7015,8 +7038,7 @@
     }
     const legacyTurns = document.querySelectorAll(CONVERSATION_TURN_SELECTOR);
     for (let i = 0; i < legacyTurns.length; i += 1) {
-      const text = legacyTurns[i].textContent;
-      if (text && text.includes("CGQA_PROMPT:")) {
+      if (hasPluginPromptMarker(legacyTurns[i].textContent)) {
         return true;
       }
     }
@@ -7037,6 +7059,7 @@
 
     // Fast path: teardown / empty sync without untracked scanning — never scan all turns.
     if (normalizedTargets.length === 0 && !includeUntracked) {
+      rememberedHiddenSignatures.clear();
       const scopedTurns = getTurnsFromScanContext(context);
       const hiddenTurns = scopedTurns
         ? scopedTurns.filter(isPluginHiddenTurn)
@@ -7052,8 +7075,9 @@
       };
     }
 
-    // Fast path: normal conversations with 0 tracked targets and 0 CGQA_PROMPT tokens on page.
-    if (normalizedTargets.length === 0 && includeUntracked && !context && !hasPotentialPluginPromptTextOnPage()) {
+    // Fast path: normal conversations with 0 tracked targets, 0 remembered hidden turns and 0 plugin markers on page.
+    if (normalizedTargets.length === 0 && includeUntracked && !context
+      && rememberedHiddenSignatures.size === 0 && !hasPotentialPluginPromptTextOnPage()) {
       const hiddenTurns = document.querySelectorAll(HIDDEN_TURN_SELECTOR);
       if (hiddenTurns.length > 0) {
         hiddenTurns.forEach((turn) => unhideMainTurn(turn));
@@ -7085,7 +7109,7 @@
         return;
       }
       if (record.role === "assistant" && !turnsToDecorate.has(record.turn)) {
-        const target = findHideTargetForAssistantRecord(record, normalizedTargets);
+        const target = findHideTargetForAssistantRecord(record, normalizedTargets, options);
         if (target) {
           turnsToDecorate.set(record.turn, target);
         }
@@ -7163,24 +7187,152 @@
       return tracked;
     }
     const detectedToken = extractPluginPromptTokenFromUserText(text);
-    if (!detectedToken || (excludedToken && detectedToken === excludedToken)) {
-      return null;
+    if (detectedToken && (!excludedToken || detectedToken !== excludedToken)) {
+      return {
+        threadId: "",
+        promptToken: detectedToken,
+        nativePromptSignature: "",
+        assistantSignature: "",
+        untracked: true
+      };
     }
-    return {
-      threadId: "",
-      promptToken: detectedToken,
-      nativePromptSignature: "",
-      assistantSignature: "",
-      untracked: true
-    };
+    if (signature && rememberedHiddenSignatures.has(signature)) {
+      return {
+        threadId: "",
+        promptToken: `CGQA_PROMPT:remembered-${signature}`,
+        nativePromptSignature: signature,
+        assistantSignature: "",
+        untracked: true
+      };
+    }
+    return null;
   }
 
-  function findHideTargetForAssistantRecord(record, targets) {
+  function findHideTargetForAssistantRecord(record, targets, options = {}) {
     const signature = getTurnRecordSignature(record);
     if (!signature) {
       return null;
     }
-    return targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
+    const tracked = targets.find((target) => target.assistantSignature && target.assistantSignature === signature) || null;
+    if (tracked || !options || !options.includeUntrackedPluginPrompts) {
+      return tracked;
+    }
+    if (rememberedHiddenSignatures.has(signature)) {
+      return {
+        threadId: "",
+        promptToken: `CGQA_PROMPT:remembered-${signature}`,
+        nativePromptSignature: "",
+        assistantSignature: signature,
+        untracked: true
+      };
+    }
+    return null;
+  }
+
+  function collectNodeSignatures(node, targetSet) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+    const selId = node.getAttribute("data-chatgpt-selection-message-id") || node.getAttribute("data-message-id") || "";
+    if (selId) {
+      targetSet.add(`message:${selId}`);
+    }
+    const searchIds = node.getAttribute("data-chatgpt-search-message-ids") || "";
+    if (searchIds) {
+      searchIds.trim().split(/\s+/).filter(Boolean).forEach((id) => targetSet.add(`message:${id}`));
+    }
+    const turnId = node.getAttribute("data-turn-id") || node.getAttribute("data-turn-key") || node.getAttribute("data-testid") || "";
+    if (turnId) {
+      targetSet.add(`turn:${turnId}`);
+    }
+  }
+
+  function isAdjacentToHiddenTurn(node) {
+    let cur = node;
+    for (let depth = 0; depth < 3 && cur && cur.parentElement; depth += 1) {
+      const prev = cur.previousElementSibling;
+      const next = cur.nextElementSibling;
+      if ((prev && (isPluginHiddenTurn(prev) || prev.querySelector(HIDDEN_TURN_SELECTOR)))
+        || (next && (isPluginHiddenTurn(next) || next.querySelector(HIDDEN_TURN_SELECTOR)))) {
+        return true;
+      }
+      if (cur.parentElement.children.length === 1) {
+        cur = cur.parentElement;
+      } else {
+        break;
+      }
+    }
+    return false;
+  }
+
+  function hideAddedPluginTurns(addedElements, targets, options = {}) {
+    if (!Array.isArray(addedElements) || addedElements.length === 0) {
+      return false;
+    }
+    const normalizedTargets = normalizeHiddenTargets(targets);
+    const includeUntracked = Boolean(options && options.includeUntrackedPluginPrompts);
+    const trackedTokens = normalizedTargets.map((target) => target.promptToken).filter(Boolean);
+    const trackedSignatures = new Set();
+    normalizedTargets.forEach((target) => {
+      if (target.nativePromptSignature) {
+        trackedSignatures.add(target.nativePromptSignature);
+      }
+      if (target.assistantSignature) {
+        trackedSignatures.add(target.assistantSignature);
+      }
+    });
+    if (includeUntracked) {
+      rememberedHiddenSignatures.forEach((sig) => trackedSignatures.add(sig));
+    }
+
+    let needsSync = false;
+    for (let i = 0; i < addedElements.length; i += 1) {
+      const el = addedElements[i];
+      if (!el || !el.isConnected || el.closest(PLUGIN_UI_SELECTOR)) {
+        continue;
+      }
+      const turn = el.closest(TURN_SELECTOR);
+      const scope = turn || el;
+      const text = scope.textContent || "";
+      if (includeUntracked && hasPluginPromptMarker(text)) {
+        needsSync = true;
+        break;
+      }
+      if (trackedTokens.length > 0 && text && trackedTokens.some((tok) => text.includes(tok))) {
+        needsSync = true;
+        break;
+      }
+      if (trackedSignatures.size > 0) {
+        const sigs = new Set();
+        collectNodeSignatures(scope, sigs);
+        if (el !== scope) {
+          collectNodeSignatures(el, sigs);
+        }
+        const idNodes = el.querySelectorAll("[data-chatgpt-search-message-ids], [data-chatgpt-selection-message-id], [data-message-id], [data-turn-id], [data-turn-key], [data-testid^='conversation-turn-']");
+        for (let j = 0; j < idNodes.length; j += 1) {
+          collectNodeSignatures(idNodes[j], sigs);
+        }
+        for (const sig of sigs) {
+          if (trackedSignatures.has(sig)) {
+            needsSync = true;
+            break;
+          }
+        }
+        if (needsSync) {
+          break;
+        }
+      }
+      if (isAdjacentToHiddenTurn(scope)) {
+        needsSync = true;
+        break;
+      }
+    }
+
+    if (!needsSync) {
+      return false;
+    }
+    syncHiddenMainTurns(targets, null, options);
+    return true;
   }
 
   function getAssistantRecordsBeforeNextUser(records, startIndex) {
@@ -7197,7 +7349,25 @@
     return assistantRecords;
   }
 
+  function rememberHiddenTurnSignature(turn) {
+    if (!turn) {
+      return;
+    }
+    const role = getTurnRole(turn);
+    const message = role ? getMessageNodeByRole(turn, role) : null;
+    const messageId = getMessageIdFromNode(message || turn);
+    if (messageId) {
+      rememberedHiddenSignatures.add(`message:${messageId}`);
+      return;
+    }
+    const turnId = getTurnId(turn);
+    if (turnId) {
+      rememberedHiddenSignatures.add(`turn:${turnId}`);
+    }
+  }
+
   function hideMainTurn(turn, target) {
+    rememberHiddenTurnSignature(turn);
     if (!turn.classList.contains(HIDDEN_TURN_CLASS)) {
       turn.classList.add(HIDDEN_TURN_CLASS);
     }
@@ -8132,6 +8302,7 @@
     getAllTurnRecords,
     getAssistantMessageRecords,
     syncHiddenMainTurns,
+    hideAddedPluginTurns,
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,

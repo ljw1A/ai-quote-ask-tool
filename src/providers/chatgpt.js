@@ -65,6 +65,7 @@
       getAllTurnRecords: CGQAChatGPTDom.getAllTurnRecords,
       getAssistantMessageRecords: CGQAChatGPTDom.getAssistantMessageRecords,
       syncHiddenMainTurns: CGQAChatGPTDom.syncHiddenMainTurns,
+      hideAddedPluginTurns: CGQAChatGPTDom.hideAddedPluginTurns,
       setMainComposerHidden: CGQAChatGPTDom.setMainComposerHidden,
       setNativeGenerationControlsHidden: CGQAChatGPTDom.setNativeGenerationControlsHidden,
       syncPendingResponseState: CGQAChatGPTDom.syncPendingResponseState,
