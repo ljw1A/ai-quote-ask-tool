@@ -149,6 +149,15 @@ body {
   background: var(--cgqa-surface-hover);
 }
 
+.sp-icon-btn.is-active {
+  color: var(--cgqa-link-color, var(--cgqa-accent-deep));
+  background: var(--cgqa-accent-soft);
+}
+
+.sp-icon-btn.is-active:hover {
+  background: var(--cgqa-accent-glow);
+}
+
 .sp-icon-btn svg {
   width: 15px;
   height: 15px;

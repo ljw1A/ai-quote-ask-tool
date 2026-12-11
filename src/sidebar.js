@@ -3478,6 +3478,7 @@
       createQuickSettingsHeader(),
       createQuickSettingsActionGroup(callbacks),
       createQuickSettingsPanelModeGroup(callbacks, settings),
+      createQuickSettingsDisplayGroup(callbacks, settings),
       createQuickSettingsProviderGroup(callbacks, settings),
       createQuickSettingsCompatibilityGroup(callbacks, settings),
       createQuickSettingsThemeGroup(callbacks, settings)
@@ -3566,6 +3567,21 @@
       });
     });
     return button;
+  }
+
+  function createQuickSettingsDisplayGroup(callbacks, settings) {
+    const showMainChat = Boolean(settings.showPluginMainChatMessages);
+    const group = createQuickSettingsGroup("页面显示");
+    group.append(createQuickSettingsItem(callbacks, {
+      icon: "eye",
+      label: "在主页面显示插件提问",
+      checked: showMainChat,
+      action: {
+        type: "setShowPluginMainChat",
+        show: !showMainChat
+      }
+    }));
+    return group;
   }
 
   function createQuickSettingsProviderGroup(callbacks, settings) {

@@ -813,6 +813,48 @@ async function run() {
     await tab1.page.keyboard.press("Escape");
     await tab1.page.waitForFunction(() => !document.querySelector(".cgqa-widget-spotlight-bar"));
 
+    // Verify showPluginMainChatMessages toggle (default false -> hidden; toggle ON/OFF across Side Panel, Popup, and Floating Dock)
+    assert.equal(Boolean(hub.storage["cgqa:settings:v1"]?.showPluginMainChatMessages), false, "showPluginMainChatMessages must default to false (hidden)");
+    assert.equal(await sp.page.locator("#sp-toggle-main-chat").getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await tab1.page.evaluate(() => ({
+      promptDisplay: getComputedStyle(window.fixturePrompt).display,
+      answerDisplay: getComputedStyle(window.fixtureAnswer).display
+    })), { promptDisplay: "none", answerDisplay: "none" }, "plugin turns must stay hidden by default");
+
+    // Toggle ON from Side Panel header -> immediately unhides native turns and survives scroll/repair
+    await sp.page.locator("#sp-toggle-main-chat").click();
+    await sp.page.waitForFunction(() => document.querySelector("#sp-toggle-main-chat")?.getAttribute("aria-pressed") === "true");
+    await tab1.page.waitForFunction(() => getComputedStyle(window.fixturePrompt).display !== "none" && getComputedStyle(window.fixtureAnswer).display !== "none");
+    assert.equal(hub.storage["cgqa:settings:v1"].showPluginMainChatMessages, true);
+    await tab1.page.evaluate(() => {
+      document.querySelector("#chat").dispatchEvent(new Event("scroll", { bubbles: false }));
+    });
+    await tab1.page.waitForTimeout(300);
+    assert.equal(await tab1.page.evaluate(() => getComputedStyle(window.fixturePrompt).display !== "none" && getComputedStyle(window.fixtureAnswer).display !== "none"), true, "scroll sync must not re-hide plugin turns while showPluginMainChatMessages is enabled");
+
+    // Verify popup.html reflects true state and toggling OFF immediately re-hides & syncs Side Panel
+    const popupVis = await openExtensionPage(browser, hub, "popup.html", "popup");
+    allErrors.push(popupVis.errors);
+    await popupVis.page.waitForFunction(() => document.querySelector("#main-chat-visibility-toggle")?.checked === true);
+    await popupVis.page.locator("#main-chat-visibility-toggle").uncheck({ force: true });
+    await tab1.page.waitForFunction(() => getComputedStyle(window.fixturePrompt).display === "none" && getComputedStyle(window.fixtureAnswer).display === "none");
+    await sp.page.waitForFunction(() => document.querySelector("#sp-toggle-main-chat")?.getAttribute("aria-pressed") === "false");
+    assert.equal(hub.storage["cgqa:settings:v1"].showPluginMainChatMessages, false);
+    await popupVis.page.close();
+
+    // Verify Floating Dock right-click quick settings toggle ON -> OFF
+    await tab1.page.locator(".cgqa-quick-ask-dock").click({ button: "right" });
+    await tab1.page.locator(".cgqa-quick-settings-menu").waitFor();
+    await tab1.page.locator(".cgqa-quick-settings-item").filter({ hasText: "在主页面显示插件提问" }).click();
+    await tab1.page.waitForFunction(() => getComputedStyle(window.fixturePrompt).display !== "none" && getComputedStyle(window.fixtureAnswer).display !== "none");
+    await sp.page.waitForFunction(() => document.querySelector("#sp-toggle-main-chat")?.getAttribute("aria-pressed") === "true");
+    await tab1.page.locator(".cgqa-quick-settings-item").filter({ hasText: "在主页面显示插件提问" }).click();
+    await tab1.page.waitForFunction(() => getComputedStyle(window.fixturePrompt).display === "none" && getComputedStyle(window.fixtureAnswer).display === "none");
+    await sp.page.waitForFunction(() => document.querySelector("#sp-toggle-main-chat")?.getAttribute("aria-pressed") === "false");
+    await tab1.page.keyboard.press("Escape");
+    await tab1.page.waitForFunction(() => !document.querySelector(".cgqa-quick-settings-menu"));
+    console.log("PASS showPluginMainChatMessages toggle: default hidden, live show/hide synced across Side Panel, Popup, and Floating Dock");
+
     // Refresh assistant message from sidepanel
     await tab1.page.evaluate(() => {
       const p = document.createElement("p");

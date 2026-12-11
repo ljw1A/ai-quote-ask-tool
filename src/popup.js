@@ -8,6 +8,8 @@
   const repairButton = document.getElementById("repair-page");
   const repairHelp = document.getElementById("repair-help");
   const repairStatus = document.getElementById("repair-status");
+  const mainChatVisibilityToggle = document.getElementById("main-chat-visibility-toggle");
+  const mainChatVisibilityHelp = document.getElementById("main-chat-visibility-help");
   const sendVisibilityToggle = document.getElementById("send-visibility-toggle");
   const sendVisibilityHelp = document.getElementById("send-visibility-help");
   const delayedHideToggle = document.getElementById("delayed-hide-toggle");
@@ -29,6 +31,9 @@
   });
 
   repairHelp.innerHTML = getHelpIconSvg();
+  if (mainChatVisibilityHelp) {
+    mainChatVisibilityHelp.innerHTML = getHelpIconSvg();
+  }
   sendVisibilityHelp.innerHTML = getHelpIconSvg();
   delayedHideHelp.innerHTML = getHelpIconSvg();
 
@@ -92,6 +97,17 @@
     });
   });
 
+  if (mainChatVisibilityToggle) {
+    mainChatVisibilityToggle.addEventListener("change", async () => {
+      const saved = await CGQAStorage.saveShowPluginMainChatSettings(mainChatVisibilityToggle.checked);
+      renderMainChatVisibilitySetting(saved);
+      setRepairStatus(
+        "success",
+        saved ? "已在主页面显示插件提问内容。" : "已隐藏主页面中的插件提问内容。"
+      );
+    });
+  }
+
   sendVisibilityToggle.addEventListener("change", async () => {
     const settings = await CGQAStorage.saveCompatibilitySettings({
       keepProviderUiVisibleDuringSend: sendVisibilityToggle.checked,
@@ -154,6 +170,12 @@
     PROVIDERS.forEach((provider) => {
       providerList.append(createProviderToggle(provider, Boolean(settings && settings[provider.id])));
     });
+  }
+
+  function renderMainChatVisibilitySetting(show) {
+    if (mainChatVisibilityToggle) {
+      mainChatVisibilityToggle.checked = Boolean(show);
+    }
   }
 
   function renderCompatibilitySettings(settings) {
@@ -260,11 +282,13 @@
   Promise.all([
     CGQAStorage.getThemeSettings(),
     CGQAStorage.getPanelModeSettings(),
+    CGQAStorage.getShowPluginMainChatSettings(),
     CGQAStorage.getProviderSettings(),
     CGQAStorage.getCompatibilitySettings()
-  ]).then(([theme, panelMode, providers, compatibility]) => {
+  ]).then(([theme, panelMode, showPluginMainChatMessages, providers, compatibility]) => {
     applyTheme(theme);
     renderPanelMode(panelMode);
+    renderMainChatVisibilitySetting(showPluginMainChatMessages);
     renderProviderSettings(providers);
     renderCompatibilitySettings(compatibility);
   }).catch((error) => console.error("[CGQA] popup settings load failed", error));

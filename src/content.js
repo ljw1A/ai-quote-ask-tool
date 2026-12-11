@@ -67,6 +67,7 @@
       hideProviderUiAfterCaptureDelay: false
     },
     panelMode: "floating",
+    showPluginMainChatMessages: false,
     theme: "green",
     sidePanelPort: null,
     sidePanelConnected: false,
@@ -234,6 +235,11 @@
     state.replyStyle = normalizeReplyStyle(settings?.replyStyle);
     state.compatibility = normalizeCompatibilitySettings(settings?.compatibility);
     state.panelMode = normalizePanelMode(settings?.panelMode);
+    state.showPluginMainChatMessages = Boolean(settings && settings.showPluginMainChatMessages);
+    if (state.showPluginMainChatMessages) {
+      clearDelayedMainChatVisibilityTimer();
+      clearScrollObserver();
+    }
     applyTheme(settings?.theme);
     if (sidebar && typeof sidebar.updateReplyStyle === "function") {
       sidebar.updateReplyStyle(state.replyStyle);
@@ -404,6 +410,10 @@
   }
 
   function ensureScrollVisibilityObserver(scrollTarget) {
+    if (shouldShowPluginMainChatMessages()) {
+      clearScrollObserver();
+      return;
+    }
     if (typeof MutationObserver !== "function"
       || !provider
       || typeof provider.hideAddedPluginTurns !== "function") {
@@ -430,7 +440,7 @@
 
   function handleScrollMutations(mutations) {
     if (!state.active || !provider || state.loadingConversation || state.submittingPrompt
-      || state.pendingResponse || shouldKeepProviderUiVisibleDuringSend() || !canRun()
+      || state.pendingResponse || shouldKeepProviderUiVisibleDuringSend() || shouldShowPluginMainChatMessages() || !canRun()
       || typeof provider.hideAddedPluginTurns !== "function") {
       return;
     }
@@ -826,6 +836,7 @@
       theme: state.theme,
       colorScheme: detectDocumentColorScheme(),
       panelMode: state.panelMode,
+      showPluginMainChatMessages: Boolean(state.showPluginMainChatMessages),
       replyStyle: normalizeReplyStyle(state.replyStyle),
       loading: state.loadingConversation,
       activeThreadId: active ? state.activeThreadId : "",
@@ -943,6 +954,10 @@
     }
     if (action.kind === "setPanelMode") {
       await savePanelModeSetting(action.panelMode);
+      return;
+    }
+    if (action.kind === "setShowPluginMainChat") {
+      await saveShowPluginMainChatSetting(action.show);
       return;
     }
     if (!state.active || !provider) {
@@ -1927,6 +1942,7 @@
   function getQuickSettingsSnapshot() {
     return {
       panelMode: state.panelMode,
+      showPluginMainChatMessages: Boolean(state.showPluginMainChatMessages),
       provider: {
         id: state.providerId,
         label: state.providerLabel || "AI",
@@ -2000,6 +2016,11 @@
 
     if (action.type === "setCompatibility") {
       await saveCompatibilitySettings(action.compatibility);
+      return;
+    }
+
+    if (action.type === "setShowPluginMainChat") {
+      await saveShowPluginMainChatSetting(action.show);
       return;
     }
 
@@ -2094,6 +2115,26 @@
     }
     pushSidePanelSnapshot("update");
     return state.theme;
+  }
+
+  async function saveShowPluginMainChatSetting(show) {
+    const nextShow = Boolean(show);
+    if (CGQAStorage && typeof CGQAStorage.saveShowPluginMainChatSettings === "function") {
+      const savedShow = await CGQAStorage.saveShowPluginMainChatSettings(nextShow);
+      if (canRun()) {
+        state.showPluginMainChatMessages = Boolean(savedShow);
+      }
+    } else {
+      state.showPluginMainChatMessages = nextShow;
+    }
+    if (canRun()) {
+      if (state.showPluginMainChatMessages) {
+        clearDelayedMainChatVisibilityTimer();
+        clearScrollObserver();
+      }
+      syncPageDecorations();
+    }
+    return state.showPluginMainChatMessages;
   }
 
   async function savePanelModeSetting(panelMode) {
@@ -2452,6 +2493,10 @@
     if (!provider.syncHiddenMainTurns) {
       return;
     }
+    if (shouldShowPluginMainChatMessages()) {
+      provider.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: false });
+      return;
+    }
     const hasExplicitTargets = Array.isArray(targets);
     if (!hasExplicitTargets && (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt)) {
       return;
@@ -2466,6 +2511,10 @@
       excludePromptToken: options.excludePromptToken || ""
     });
     recordPendingVisibilityScanResult(result, scanContext);
+  }
+
+  function shouldShowPluginMainChatMessages() {
+    return Boolean(state.showPluginMainChatMessages);
   }
 
   function shouldKeepProviderUiVisibleDuringSend() {
@@ -2549,18 +2598,24 @@
     }
 
     const targets = getMainChatHideTargets();
-    syncMainChatVisibility(targets, {
-      includeUntrackedPluginPrompts: true,
-      excludePromptToken: shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt
-        ? (state.pendingResponse && state.pendingResponse.promptToken || "")
-        : ""
-    });
+    if (shouldShowPluginMainChatMessages()) {
+      syncMainChatVisibility();
+    } else {
+      syncMainChatVisibility(targets, {
+        includeUntrackedPluginPrompts: true,
+        excludePromptToken: shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt
+          ? (state.pendingResponse && state.pendingResponse.promptToken || "")
+          : ""
+      });
+    }
     restorePersistedMarks();
     scheduleRestoreBurst();
     syncPageDecorations();
     return {
       ok: true,
-      message: `已整理当前页面：${state.threads.length} 个提问，${targets.length} 条临时消息。`
+      message: shouldShowPluginMainChatMessages()
+        ? `已整理当前页面：${state.threads.length} 个提问（主页面显示插件提问已开启）。`
+        : `已整理当前页面：${state.threads.length} 个提问，${targets.length} 条临时消息。`
     };
   }
 
@@ -2941,7 +2996,7 @@
 
   function scheduleDelayedMainChatVisibilitySync() {
     clearDelayedMainChatVisibilityTimer();
-    if (!shouldHideProviderUiAfterCaptureDelay()) {
+    if (!shouldHideProviderUiAfterCaptureDelay() || shouldShowPluginMainChatMessages()) {
       return;
     }
     state.delayedMainChatVisibilityTimer = setTimeout(() => {
@@ -2951,7 +3006,7 @@
   }
 
   function syncDelayedMainChatVisibility() {
-    if (!state.active || !provider || state.pendingResponse || !shouldHideProviderUiAfterCaptureDelay()) {
+    if (!state.active || !provider || state.pendingResponse || !shouldHideProviderUiAfterCaptureDelay() || shouldShowPluginMainChatMessages()) {
       return;
     }
     const targets = getMainChatHideTargets();

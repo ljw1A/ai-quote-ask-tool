@@ -43,6 +43,17 @@
         <button type="button" class="popup-segment" data-panel-mode="sidepanel" role="radio" aria-checked="false">浏览器侧边栏</button>
       </div>
     </section>
+    <section class="popup-option-card" aria-labelledby="display-title">
+      <div class="popup-section-title" id="display-title">页面显示</div>
+      <label class="popup-option-row">
+        <span class="popup-option-text">
+          <span class="popup-option-name">在主页面显示插件提问</span>
+          <span id="main-chat-visibility-help" class="popup-help" title="默认关闭，隐藏插件发送到主对话的临时提问与回复；开启后可在主页面直接查看原生结果。"></span>
+        </span>
+        <input id="main-chat-visibility-toggle" type="checkbox" aria-label="在主页面显示插件提问">
+        <span class="popup-switch" aria-hidden="true"><span></span></span>
+      </label>
+    </section>
     <section class="popup-provider-card" aria-labelledby="provider-title">
       <div class="popup-section-title" id="provider-title">启用页面</div>
       <div id="provider-list" class="popup-provider-list"></div>

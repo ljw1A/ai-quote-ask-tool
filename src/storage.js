@@ -9,6 +9,7 @@
   const REPLY_STYLE_MODES = new Set(["default", "longer", "shorter", "custom"]);
   const PANEL_MODES = new Set(["floating", "sidepanel"]);
   const DEFAULT_PANEL_MODE = "floating";
+  const DEFAULT_SHOW_PLUGIN_MAIN_CHAT = false;
   const THEME_MODES = new Set(["green", "pink", "blue", "gold", "slate"]);
   const DEFAULT_THEME = "green";
   const PROVIDER_IDS = ["chatgpt", "gemini", "deepseek"];
@@ -582,6 +583,7 @@
       },
       theme: normalizeTheme(settings && settings.theme),
       panelMode: normalizePanelMode(settings && settings.panelMode),
+      showPluginMainChatMessages: normalizeShowPluginMainChat(settings && settings.showPluginMainChatMessages),
       providers: normalizeProviderSettings(settings && settings.providers),
       compatibility: normalizeCompatibilitySettings(settings && settings.compatibility)
     };
@@ -671,6 +673,25 @@
     return PANEL_MODES.has(value) ? value : DEFAULT_PANEL_MODE;
   }
 
+  function normalizeShowPluginMainChat(value) {
+    return value === undefined ? DEFAULT_SHOW_PLUGIN_MAIN_CHAT : Boolean(value);
+  }
+
+  async function getShowPluginMainChatSettings() {
+    return (await getSettings()).showPluginMainChatMessages;
+  }
+
+  async function saveShowPluginMainChatSettings(show) {
+    return enqueueWrite(SETTINGS_KEY, async () => {
+      const current = await getSettings();
+      const saved = await writeSettingsUnlocked({
+        ...current,
+        showPluginMainChatMessages: Boolean(show)
+      });
+      return saved.showPluginMainChatMessages;
+    });
+  }
+
   async function getPanelModeSettings() {
     return (await getSettings()).panelMode;
   }
@@ -747,6 +768,8 @@
     normalizePanelMode,
     getPanelModeSettings,
     savePanelModeSettings,
+    getShowPluginMainChatSettings,
+    saveShowPluginMainChatSettings,
     getProviderSettings,
     saveProviderSettings,
     isProviderEnabled,
