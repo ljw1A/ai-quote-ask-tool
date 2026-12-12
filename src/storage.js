@@ -439,8 +439,20 @@
       const data = normalizeConversationData(conversationRef, rawData);
       const threads = data.threads || [];
       const index = threads.findIndex((item) => item.threadId === thread.threadId);
-      if (index < 0 && options.allowCreate === false) {
+      if (index < 0 && (options.allowCreate === false || options.checkpointToken)) {
         return null;
+      }
+      if (options.checkpointToken) {
+        const stored = threads[index];
+        const owner = stored.mainChatItems?.at(-1);
+        // Only a pending answer from the same submission can be checkpointed.
+        // An older page must not roll a finished or regenerated answer back.
+        if (owner?.promptToken !== options.checkpointToken
+          || stored.messages?.[owner.assistantMessageIndex]?.status !== "generating"
+          || thread.mainChatItems?.at(-1)?.promptToken !== options.checkpointToken
+          || thread.messages?.[owner.assistantMessageIndex]?.status !== "generating") {
+          return null;
+        }
       }
       const nextTitle = pickNonEmptyString(conversationMeta.title, thread.sourceTitle, existingMeta.title);
       const nextUrl = pickNonEmptyString(
@@ -458,6 +470,17 @@
         sourceUrl: nextUrl,
         updatedAt: Date.now()
       };
+      if (options.checkpointToken && existingMeta.title === nextThread.sourceTitle
+        && existingMeta.url === nextThread.sourceUrl
+        && existingMeta.providerLabel === nextThread.sourceProviderLabel
+        && getUserMessageCount([threads[index]]) === getUserMessageCount([nextThread])) {
+        // The index describes the conversation at send/finish boundaries.
+        // A partial answer changes only thread contents, so retain the
+        // conversation timestamp and avoid an index read, sort and rewrite.
+        threads[index] = nextThread;
+        await writeChrome(key, { ...rawData, threads });
+        return nextThread;
+      }
       if (index >= 0) {
         threads[index] = nextThread;
       } else {
@@ -749,6 +772,7 @@
   }
 
   globalThis.CGQAStorage = {
+    getStorageKey,
     hasStorageAccess,
     isExtensionContextInvalidated,
     listConversations,

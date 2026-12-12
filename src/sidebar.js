@@ -756,6 +756,7 @@
     let panelSize = null;
     let panelInteractions = null;
     let panelCleanup = null;
+    let renderedPanel = null;
     let quoteView = null;
     let quoteState = createQuoteViewState();
     let replySourcePicker = null;
@@ -778,7 +779,92 @@
       removePanel();
     }
 
+    // The floating runtime mutates message objects in place. Keep the last
+    // presented values, independent of both those objects and port snapshots.
+    function updateCurrentPanel(thread, reason) {
+      if (!renderedPanel || !root?.isConnected || activeThreadId !== thread.threadId
+        || reason === "open" || renderedPanel.quickAsk !== isQuickAskThread(thread)
+        || renderedPanel.displayIndex !== thread.displayIndex || renderedPanel.quoteText !== thread.quoteText
+        || renderedPanel.assistantLabel !== getAssistantLabel(callbacks, thread)) {
+        return false;
+      }
+      const messages = getMessageScrollElement(root);
+      // Quote panels prepend a blockquote inside this same scroll container.
+      const rows = messages && Array.from(messages.children).filter((node) => node.classList.contains("cgqa-message"));
+      const previous = renderedPanel.messages;
+      const next = thread.messages || [];
+      if (!rows || next.length < previous.length || rows.length !== previous.length) {
+        return false;
+      }
+      const changes = [];
+      next.forEach((message, index) => {
+        const old = previous[index];
+        if (old && old.role === message.role && old.status === message.status
+          && old.createdAt === message.createdAt && old.content === message.content
+          && old.contentFormat === message.contentFormat && old.html === message.html) {
+          return;
+        }
+        const node = renderMessage(message, renderedPanel.assistantLabel, callbacks, thread.threadId, index);
+        if (old) {
+          restoreDisclosureStates(node, readDisclosureStates(rows[index]));
+        }
+        changes.push({ index, node });
+      });
+
+      const generating = hasGeneratingMessage(thread);
+      const submitted = renderedPanel.submitted;
+      const accepted = submitted && next[submitted.index]?.role === "user"
+        && next[submitted.index].content === submitted.value.trim();
+      if (accepted || reason === "send-rejected") {
+        renderedPanel.submitted = null;
+      }
+      if (changes.length) {
+        closeReplySourcePicker();
+        closeCitationPopover();
+        if (changes.some(({ index }) => previous[index]?.status === "generating")) {
+          cancelPendingStreamingUpdate();
+          clearStreamingRenderStates();
+        }
+        const scrollSnapshot = getMessageScrollSnapshot(messages);
+        if (!previous.length) {
+          messages.querySelector(":scope > .cgqa-empty")?.remove();
+        }
+        changes.forEach(({ index, node }) => {
+          const old = rows[index];
+          if (old) {
+            old.replaceWith(node);
+          } else {
+            messages.append(node);
+          }
+          previous[index] = { ...next[index] };
+        });
+        // A reconnect can deliver the accepted question in a sync snapshot
+        // without the original send event. Never clear an unrelated draft.
+        if (accepted && input.value === submitted.value) {
+          input.value = "";
+          autoResizeInput(input);
+        }
+        renderedPanel.setGenerating(generating);
+        applyMessageScrollState(messages, scrollSnapshot, {
+          sameThread: true,
+          reason,
+          shouldAutoScroll: autoScrollMessages,
+          onAutoScrollChange: (enabled) => { autoScrollMessages = enabled; }
+        });
+        syncCurrentMessageScrollStatus();
+      } else if (reason === "send-rejected" || reason === "sync") {
+        renderedPanel.setGenerating(generating);
+      }
+      if (callbacks.getReplyStyle) {
+        updateReplyStyle(callbacks.getReplyStyle());
+      }
+      return true;
+    }
+
     function render(thread, options = {}) {
+      if (thread && updateCurrentPanel(thread, options.reason || "update")) {
+        return;
+      }
       clearPanelInteractions();
       cancelPendingStreamingUpdate();
       clearStreamingRenderStates();
@@ -831,6 +917,9 @@
         container: mountContainer,
         colorScheme,
         quoteState,
+        onSubmit: (value) => {
+          renderedPanel.submitted = { index: renderedPanel.messages.length, value };
+        },
         onQuoteLayoutChange: () => {
           autoScrollMessages = isMessageScrollNearBottom(getMessageScrollElement(root));
           syncCurrentMessageScrollStatus();
@@ -838,6 +927,15 @@
         onRequestMessageScrollToBottom: requestMessageScrollToBottom
       });
       root = panelView.root;
+      renderedPanel = {
+        quickAsk: isQuickAskThread(thread),
+        displayIndex: thread.displayIndex,
+        quoteText: thread.quoteText,
+        assistantLabel: getAssistantLabel(callbacks, thread),
+        messages: (thread.messages || []).map((message) => ({ ...message })),
+        submitted: null,
+        setGenerating: panelView.setGenerating
+      };
       quoteView = panelView.quoteView;
       panelCleanup = panelView.cleanup || null;
       input = root.querySelector(".cgqa-input");
@@ -934,6 +1032,12 @@
         messageIndex,
         ...normalizeStreamingUpdate(update)
       };
+      const presented = renderedPanel?.messages[messageIndex];
+      if (presented && presented.status === "generating") {
+        presented.content = pendingStreamingUpdate.text;
+        presented.html = pendingStreamingUpdate.html;
+        presented.contentFormat = presented.html ? "html" : "text";
+      }
       if (streamingFrame) {
         return true;
       }
@@ -989,6 +1093,7 @@
     }
 
     function clearPanelInteractions() {
+      renderedPanel = null;
       closeReplySourcePicker();
       closeCitationPopover();
       if (panelCleanup) {
@@ -1843,7 +1948,7 @@
     }
     const quickAsk = isQuickAskThread(thread);
     panel.classList.toggle("is-quick-ask", quickAsk);
-    const inputDisabled = hasGeneratingMessage(thread);
+    let inputDisabled = hasGeneratingMessage(thread);
     panel.dataset.cgqaInputDisabled = inputDisabled ? "true" : "false";
 
     const header = createElement("header", "cgqa-panel-header");
@@ -1862,12 +1967,11 @@
     const messagesShell = createElement("div", "cgqa-messages-shell");
     const messages = createElement("div", "cgqa-messages");
     const assistantLabel = getAssistantLabel(callbacks, thread);
-    const generating = hasGeneratingMessage(thread);
     if (!thread.messages || thread.messages.length === 0) {
       messages.append(createElement("div", "cgqa-empty", quickAsk ? "还没有隐藏提问。" : "还没有围绕这段内容的提问。"));
     } else {
       thread.messages.forEach((message, index) => {
-        messages.append(renderMessage(message, assistantLabel, callbacks, thread, index));
+        messages.append(renderMessage(message, assistantLabel, callbacks, thread.threadId, index));
       });
     }
 
@@ -1900,6 +2004,7 @@
       }
       send.disabled = true;
       input.disabled = true;
+      options.onSubmit(input.value);
       Promise.resolve(callbacks.onSend(input.value)).then((accepted) => {
         if (accepted === false && input.isConnected) {
           input.disabled = false;
@@ -1929,15 +2034,15 @@
     actions.append(deleteThread, replyStyle.control, replyStyle.editor);
     footer.append(inputRow, actions);
 
-    const scrollStatus = createMessageScrollStatusButton(generating, () => {
+    const scrollStatus = createMessageScrollStatusButton(inputDisabled, () => {
       scrollMessagesToBottom(messages);
       reportMessageScroll(messages, options);
-      updateMessageScrollStatus(messages, scrollStatus, generating);
+      updateMessageScrollStatus(messages, scrollStatus, inputDisabled);
     });
     messagesShell.append(messages, scrollStatus);
     panel.append(header, messagesShell, footer);
     const quoteView = quickAsk ? null : createPanelQuoteView(panel, thread, options);
-    bindMessageScroll(messages, options, scrollStatus, generating);
+    bindMessageScroll(messages, options, scrollStatus, () => inputDisabled);
     if (embedded && mountContainer) {
       mountContainer.appendChild(panel);
     } else {
@@ -1945,8 +2050,14 @@
     }
     autoResizeInput(input);
     updateSendState(input, send, inputDisabled);
-    updateMessageScrollStatus(messages, scrollStatus, generating);
-    return { root: panel, quoteView, cleanup: replyStyle.cleanup };
+    updateMessageScrollStatus(messages, scrollStatus, inputDisabled);
+    const setGenerating = (generating) => {
+      inputDisabled = generating;
+      panel.dataset.cgqaInputDisabled = String(generating);
+      input.disabled = generating;
+      updateSendState(input, send, generating);
+    };
+    return { root: panel, quoteView, cleanup: replyStyle.cleanup, setGenerating };
   }
 
   function isImeComposing(event) {
@@ -2186,10 +2297,10 @@
     return null;
   }
 
-  function bindMessageScroll(messages, options = {}, scrollStatus, generating) {
+  function bindMessageScroll(messages, options = {}, scrollStatus, isGenerating) {
     messages.addEventListener("scroll", () => {
       reportMessageScroll(messages, options);
-      updateMessageScrollStatus(messages, scrollStatus, generating);
+      updateMessageScrollStatus(messages, scrollStatus, isGenerating());
     }, { passive: true });
     messages.addEventListener("wheel", (event) => {
       if (event.ctrlKey || event.metaKey) {
@@ -2212,7 +2323,7 @@
       }
       messages.scrollTop = nextTop;
       reportMessageScroll(messages, options);
-      updateMessageScrollStatus(messages, scrollStatus, generating);
+      updateMessageScrollStatus(messages, scrollStatus, isGenerating());
     }, { passive: false });
   }
 
@@ -3019,7 +3130,7 @@
     return String(value || thread && thread.sourceProviderLabel || "AI").trim() || "AI";
   }
 
-  function renderMessage(message, assistantLabel, callbacks, thread, messageIndex) {
+  function renderMessage(message, assistantLabel, callbacks, threadId, messageIndex) {
     const item = createElement("article", `cgqa-message cgqa-message-${message.role}`);
     item.dataset.messageIndex = String(messageIndex);
     const content = createElement("div", "cgqa-message-content");
@@ -3053,7 +3164,7 @@
     if (hasActions || time.textContent) {
       const footer = createElement("div", "cgqa-message-footer");
       if (hasActions) {
-        footer.append(renderAssistantActions(callbacks, thread, messageIndex, message, body));
+        footer.append(renderAssistantActions(callbacks, threadId, messageIndex, message, body));
       }
       if (time.textContent) {
         footer.append(time);
@@ -3127,7 +3238,7 @@
     return String(message && message.content || "");
   }
 
-  function renderAssistantActions(callbacks, thread, messageIndex, message, messageBody) {
+  function renderAssistantActions(callbacks, threadId, messageIndex, message, messageBody) {
     const actions = createElement("div", "cgqa-message-actions");
     if (shouldShowCopyButton(message)) {
       const copyButton = createElement("button", "cgqa-message-action-button cgqa-message-copy");
@@ -3158,7 +3269,7 @@
         className: "cgqa-message-action-button cgqa-message-refresh",
         iconName: "refresh",
         label: "重新获取回复",
-        onClick: () => callbacks.onRefreshAssistantMessage(thread.threadId, messageIndex)
+        onClick: () => callbacks.onRefreshAssistantMessage(threadId, messageIndex)
       }));
     }
     if (shouldShowRegenerateButton(message, callbacks)) {
@@ -3166,7 +3277,7 @@
         className: "cgqa-message-action-button cgqa-message-regenerate",
         iconName: "sparkles",
         label: "重新生成",
-        onClick: () => callbacks.onRegenerateAssistantMessage(thread.threadId, messageIndex)
+        onClick: () => callbacks.onRegenerateAssistantMessage(threadId, messageIndex)
       }));
     }
     return actions;

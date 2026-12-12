@@ -557,9 +557,8 @@
     delete element.dataset.draft;
   }
 
-  function promoteQuotePart(element, thread) {
-    delete element.dataset.draft;
-    element.dataset.displayIndex = String(thread.displayIndex || "");
+  function insertInlineChip(mark, thread, options) {
+    getChipInsertionAnchor(mark).after(createChipElement(thread, options));
   }
 
   function createMarkElement(thread, options = {}) {
@@ -710,23 +709,8 @@
     return Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.isSupported());
   }
 
-  function updateMarkChip(thread) {
-    if (globalThis.CGQAQuoteHighlights) {
-      CGQAQuoteHighlights.updateThread(thread);
-    }
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
-      if (chip.classList.contains("cgqa-highlight-chip")) {
-        return;
-      }
-      chip.textContent = getChipText(thread);
-    });
-    document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => {
-      chip.textContent = getChipText(thread);
-      const bar = chip.closest(`.${BLOCK_REFERENCE_BAR_CLASS}`);
-      if (bar) {
-        updateBlockReferenceBar(bar);
-      }
-    });
+  function updateMarkChip(thread, options = {}) {
+    return CGQAQuoteHighlights.syncThreadMark(thread, options, insertInlineChip);
   }
 
   function unwrapMark(mark) {
@@ -769,18 +753,10 @@
     document.querySelectorAll(getThreadMarkSelector(threadId)).forEach(unwrapMark);
   }
 
-  function promoteThreadMark(thread) {
-    const promotedHighlight = Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.promoteThread(thread));
-    const marks = document.querySelectorAll(getThreadMarkSelector(thread.threadId));
-    marks.forEach((mark) => promoteQuotePart(mark, thread));
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
-      if (!chip.classList.contains("cgqa-highlight-chip")) {
-        promoteQuotePart(chip, thread);
-      }
-    });
-    document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => promoteQuotePart(chip, thread));
-    updateMarkChip(thread);
-    return promotedHighlight || marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
+  function promoteThreadMark(thread, restoreContext) {
+    const present = updateMarkChip(thread, { persisted: true, restoreContext });
+    if (restoreContext) restoreContext.missingMark = present ? null : thread;
+    return present;
   }
 
   function hasThreadMark(threadId) {
@@ -886,8 +862,7 @@
     selectedNode.parentNode.insertBefore(mark, selectedNode);
     mark.insertBefore(selectedNode, mark.firstChild);
     if (includeChip) {
-      const anchor = getChipInsertionAnchor(mark);
-      anchor.parentNode.insertBefore(createChipElement(thread, options), anchor.nextSibling);
+      insertInlineChip(mark, thread, options);
     }
   }
 
@@ -1032,10 +1007,13 @@
     return markSurfaceBlock(markdown, range, thread, options);
   }
 
-  function renderThreadMark(thread) {
-    const turn = findTurnForThread(thread);
+  function renderThreadMark(thread, restoreContext) {
+    const turn = findTurnForThread(thread, restoreContext);
     const markdown = getMarkdownNode(turn);
-    if (!markdown || hasThreadMark(thread.threadId)) {
+    // Only the immediate rebuild may reuse the preceding batch lookup.
+    const knownMissing = restoreContext?.missingMark === thread;
+    if (knownMissing) restoreContext.missingMark = null;
+    if (!markdown || (!knownMissing && hasThreadMark(thread.threadId))) {
       return false;
     }
 
@@ -1081,15 +1059,13 @@
     return createRangeFromOffsets(markdown, trimmed.startOffset, trimmed.endOffset);
   }
 
-  function findTurnForThread(thread) {
+  function findTurnForThread(thread, restoreContext) {
     const anchor = thread.anchor || {};
     const messageId = anchor.sourceMessageId || thread.sourceMessageId || "";
     if (messageId) {
-      const id = CSS.escape(messageId);
       const markdown = document.getElementById(`model-response-message-content${messageId}`)
         || document.getElementById(`model-response-message-content${messageId.replace(/^r_/, "")}`)
-        || document.getElementById(`message-content-id-${messageId}`)
-        || document.querySelector(`[id='model-response-message-content${id}'], [id='message-content-id-${id}']`);
+        || document.getElementById(`message-content-id-${messageId}`);
       const turn = markdown && getTurn(markdown);
       if (turn) {
         return turn;
@@ -1098,6 +1074,18 @@
 
     const turnId = anchor.sourceTurnId || thread.sourceTurnId || "";
     if (turnId) {
+      if (restoreContext) {
+        const direct = document.getElementById(turnId);
+        if (direct) return direct;
+        if (!restoreContext.byTurnId) {
+          restoreContext.byTurnId = new Map();
+          for (const node of document.querySelectorAll(`${TURN_SELECTOR} [data-turn-id]`)) {
+            const id = node.dataset.turnId;
+            if (!restoreContext.byTurnId.has(id)) restoreContext.byTurnId.set(id, getTurn(node));
+          }
+        }
+        return restoreContext.byTurnId.get(turnId) || null;
+      }
       const turn = document.getElementById(turnId)
         || Array.from(document.querySelectorAll(TURN_SELECTOR)).find((item) => {
           return item.querySelector(`[data-turn-id='${CSS.escape(turnId)}']`);
@@ -1162,12 +1150,10 @@
     return document.body || document.documentElement;
   }
 
-  function getAssistantWatchTarget(signature, context) {
-    const turn = getAssistantTurnBySignature(signature, context);
-    if (!turn || !turn.isConnected) {
-      return null;
-    }
-    return getMarkdownNode(turn) || turn;
+  function getAssistantWatchTarget(signature, context, verifiedTurn) {
+    const turn = verifiedTurn || getAssistantTurnBySignature(signature, context);
+    // Observe the reply boundary so a Markdown node replacement is visible.
+    return turn && turn.isConnected ? turn : null;
   }
 
   function getTurnsFromScanContext(context) {
@@ -1237,11 +1223,26 @@
     return buildAllTurnRecords(getTurnScope(context));
   }
 
-  function getAssistantMessageRecords(context) {
-    return getTurnScope(context).map((turn, index) => {
+  function getAssistantMessageRecords(context, options = {}) {
+    let turns;
+    if (options.turn || options.signature) {
+      const turn = options.turn || getAssistantTurnBySignature(options.signature, context);
+      if (!turn?.isConnected || !turn.matches(TURN_SELECTOR) || turn.closest(PLUGIN_UI_SELECTOR)
+        || (context && (!context.tailTurn?.isConnected
+          || (context.container?.isConnected && !context.container.contains(turn))
+          || !(context.tailTurn.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING)))
+        || (options.turn && options.signature && options.signature !== `message:${getMessageId(turn)}`
+          && options.signature !== `turn:${getTurnId(turn)}`)) {
+        return [];
+      }
+      turns = [turn];
+    } else {
+      turns = getTurnScope(context);
+    }
+    return turns.map((turn, index) => {
       const markdown = getMarkdownNode(turn);
       return markdown ? {
-        index,
+        index: options.index ?? index,
         turn,
         turnId: getTurnId(turn),
         messageId: getMessageId(turn),

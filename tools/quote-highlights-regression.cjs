@@ -20,6 +20,7 @@ async function run() {
   });
   try {
     await checkThreeProvidersZeroDomIntrusion(browser);
+    await checkIncrementalRestoreAndVirtualMounts(browser);
     await checkThemesLightDarkAndOverlaps(browser);
     await checkRuntimeClickDragOverlapScrollAndTeardown(browser);
     await checkFallbackWhenCustomHighlightUnavailable(browser);
@@ -353,6 +354,158 @@ async function checkThemesLightDarkAndOverlaps(browser) {
   }
 }
 
+async function checkIncrementalRestoreAndVirtualMounts(browser) {
+  const { page, errors } = await loadDriverPage(browser);
+  try {
+    const rows = Array.from({ length: 12 }, (_, i) => modernMessage("assistant", "row-" + i, "<p>Example</p>"));
+    const result = await page.evaluate(async (markup) => {
+      const fixture = document.querySelector("#fixture");
+      fixture.innerHTML = markup;
+      const driver = CGQAChatGPTDom;
+      const engine = CGQAQuoteHighlights;
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const threads = Array.from(fixture.children, (row, i) => ({
+        threadId: "t" + i, quoteId: "q" + i, displayIndex: i + 1,
+        messages: [{ role: "user", content: "First" }],
+        sourceMessageId: row.getAttribute("data-chatgpt-search-message-ids"),
+        anchor: { markdownIndex: 0, startOffset: 0, endOffset: 7, exactText: "Example" }
+      }));
+      let measurements = 0;
+      let siblingChecks = 0;
+      let turnScans = 0;
+      let shellScans = 0;
+      let markLookups = 0;
+      const readRects = Range.prototype.getClientRects;
+      const contains = Node.prototype.contains;
+      const query = document.querySelector;
+      const queryAll = document.querySelectorAll;
+      Range.prototype.getClientRects = function () {
+        measurements++;
+        return readRects.call(this);
+      };
+      Node.prototype.contains = function (other) {
+        if (this !== other && this.parentElement === fixture && other?.parentElement === fixture) siblingChecks++;
+        return contains.call(this, other);
+      };
+      document.querySelector = function (selector) {
+        if (selector.includes("[data-thread-id")) markLookups++;
+        return query.call(this, selector);
+      };
+      document.querySelectorAll = function (selector) {
+        if (selector.includes("data-chatgpt-search-message-ids")) turnScans++;
+        if (selector === "[data-cgqa-hidden-turn-shell='true']") shellScans++;
+        return queryAll.call(this, selector);
+      };
+      const restore = () => engine.batchUpdates(() => {
+        const context = {};
+        let rebuilt = 0;
+        for (const thread of threads) {
+          if (!driver.promoteThreadMark(thread, context) && driver.renderThreadMark(thread, context)) rebuilt++;
+        }
+        return rebuilt;
+      });
+      const initial = restore();
+      const initialScans = turnScans;
+      const initialMarkLookups = markLookups;
+      const beforeFrame = measurements;
+      await frame();
+      const afterFrame = measurements;
+      const registry = CSS.highlights.get("cgqa-quote");
+      const layer = document.querySelector(".cgqa-highlight-chip-layer");
+      const firstChip = layer.firstElementChild;
+      document.documentElement.style.colorScheme = "dark";
+      const syncTheme = () => {
+        CGQATheme.applyTheme("blue");
+        CGQATheme.syncDocumentColorScheme();
+        CGQATheme.applyHostColorScheme(layer);
+      };
+      syncTheme();
+      const changes = new MutationObserver(() => {});
+      changes.observe(layer, { attributes: true, childList: true, characterData: true, subtree: true });
+      changes.observe(document.documentElement, { attributes: true });
+      syncTheme();
+      const themeWrites = changes.takeRecords().length;
+      const unchanged = restore();
+      const writes = changes.takeRecords().length;
+      changes.disconnect();
+      firstChip.remove();
+      threads[0].messages.push({ role: "user", content: "Next" });
+      restore();
+      const chipReattached = firstChip.isConnected && firstChip.textContent === "提问 1 · 2";
+      const registryUnchanged = registry === CSS.highlights.get("cgqa-quote");
+      const row = fixture.lastElementChild;
+      row.replaceWith(row.cloneNode(true));
+      const replaced = restore();
+      const restoredCount = engine.getStats().threadCount;
+      const firstStillConnected = firstChip.isConnected;
+      driver.clearRenderedMarks();
+
+      turnScans = 0;
+      const exchange = document.createElement("div");
+      exchange.dataset.turnKey = "new-pair";
+      exchange.innerHTML = "<article data-turn='user' data-turn-id='u1'>隐藏提问 3\n这是插件生成的临时隐藏提问。</article>"
+        + "<article data-turn='assistant' data-turn-id='a1'><p>Answer</p></article>";
+      fixture.append(exchange);
+      const options = { includeUntrackedPluginPrompts: true };
+      driver.hideAddedPluginTurns([exchange], [], options);
+      const hiddenImmediately = [...exchange.children].every((el) => el.dataset.cgqaHiddenTurn === "true");
+      driver.hideAddedPluginTurns([exchange.lastElementChild], [], options);
+      const pair = document.createElement("div");
+      pair.innerHTML = "<article data-turn='user' data-turn-key='u2'>隐藏提问 4\n这是插件生成的临时隐藏提问。</article>"
+        + "<article data-turn='assistant' data-turn-key='a2'><p>Second answer</p></article>"
+        + "<article data-turn='user' data-turn-key='u3'>Normal prompt</article>"
+        + "<article data-turn='assistant' data-turn-key='a3'><p>Normal answer</p></article>";
+      fixture.append(pair);
+      driver.hideAddedPluginTurns([pair.firstElementChild], [], options);
+      const separateKeys = [...pair.children].map((el) => el.dataset.cgqaHiddenTurn === "true");
+      const wrapped = document.createElement("div");
+      wrapped.innerHTML = "<div><article data-turn='user' data-turn-key='u4'>隐藏提问 5\n这是插件生成的临时隐藏提问。</article></div>"
+        + "<div><article data-turn='assistant' data-turn-key='a4'>Wrapped answer</article></div>"
+        + "<div><article data-turn='user' data-turn-key='u5'>Ordinary prompt</article></div>"
+        + "<div><article data-turn='assistant' data-turn-key='a5'>Ordinary answer</article></div>";
+      fixture.append(wrapped);
+      driver.hideAddedPluginTurns([wrapped.querySelector("article")], [], options);
+      const wrappedKeys = [...wrapped.querySelectorAll("article")].map((el) => el.dataset.cgqaHiddenTurn === "true");
+      const localScans = turnScans;
+      const beforeTrackFrame = shellScans;
+      await frame();
+      const batchedTrackScans = shellScans - beforeTrackFrame;
+      const [user, answer] = exchange.children;
+      user.dataset.turnId = "ordinary-user";
+      user.textContent = "Ordinary prompt";
+      answer.dataset.turnId = "ordinary-answer";
+      answer.textContent = "Ordinary answer";
+      driver.hideAddedPluginTurns([user, answer], [], options);
+      const visibleExchange = () => !exchange.hasAttribute("data-cgqa-hidden-turn-shell")
+        && !exchange.querySelector(".cgqa-main-turn-hidden, [data-cgqa-hidden-turn]");
+      const recycledVisible = visibleExchange();
+      exchange.dataset.cgqaHiddenTurnShell = "true";
+      exchange.innerHTML = "<article data-turn='user' data-turn-id='u6'>New ordinary prompt</article>";
+      driver.hideAddedPluginTurns([exchange.firstElementChild], [], options);
+      const reusedShellVisible = visibleExchange();
+      driver.scheduleHiddenTrackLayout();
+      driver.syncHiddenMainTurns([]);
+      const beforeCleanupFrame = shellScans;
+      await frame();
+      const cleanupScans = shellScans - beforeCleanupFrame;
+      return { initial, initialScans, initialMarkLookups, beforeFrame, afterFrame, siblingChecks, unchanged, writes, themeWrites,
+        chipReattached, registryUnchanged, replaced, restoredCount, firstStillConnected,
+        hiddenImmediately, separateKeys, wrappedKeys, localScans, batchedTrackScans, recycledVisible, reusedShellVisible, cleanupScans };
+    }, rows.join(""));
+    assert.deepEqual(result, {
+      initial: 12, initialScans: 1, initialMarkLookups: 0, beforeFrame: 0, afterFrame: 12, siblingChecks: 0, unchanged: 0,
+      writes: 0, themeWrites: 0, chipReattached: true, registryUnchanged: true, replaced: 1,
+      restoredCount: 12, firstStillConnected: true, hiddenImmediately: true, localScans: 0,
+      separateKeys: [true, true, false, false], wrappedKeys: [true, true, false, false],
+      batchedTrackScans: 1, recycledVisible: true, reusedShellVisible: true, cleanupScans: 0
+    });
+    assert.deepEqual(errors, []);
+    console.log("PASS single-pass restore, no unchanged chip writes, local pre-paint hiding and batched track cleanup");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRuntimeClickDragOverlapScrollAndTeardown(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const errors = [];
@@ -560,6 +713,10 @@ async function checkFallbackWhenCustomHighlightUnavailable(browser) {
       const marked = CGQAChatGPTDom.renderDraftThreadMark(thread, sel.markdown, sel.range);
       const domMarks = document.querySelectorAll(".cgqa-quote-mark").length;
       const domChips = document.querySelectorAll(".cgqa-quote-chip:not(.cgqa-highlight-chip)").length;
+      document.querySelector(".cgqa-quote-chip").remove();
+      thread.messages.push({ role: "user", content: "First" });
+      CGQAChatGPTDom.promoteThreadMark(thread, {});
+      const repaired = document.querySelector(".cgqa-quote-mark")?.nextElementSibling?.textContent;
       CGQAChatGPTDom.clearRenderedMarks();
       const afterClear = document.querySelectorAll(".cgqa-quote-mark, .cgqa-quote-chip").length;
 
@@ -573,13 +730,14 @@ async function checkFallbackWhenCustomHighlightUnavailable(browser) {
       const dsSel = CGQADeepSeekDom.validateSelection(getSelection());
       const dsMarked = CGQADeepSeekDom.renderDraftThreadMark({ threadId: "ds-fb-t", quoteId: "ds-fb-q", displayIndex: 1, messages: [] }, dsSel.markdown, dsSel.range);
       const dsKatexUntouched = document.querySelector(".katex-display").outerHTML === katexHtmlBefore;
-      return { supported, marked, domMarks, domChips, afterClear, dsMarked, dsKatexUntouched };
+      return { supported, marked, domMarks, domChips, repaired, afterClear, dsMarked, dsKatexUntouched };
     }, modernMessage("assistant", "m-fb", "<p id='fb-p'>Fallback plain paragraph.</p>"));
 
     assert.equal(result.supported, false);
     assert.equal(result.marked, true);
     assert.equal(result.domMarks, 1, "fallback must render legacy .cgqa-quote-mark span");
     assert.equal(result.domChips, 1, "fallback must render legacy inline sibling .cgqa-quote-chip");
+    assert.equal(result.repaired, "提问 1 · 1", "a missing fallback chip is reattached beside the original mark");
     assert.equal(result.afterClear, 0);
     assert.equal(result.dsMarked, true);
     assert.equal(result.dsKatexUntouched, true, "DeepSeek fallback formula stays conservative without mutating .katex");

@@ -15,6 +15,8 @@
   let chipLayer = null;
   let listenersBound = false;
   let layoutFrame = 0;
+  let batchDepth = 0;
+  let highlightsDirty = false;
 
   function isSupported() {
     return typeof CSS !== "undefined"
@@ -44,7 +46,6 @@
 
   function ensureChipLayer() {
     if (chipLayer && chipLayer.isConnected) {
-      syncLayerColorScheme();
       return chipLayer;
     }
     const existing = document.querySelector(`.${LAYER_CLASS}`);
@@ -145,9 +146,8 @@
     if (entry.container && !entry.container.isConnected) {
       return false;
     }
-    const hasConnectedRange = Array.isArray(entry.ranges) && entry.ranges.some(isValidRange);
-    const hasConnectedHit = Array.isArray(entry.hitElements) && entry.hitElements.some((el) => el && el.isConnected);
-    return hasConnectedRange || hasConnectedHit;
+    // A host rerender can replace just one text slice of a multi-node quote.
+    return entry.ranges.every(isValidRange) && entry.hitElements.every((el) => el && el.isConnected);
   }
 
   function pruneDisconnectedEntries() {
@@ -270,7 +270,75 @@
     return overlapRanges;
   }
 
+  // Only the synchronous restoration pass is batched. A live selection still
+  // paints immediately, even on a page where another restore is scheduled.
+  function batchUpdates(callback) {
+    batchDepth += 1;
+    try {
+      return callback();
+    } finally {
+      batchDepth -= 1;
+      if (!batchDepth && highlightsDirty) {
+        highlightsDirty = false;
+        syncCssHighlights();
+      }
+    }
+  }
+
+  // The three drivers use the same legacy marks and block chips. Only index
+  // these on the first custom-highlight miss in a restoration pass.
+  function getDomQuoteParts(threadId, context) {
+    if (!context.quoteParts) {
+      context.quoteParts = new Map();
+      const selector = ".cgqa-quote-mark, .cgqa-quote-chip:not(.cgqa-highlight-chip), .cgqa-block-reference-chip";
+      for (const part of document.querySelectorAll(selector)) {
+        const id = part.dataset.threadId;
+        if (!id) continue;
+        if (!context.quoteParts.has(id)) context.quoteParts.set(id, []);
+        context.quoteParts.get(id).push(part);
+      }
+    }
+    return context.quoteParts.get(threadId) || [];
+  }
+
+  // The driver owns the insertion anchor, which may be an outer mark or
+  // inline code. A surface mark intentionally has no inline chip.
+  function syncThreadMark(thread, options, insertChip) {
+    if (updateThread(thread, options)) return true;
+    const context = options.restoreContext;
+    const parts = context
+      ? getDomQuoteParts(thread.threadId, context)
+      : document.querySelectorAll(`:is(.cgqa-quote-mark, .cgqa-quote-chip:not(.cgqa-highlight-chip), .cgqa-block-reference-chip)[data-thread-id='${CSS.escape(thread.threadId)}']`);
+    if (!parts.length) return false;
+    let lastMark = null;
+    let chip = null;
+    const text = getChipText(thread);
+    const index = String(thread.displayIndex || "");
+    for (const part of parts) {
+      if (options.persisted && part.dataset.draft) delete part.dataset.draft;
+      if (part.dataset.displayIndex !== index) part.dataset.displayIndex = index;
+      if (part.classList.contains("cgqa-quote-mark")) {
+        lastMark = part;
+      } else {
+        chip = part;
+        if (part.textContent !== text) part.textContent = text;
+      }
+    }
+    if (lastMark && !chip && !lastMark.classList.contains("cgqa-quote-mark-surface")) {
+      insertChip(lastMark, thread, { draft: Boolean(lastMark.dataset.draft) });
+    }
+    if (!lastMark && chip && !chip.classList.contains("cgqa-block-reference-chip")) {
+      chip.remove();
+      return false;
+    }
+    return true;
+  }
+
   function syncCssHighlights() {
+    if (batchDepth) {
+      highlightsDirty = true;
+      return;
+    }
     if (!isSupported()) {
       return;
     }
@@ -358,8 +426,11 @@
 
     bindLayoutListeners();
     syncCssHighlights();
-    syncLayout();
-    scheduleLayout();
+    if (batchDepth) {
+      scheduleLayout();
+    } else {
+      syncLayout();
+    }
     return true;
   }
 
@@ -379,44 +450,51 @@
   }
 
   function promoteThread(thread) {
-    if (!thread || !thread.threadId) {
-      return false;
-    }
-    const entry = entries.get(thread.threadId);
-    if (!entry || !isEntryConnected(entry)) {
-      if (entry) {
-        removeThread(thread.threadId);
-      }
-      return false;
-    }
-    entry.draft = false;
-    entry.thread = thread;
-    entry.displayIndex = Number(thread.displayIndex) || entry.displayIndex;
-    applyChipDataset(entry.chip, thread, false);
-    entry.chip.textContent = getChipText(thread);
-    syncCssHighlights();
-    scheduleLayout();
-    return true;
+    return updateThread(thread, { persisted: true });
   }
 
-  function updateThread(thread) {
-    if (!thread || !thread.threadId) {
+  function updateThread(thread, options = {}) {
+    if (!thread || !hasThread(thread.threadId)) {
       return false;
     }
     const entry = entries.get(thread.threadId);
-    if (!entry || !isEntryConnected(entry)) {
-      return false;
-    }
+    const chip = entry.chip;
+    const draft = entry.draft && !options.persisted;
+    const text = getChipText(thread);
+    const displayIndex = Number(thread.displayIndex) || 0;
+    const quoteId = thread.quoteId || "";
     entry.thread = thread;
-    entry.displayIndex = Number(thread.displayIndex) || entry.displayIndex;
-    applyChipDataset(entry.chip, thread, entry.draft);
-    entry.chip.textContent = getChipText(thread);
-    scheduleLayout();
+    let changed = false;
+    if (!chip.isConnected || chip.parentElement !== chipLayer) {
+      ensureChipLayer().appendChild(chip);
+      changed = true;
+    }
+    if (draft !== entry.draft || entry.quoteId !== quoteId || entry.displayIndex !== displayIndex) {
+      entry.quoteId = quoteId;
+      entry.displayIndex = displayIndex;
+      applyChipDataset(chip, thread, draft);
+      changed = true;
+    }
+    if (chip.textContent !== text) {
+      chip.textContent = text;
+      changed = true;
+    }
+    if (draft !== entry.draft) {
+      entry.draft = draft;
+      syncCssHighlights();
+    }
+    if (changed) {
+      scheduleLayout();
+    }
     return true;
   }
 
   function setActiveThread(threadId) {
-    activeThreadId = String(threadId || "");
+    const next = String(threadId || "");
+    if (activeThreadId === next) {
+      return;
+    }
+    activeThreadId = next;
     pruneDisconnectedEntries();
     for (const entry of entries.values()) {
       entry.chip.classList.toggle("is-active", entry.threadId === activeThreadId);
@@ -491,13 +569,16 @@
     return rects;
   }
 
-  function getScrollClipRect(container) {
-    let left = 0;
-    let top = 0;
-    let right = window.innerWidth;
-    let bottom = window.innerHeight;
+  function getScrollClipRect(container, cache) {
+    const ancestors = [];
     let node = container && container.nodeType === Node.ELEMENT_NODE ? container.parentElement : null;
-    while (node && node !== document.body && node !== document.documentElement) {
+    while (node && node !== document.body && node !== document.documentElement && !cache.has(node)) {
+      ancestors.push(node);
+      node = node.parentElement;
+    }
+    let clip = cache.get(node) || { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    while (ancestors.length) {
+      node = ancestors.pop();
       const style = getComputedStyle(node);
       const overflowY = style.overflowY || "";
       const overflowX = style.overflowX || "";
@@ -507,19 +588,20 @@
       if (clipsY || clipsX) {
         const rect = node.getBoundingClientRect();
         if (rect.width >= 0 && rect.height >= 0) {
+          clip = { ...clip };
           if (clipsX && rect.width > 0) {
-            left = Math.max(left, rect.left);
-            right = Math.min(right, rect.right);
+            clip.left = Math.max(clip.left, rect.left);
+            clip.right = Math.min(clip.right, rect.right);
           }
           if (clipsY) {
-            top = Math.max(top, rect.top);
-            bottom = Math.min(bottom, rect.bottom);
+            clip.top = Math.max(clip.top, rect.top);
+            clip.bottom = Math.min(clip.bottom, rect.bottom);
           }
         }
       }
-      node = node.parentElement;
+      cache.set(node, clip);
     }
-    return { left, top, right, bottom };
+    return clip;
   }
 
   function clamp(value, min, max) {
@@ -530,33 +612,35 @@
   }
 
   function syncLayout() {
+    cancelScheduledLayout();
     pruneDisconnectedEntries();
     if (entries.size === 0) {
       return;
     }
     ensureChipLayer();
+    syncLayerColorScheme();
 
-    const pending = [];
+    const clips = new Map();
+    const containers = new Map();
+    const visible = [];
+    const hidden = [];
     for (const entry of entries.values()) {
       const chip = entry.chip;
       if (!chip) {
         continue;
       }
-      if (!chip.isConnected) {
-        chipLayer.appendChild(chip);
-      }
-      if (entry.container && entry.container.closest(".cgqa-main-turn-hidden, [hidden]")) {
-        chip.hidden = true;
+      if (entry.container && entry.container.closest(".cgqa-main-turn-hidden, [data-cgqa-hidden-turn='true'], [hidden]")) {
+        hidden.push(chip);
         continue;
       }
       const rects = getEntryClientRects(entry);
       if (rects.length === 0) {
-        chip.hidden = true;
+        hidden.push(chip);
         continue;
       }
-      const clip = getScrollClipRect(entry.container);
+      const clip = getScrollClipRect(entry.container, clips);
       if (clip.right <= clip.left || clip.bottom <= clip.top) {
-        chip.hidden = true;
+        hidden.push(chip);
         continue;
       }
       const minTop = rects.reduce((min, rect) => Math.min(min, rect.top), Infinity);
@@ -564,17 +648,33 @@
       const minLeft = rects.reduce((min, rect) => Math.min(min, rect.left), Infinity);
       const maxRight = rects.reduce((max, rect) => Math.max(max, rect.right), -Infinity);
       if (maxBottom <= clip.top + 2 || minTop >= clip.bottom - 2 || maxRight <= clip.left + 2 || minLeft >= clip.right - 2) {
-        chip.hidden = true;
+        hidden.push(chip);
         continue;
       }
+      if (entry.container && !containers.has(entry.container)) {
+        containers.set(entry.container, entry.container.getBoundingClientRect());
+      }
+      visible.push({ entry, chip, rects, clip });
+    }
 
-      chip.hidden = false;
+    // Apply all visibility changes together, so measuring one newly visible
+    // chip never flushes layout for each of the other chips independently.
+    for (const chip of hidden) {
+      if (!chip.isConnected) chipLayer.appendChild(chip);
+      if (!chip.hidden) chip.hidden = true;
+    }
+    for (const { chip } of visible) {
+      if (!chip.isConnected) chipLayer.appendChild(chip);
+      if (chip.hidden) chip.hidden = false;
+    }
+    const pending = [];
+    for (const { entry, chip, rects, clip } of visible) {
       const chipRect = chip.getBoundingClientRect();
       const width = chipRect.width || 66;
       const height = chipRect.height || 24;
       const firstRect = rects[0];
       const lastRect = rects[rects.length - 1];
-      const containerRect = entry.container ? entry.container.getBoundingClientRect() : null;
+      const containerRect = containers.get(entry.container);
       const gutterSpace = containerRect ? clip.right - containerRect.right : 0;
 
       let left;
@@ -637,9 +737,11 @@
           break;
         }
       }
-      item.chip.dataset.placement = item.placement;
-      item.chip.style.left = `${Math.round(left)}px`;
-      item.chip.style.top = `${Math.round(top)}px`;
+      const x = `${Math.round(left)}px`;
+      const y = `${Math.round(top)}px`;
+      if (item.chip.dataset.placement !== item.placement) item.chip.dataset.placement = item.placement;
+      if (item.chip.style.left !== x) item.chip.style.left = x;
+      if (item.chip.style.top !== y) item.chip.style.top = y;
       placed.push({
         left,
         top,
@@ -819,6 +921,8 @@
 
   globalThis.CGQAQuoteHighlights = {
     isSupported,
+    batchUpdates,
+    syncThreadMark,
     registerThread,
     hasThread,
     promoteThread,
@@ -827,6 +931,7 @@
     removeThread,
     clear,
     hitTest,
+    scheduleLayout,
     syncLayout,
     createRangesFromSlices,
     createRangesForSurface,

@@ -31,9 +31,11 @@ async function run() {
     await page.evaluate(() => {
       globalThis.CGQAProviderInputBlocker = { create: () => ({ setBlocked() {} }) };
     });
-    for (const file of ["src/sanitize.js", "src/sidebar.js", "src/providers/chatgpt-dom.js", "src/providers/gemini-dom.js"]) {
+    for (const file of ["src/sanitize.js", "src/quote-highlights.js", "src/sidebar.js", "src/providers/chatgpt-dom.js", "src/providers/gemini-dom.js", "src/providers/deepseek-dom.js"]) {
       await page.addScriptTag({ path: path.join(project, file) });
     }
+    // Exercise the DOM fallback with the same shared mark helpers as the extension.
+    await page.evaluate(() => { CGQAQuoteHighlights.isSupported = () => false; });
     async function fixture(html) {
       await page.evaluate((html) => {
         CGQASidebar.hideSelectionMenu();
@@ -303,10 +305,31 @@ async function run() {
     const gemini = await page.evaluate(() => CGQAGeminiDom.getAssistantMessageRecords().map((record) => record.text));
     assert.equal(gemini.length, 1);
     assert.ok(gemini[0].includes("Gemini unchanged answer"));
+    for (const [driver, markup] of [
+      ["CGQAGeminiDom", (id) => `<div class="conversation-container" id="${id}"><model-response><message-content><div class="markdown"><p>${id}</p></div></message-content></model-response></div>`],
+      ["CGQADeepSeekDom", (id) => `<div class="ds-virtual-list--printable"><div data-virtual-list-item-key="${id}"><div class="ds-assistant-message-main-content"><p>${id}</p></div></div></div>`]
+    ]) {
+      await fixture(markup("first") + markup("second"));
+      const reads = await page.evaluate((driver) => {
+        const dom = globalThis[driver];
+        const target = dom.getAllTurnRecords().find((record) => record.messageId === "second");
+        const read = (options) => dom.getAssistantMessageRecords(null, options).map((record) => record.text);
+        const bySignature = read({ signature: "message:second" });
+        const byTurn = read({ signature: "message:second", turn: target.turn });
+        const wrongId = read({ signature: "message:first", turn: target.turn });
+        target.turn.remove();
+        const detached = read({ signature: "message:second", turn: target.turn });
+        return { bySignature, byTurn, wrongId, detached };
+      }, driver);
+      assert.deepEqual(reads, { bySignature: ["second"], byTurn: ["second"], wrongId: [], detached: [] }, driver);
+    }
     assert.deepEqual(errors, []);
     console.log("PASS Gemini selection/extraction smoke check and clean browser console");
     await checkExtensionInvalidation(browser);
+    await verifyDeferredSubmission(browser);
     await checkLegacyTextReplyRefresh(browser);
+    await checkTargetedAssistantReads(browser);
+    await checkRetainedCaptureScope(browser);
     await checkHiddenTurnRefreshPersistence(browser);
     await checkHiddenTurnDurability(browser);
     await checkRuntimeFlow(browser, cardAnswer);
@@ -458,6 +481,46 @@ async function createRuntimeFixture(browser, richContent = "<p>Late answer regio
   return { page, errors, openDraft };
 }
 
+async function verifyDeferredSubmission(browser) {
+  const { page, errors, openDraft } = await createRuntimeFixture(browser);
+  try {
+    await openDraft();
+    await page.evaluate(() => {
+      const local = chrome.storage.local;
+      const { get, set } = local;
+      window.settingReads = 0;
+      local.get = (keys, callback) => {
+        if (keys?.includes("cgqa:settings:v1")) window.settingReads++;
+        get(keys, callback);
+      };
+      local.set = (data, callback) => {
+        if (!Object.keys(data).some((key) => key.startsWith("cgqa:v3:"))) return set(data, callback);
+        local.set = set;
+        window.resumeInitialSave = () => set(data, callback);
+      };
+    });
+    await page.locator(".cgqa-input").fill("Cancel before native submission");
+    await page.locator(".cgqa-send-button").click();
+    await page.waitForFunction(() => Boolean(window.resumeInitialSave));
+    assert.equal(await page.locator(".cgqa-send-button.is-generating").count(), 1, "show pending state before storage completes");
+    await page.locator(".cgqa-send-button.is-generating").click();
+    await page.evaluate(() => resumeInitialSave());
+    await page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
+    await page.waitForTimeout(1100);
+    const result = await page.evaluate(async () => {
+      const [thread] = await CGQAStorage.listThreads({ providerId: "chatgpt", conversationId: "cgqa-regression" });
+      return { status: thread.messages.at(-1).status, sends: window.fixtureSendCount || 0,
+        reads: settingReads, observers: fixtureObservers.size, intervals: fixtureIntervals.size };
+    });
+    assert.deepEqual(result, { status: "interrupted", sends: 0, reads: 0, observers: 0, intervals: 0 });
+    assert.deepEqual(errors, []);
+    console.log("PASS deferred save: immediate feedback, no settings reads on unchanged route, cancel before submission");
+  } finally {
+    await page.evaluate(() => CGQAApp.destroy());
+    await page.close();
+  }
+}
+
 async function checkExtensionInvalidation(browser) {
   for (const scenario of ["invalidated-call", "missing-storage"]) {
     const { page, errors, openDraft } = await createRuntimeFixture(browser);
@@ -526,6 +589,162 @@ async function checkExtensionInvalidation(browser) {
   }
 }
 
+async function checkTargetedAssistantReads(browser) {
+  const { page, errors, openDraft } = await createRuntimeFixture(browser);
+  try {
+    await openDraft();
+    const history = Array.from({ length: 48 }, (_, i) =>
+      modernMessage("user", `user-${i}`, "<p>Earlier user</p>") + modernMessage("assistant", `reply-${i}`, "<p>Earlier reply</p>")
+    ).join("");
+    await page.evaluate((history) => {
+      document.querySelector("#chat .transcriptContent-l_FOQD").insertAdjacentHTML("afterbegin", history);
+      window.fixtureSubmissionMode = "waiting";
+      const counts = window.readCounts = { local: 0, historical: 0, final: 0, hydration: 0 };
+      const turns = CGQAProvider.getAllTurnRecords;
+      CGQAProvider.getAllTurnRecords = (context) => {
+        if (context) counts.local++;
+        return turns(context);
+      };
+      const read = CGQAProvider.getAssistantMessageRecords;
+      CGQAProvider.getAssistantMessageRecords = (context, options) => {
+        const records = read(context, options);
+        if (!options?.onlyInteractiveWidgetTurns) {
+          counts.historical += records.filter((record) => record.messageId !== "answer-message").length;
+          if (options?.mode === "final") counts.final += records.length;
+        }
+        return records;
+      };
+      const hydrate = CGQAProvider.hydrateInteractiveWidgets;
+      CGQAProvider.hydrateInteractiveWidgets = (turn, ready, options) => {
+        if (options?.force) counts.hydration++;
+        return hydrate(turn, ready, options);
+      };
+    }, history);
+    await page.locator(".cgqa-input").fill("Target one reply");
+    await page.locator(".cgqa-send-button").click();
+    await page.waitForFunction(() => window.fixtureAnswer?.isConnected);
+    const controlChecks = await page.evaluate(() => {
+      const ordinary = document.createElement("button");
+      ordinary.textContent = "Copy";
+      fixtureStop.after(ordinary);
+      const originalStyle = window.getComputedStyle;
+      const observer = new MutationObserver(() => {});
+      let styleReads = 0;
+      try {
+        window.getComputedStyle = (node, ...args) => {
+          if (node === ordinary) styleReads++;
+          return originalStyle(node, ...args);
+        };
+        CGQAProvider.setNativeGenerationControlsHidden(true);
+        observer.observe(fixtureStop, { attributes: true });
+        CGQAProvider.setNativeGenerationControlsHidden(true);
+        return { styleReads, writes: observer.takeRecords().length, hidden: fixtureStop.dataset.cgqaNativeControlHidden };
+      } finally {
+        window.getComputedStyle = originalStyle;
+        observer.disconnect();
+        ordinary.remove();
+      }
+    });
+    assert.deepEqual(controlChecks, {styleReads: 0, writes: 0, hidden: "true"},
+      "native stop control sync skips unrelated styles and avoids unchanged class writes");
+    for (let i = 0; i < 6; i++) {
+      const before = await page.evaluate(() => {
+        fixtureAnswer.querySelector("[data-markdown-text-style]").replaceChildren(document.createTextNode("Thinking"));
+        return readCounts.local;
+      });
+      await page.waitForFunction((before) => readCounts.local > before, before);
+    }
+    assert.equal(await page.evaluate(() => readCounts.historical), 0, "no history extraction while waiting past four local misses");
+    await page.evaluate(() => { fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "First streamed fragment"; });
+    const body = page.locator(".cgqa-message[data-message-index='1']");
+    await body.getByText("First streamed fragment").waitFor();
+    const localReads = await page.evaluate(() => {
+      fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "Updated streamed fragment";
+      return readCounts.local;
+    });
+    await body.getByText("Updated streamed fragment").waitFor();
+    assert.equal(await page.evaluate(() => readCounts.local), localReads, "a verified live reply bypasses repeated turn scans");
+    await page.evaluate(() => {
+      const replacement = fixtureAnswer.cloneNode(true);
+      replacement.querySelector("[data-markdown-text-style]").textContent = "Reply after remount";
+      fixtureAnswer.replaceWith(replacement);
+      window.fixtureAnswer = replacement;
+      fixtureStop.remove();
+    });
+    await body.getByText("Reply after remount").waitFor();
+    await page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
+    await page.evaluate(() => {
+      fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "One refreshed reply";
+      document.querySelector("#chat [data-chatgpt-search-message-ids='reply-0']").setAttribute("data-learning-block", "true");
+      readCounts.final = readCounts.hydration = 0;
+    });
+    await page.locator(".cgqa-message-refresh").click();
+    await body.getByText("One refreshed reply").waitFor();
+    const counts = await page.evaluate(() => readCounts);
+    assert.equal(counts.final, 1, "a refresh with a confirmed source builds one final record");
+    assert.equal(counts.historical, 0, "stream, final and refresh must not rebuild historical answers");
+    assert.equal(counts.hydration, 0, "an unrelated widget must not delay refreshing plain text");
+    assert.deepEqual(errors, []);
+    console.log("PASS targeted assistant reads in 100 turns: waiting, bound stream, remount and refresh");
+  } finally {
+    await page.evaluate(() => CGQAApp.destroy());
+    await page.close();
+  }
+}
+
+async function checkRetainedCaptureScope(browser) {
+  const { page, errors, openDraft } = await createRuntimeFixture(browser);
+  try {
+    await openDraft();
+    await page.evaluate(() => { window.fixtureSubmissionMode = "waiting"; });
+    await page.locator(".cgqa-input").fill("Check retained workspace");
+    await page.locator(".cgqa-send-button").click();
+    await page.waitForFunction(() => window.fixtureAnswer?.isConnected);
+    await page.evaluate((extraMarkup) => {
+      window.fixtureThreadId = document.querySelector(".cgqa-quote-chip").dataset.threadId;
+      const read = CGQAProvider.getAssistantMessageRecords;
+      window.sawSecondCandidate = false;
+      CGQAProvider.getAssistantMessageRecords = (context, options) => {
+        const records = read(context, options);
+        if (records.some((record) => record.messageId === "other-reply")) window.sawSecondCandidate = true;
+        return records;
+      };
+      fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "First possible reply";
+      fixtureAnswer.insertAdjacentHTML("afterend", extraMarkup);
+    }, modernMessage("assistant", "other-reply", "<p>Another possible reply</p>"));
+    await page.waitForFunction(() => window.sawSecondCandidate, null, {timeout: 5000});
+    assert.equal(await page.evaluate(() => CGQAApp.getThread(fixtureThreadId).mainChatItems[0].assistantSignature),
+      undefined, "ambiguous live answers must not bind to the first candidate");
+    await page.evaluate(() => {
+      const previous = document.querySelector("#chat");
+      previous.hidden = true;
+      const current = document.createElement("main");
+      current.className = "thread-scroll-container";
+      previous.after(current);
+      current.append(fixturePrompt, fixtureAnswer);
+      fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "Answer outside retained workspace";
+    });
+    const reply = page.locator(".cgqa-message[data-message-index='1']");
+    await reply.getByText("Answer outside retained workspace").waitFor({timeout: 8000});
+    await page.evaluate(() => {
+      fixturePrompt.remove();
+      fixtureAnswer.querySelector("[data-markdown-text-style]").textContent = "Final answer after workspace switch";
+      fixtureStop.remove();
+    });
+    await reply.getByText("Final answer after workspace switch").waitFor({timeout: 5000});
+    await page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"), null, {timeout: 8000});
+    const saved = await page.evaluate(async () =>
+      (await CGQAStorage.listThreads({providerId: "chatgpt", conversationId: "cgqa-regression"}))[0]);
+    assert.equal(saved.messages[1].status, "completed");
+    assert.equal(saved.mainChatItems[0].assistantSignature, "message:answer-message");
+    assert.deepEqual(errors, []);
+    console.log("PASS ambiguous live answers and recovery outside a connected inactive workspace");
+  } finally {
+    await page.evaluate(() => CGQAApp.destroy());
+    await page.close();
+  }
+}
+
 async function checkLegacyTextReplyRefresh(browser) {
   const lead = "The reported benchmark remained preliminary when the follow-up question was answered.";
   const conclusion = "The release date and reproduction details had yet to be independently verified.";
@@ -537,6 +756,7 @@ async function checkLegacyTextReplyRefresh(browser) {
     { name: "missing signature", recover: true },
     { name: "unbracketed legacy leaked citation", oldContent: `${lead} [MultiAI]MultiAI+3\n\n${conclusion}`, recover: true },
     { name: "obsolete signature", signature: "message:virtualized-reply", recover: true },
+    { name: "late message id", signature: "turn:stable-turn", oldContent: "Earlier content", recover: true },
     { name: "duplicate answer", duplicate: true },
     { name: "unrelated answer", unrelated: true }
   ];
@@ -554,6 +774,7 @@ async function checkLegacyTextReplyRefresh(browser) {
         ? `<p>${lead}</p><p>A later turn confirmed a different result and discussed a new release.</p>`
         : nativeBody;
       const nativeMarkup = modernMessage("assistant", "native-research-answer", currentBody)
+        .replace("<div ", "<div data-turn-id='stable-turn' ")
         + (scenario.duplicate ? modernMessage("assistant", "duplicate-research-answer", nativeBody) : "");
       await page.evaluate(async ({ oldContent, signature, nativeMarkup }) => {
         const thread = CGQAApp.getThread(document.querySelector(".cgqa-quote-chip").dataset.threadId);

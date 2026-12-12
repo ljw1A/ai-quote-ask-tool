@@ -121,6 +121,7 @@
   const offscreenMeasureHostLeases = new WeakMap();
   const hiddenTurnChromeNodes = new WeakMap();
   const rememberedHiddenSignatures = new Set();
+  let hiddenTrackFrame = 0;
   const normalizedColorCache = new Map();
   let colorProbeContext = null;
   let activeWidgetSpotlight = null;
@@ -2670,8 +2671,8 @@
     });
   }
 
-  function hasInteractiveWidgets() {
-    const candidates = document.querySelectorAll(`${LEARNING_BLOCK_EXPLICIT_SELECTOR}, ${LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR}`);
+  function hasInteractiveWidgets(root = document) {
+    const candidates = root.querySelectorAll(`${LEARNING_BLOCK_EXPLICIT_SELECTOR}, ${LEARNING_BLOCK_STRUCTURAL_MARKER_SELECTOR}`);
     for (const node of candidates) {
       if (!node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node)) {
         return true;
@@ -6209,9 +6210,8 @@
     delete element.dataset.draft;
   }
 
-  function promoteQuotePart(element, thread) {
-    delete element.dataset.draft;
-    element.dataset.displayIndex = String(thread.displayIndex || "");
+  function insertInlineChip(mark, thread, options) {
+    getChipInsertionAnchor(mark).after(createChipElement(thread, options));
   }
 
   function createMarkElement(thread, options = {}) {
@@ -6363,23 +6363,8 @@
     return Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.isSupported());
   }
 
-  function updateMarkChip(thread) {
-    if (globalThis.CGQAQuoteHighlights) {
-      CGQAQuoteHighlights.updateThread(thread);
-    }
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
-      if (chip.classList.contains("cgqa-highlight-chip")) {
-        return;
-      }
-      chip.textContent = getChipText(thread);
-    });
-    document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => {
-      chip.textContent = getChipText(thread);
-      const bar = chip.closest(`.${BLOCK_REFERENCE_BAR_CLASS}`);
-      if (bar) {
-        updateBlockReferenceBar(bar);
-      }
-    });
+  function updateMarkChip(thread, options = {}) {
+    return CGQAQuoteHighlights.syncThreadMark(thread, options, insertInlineChip);
   }
 
   function unwrapMark(mark) {
@@ -6429,18 +6414,10 @@
     document.querySelectorAll(getThreadMarkSelector(threadId)).forEach(unwrapMark);
   }
 
-  function promoteThreadMark(thread) {
-    const promotedHighlight = Boolean(globalThis.CGQAQuoteHighlights && CGQAQuoteHighlights.promoteThread(thread));
-    const marks = document.querySelectorAll(getThreadMarkSelector(thread.threadId));
-    marks.forEach((mark) => promoteQuotePart(mark, thread));
-    document.querySelectorAll(getThreadChipSelector(thread.threadId)).forEach((chip) => {
-      if (!chip.classList.contains("cgqa-highlight-chip")) {
-        promoteQuotePart(chip, thread);
-      }
-    });
-    document.querySelectorAll(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`).forEach((chip) => promoteQuotePart(chip, thread));
-    updateMarkChip(thread);
-    return promotedHighlight || marks.length > 0 || Boolean(document.querySelector(`.${BLOCK_REFERENCE_CHIP_CLASS}[data-thread-id='${CSS.escape(thread.threadId)}']`));
+  function promoteThreadMark(thread, restoreContext) {
+    const present = updateMarkChip(thread, { persisted: true, restoreContext });
+    if (restoreContext) restoreContext.missingMark = present ? null : thread;
+    return present;
   }
 
   function hasThreadMark(threadId) {
@@ -6554,8 +6531,7 @@
     selectedNode.parentNode.insertBefore(mark, selectedNode);
     mark.insertBefore(selectedNode, mark.firstChild);
     if (includeChip) {
-      const anchor = getChipInsertionAnchor(mark);
-      anchor.parentNode.insertBefore(createChipElement(thread, options), anchor.nextSibling);
+      insertInlineChip(mark, thread, options);
     }
   }
 
@@ -6609,9 +6585,12 @@
     return markSurfaceBlock(markdown, range, thread, options);
   }
 
-  function renderThreadMark(thread) {
-    const turn = findTurnForThread(thread);
-    if (!turn || hasThreadMark(thread.threadId)) {
+  function renderThreadMark(thread, restoreContext) {
+    const turn = findTurnForThread(thread, restoreContext);
+    // Only the immediate rebuild may reuse the preceding batch lookup.
+    const knownMissing = restoreContext?.missingMark === thread;
+    if (knownMissing) restoreContext.missingMark = null;
+    if (!turn || (!knownMissing && hasThreadMark(thread.threadId))) {
       return false;
     }
 
@@ -6683,10 +6662,26 @@
     return createRangeFromOffsets(markdown, trimmed.startOffset, trimmed.endOffset);
   }
 
-  function findTurnForThread(thread) {
+  function findTurnForThread(thread, restoreContext) {
     const anchor = thread.anchor || {};
-    return findAssistantTurnById("message", anchor.sourceMessageId || thread.sourceMessageId)
-      || findAssistantTurnById("turn", anchor.sourceTurnId || thread.sourceTurnId);
+    const messageId = anchor.sourceMessageId || thread.sourceMessageId;
+    const turnId = anchor.sourceTurnId || thread.sourceTurnId;
+    if (!restoreContext) {
+      return findAssistantTurnById("message", messageId) || findAssistantTurnById("turn", turnId);
+    }
+    if (!restoreContext.byMessageId) {
+      const byMessageId = new Map();
+      const byTurnId = new Map();
+      for (const turn of getAssistantTurns()) {
+        const message = getMessageId(turn);
+        const id = getTurnId(turn);
+        if (message && !byMessageId.has(message)) byMessageId.set(message, turn);
+        if (id && !byTurnId.has(id)) byTurnId.set(id, turn);
+      }
+      restoreContext.byMessageId = byMessageId;
+      restoreContext.byTurnId = byTurnId;
+    }
+    return restoreContext.byMessageId.get(messageId) || restoreContext.byTurnId.get(turnId) || null;
   }
 
   function findAssistantTurnById(kind, id) {
@@ -6738,8 +6733,17 @@
     const turns = queryElements(root, TURN_SELECTOR)
       .filter((node) => !node.closest(PLUGIN_UI_SELECTOR) && isInActivePageBranch(node, activeBranchCache))
       .map(getTurnContainerForMessageNode);
-    const uniqueTurns = uniqueElements(turns).filter((turn) => getTurnRole(turn));
-    return sortElementsByDocumentOrder(uniqueTurns.filter((turn) => !uniqueTurns.some((other) => other !== turn && turn.contains(other))));
+    const leaves = new Set(uniqueElements(turns).filter((turn) => getTurnRole(turn)));
+    // Once an ancestor was visited its entire chain has already been removed.
+    // This keeps only the innermost candidates without comparing every pair.
+    const visited = new Set();
+    for (const turn of leaves) {
+      for (let parent = turn.parentElement; parent && !visited.has(parent); parent = parent.parentElement) {
+        visited.add(parent);
+        leaves.delete(parent);
+      }
+    }
+    return sortElementsByDocumentOrder(Array.from(leaves));
   }
 
   function createTurnScanContext() {
@@ -6777,8 +6781,8 @@
     return document.body || document.documentElement;
   }
 
-  function getAssistantWatchTarget(signature, context) {
-    const turn = getAssistantTurnBySignature(signature, context);
+  function getAssistantWatchTarget(signature, context, verifiedTurn) {
+    const turn = verifiedTurn || getAssistantTurnBySignature(signature, context);
     // New cards and response fragments can be siblings of the initial body.
     // Watch the bounded current reply for the lifetime of pending capture.
     return turn && turn.isConnected ? turn : null;
@@ -7021,6 +7025,19 @@
   }
 
   function getAssistantMessageRecords(context, options = {}) {
+    if (options.turn) {
+      // A virtualizer may keep a node connected while recycling its identity,
+      // or retain an inactive conversation with the same message id.
+      const turn = options.turn;
+      if (!isInActivePageBranch(turn) || turn.closest(PLUGIN_UI_SELECTOR)
+        || !isAssistantTurnInScanScope(turn, context)
+        || (options.signature && options.signature !== `message:${getMessageId(turn)}`
+          && options.signature !== `turn:${getTurnId(turn)}`)) {
+        return [];
+      }
+      const record = buildAssistantMessageRecord(turn, options.index ?? 0, options);
+      return record.text ? [record] : [];
+    }
     if (options.signature) {
       const turn = getAssistantTurnBySignature(options.signature, context);
       const record = turn ? buildAssistantMessageRecord(turn, 0, options) : null;
@@ -7121,6 +7138,7 @@
   }
 
   function clearOrphanHiddenChrome() {
+    cancelHiddenTrackLayout();
     document.querySelectorAll(HIDDEN_CHROME_SELECTOR).forEach((node) => {
       node.classList.remove(HIDDEN_THOUGHT_CONTROL_CLASS);
       delete node.dataset.cgqaHiddenThoughtControl;
@@ -7140,6 +7158,7 @@
 
     // Fast path: teardown / empty sync without untracked scanning — never scan all turns.
     if (normalizedTargets.length === 0 && !includeUntracked) {
+      cancelHiddenTrackLayout();
       rememberedHiddenSignatures.clear();
       const scopedTurns = getTurnsFromScanContext(context);
       const hiddenTurns = scopedTurns
@@ -7175,27 +7194,7 @@
 
     const scopedTurns = getTurnsFromScanContext(context);
     const records = buildAllTurnRecords(scopedTurns || getAllTurns());
-    const turnsToDecorate = new Map();
-
-    records.forEach((record, index) => {
-      if (record.role === "user") {
-        const target = findHideTargetForUserRecord(record, normalizedTargets, options);
-        if (!target) {
-          return;
-        }
-        turnsToDecorate.set(record.turn, target);
-        getAssistantRecordsBeforeNextUser(records, index).forEach((assistantRecord) => {
-          turnsToDecorate.set(assistantRecord.turn, target);
-        });
-        return;
-      }
-      if (record.role === "assistant" && !turnsToDecorate.has(record.turn)) {
-        const target = findHideTargetForAssistantRecord(record, normalizedTargets, options);
-        if (target) {
-          turnsToDecorate.set(record.turn, target);
-        }
-      }
-    });
+    const turnsToDecorate = collectTurnsToHide(records, normalizedTargets, options);
 
     const hiddenTurns = scopedTurns
       ? scopedTurns.filter(isPluginHiddenTurn)
@@ -7219,7 +7218,12 @@
     if (!scopedTurns && turnsToDecorate.size === 0) {
       clearOrphanHiddenChrome();
     } else if (!scopedTurns || document.querySelector(`[${HIDDEN_TURN_SHELL_ATTR}='true'], [${HIDDEN_TRACK_TRIM_ATTR}]`)) {
-      syncHiddenVirtualizerTracks();
+      if (options.scroll) {
+        scheduleHiddenTrackLayout();
+      } else {
+        cancelHiddenTrackLayout();
+        syncHiddenVirtualizerTracks();
+      }
     }
 
     return {
@@ -7247,6 +7251,21 @@
       seen.add(promptToken);
       return true;
     });
+  }
+
+  function collectTurnsToHide(records, targets, options) {
+    const turns = new Map();
+    let prompt = null;
+    for (const record of records) {
+      if (record.role === "user") {
+        prompt = findHideTargetForUserRecord(record, targets, options);
+        if (prompt) turns.set(record.turn, prompt);
+      } else if (record.role === "assistant") {
+        const target = prompt || findHideTargetForAssistantRecord(record, targets, options);
+        if (target) turns.set(record.turn, target);
+      }
+    }
+    return turns;
   }
 
   function getTurnRecordSignature(record) {
@@ -7345,8 +7364,8 @@
       for (let steps = 0; steps < 3 && next && isInertEmptySpacer(next); steps += 1) {
         next = next.nextElementSibling;
       }
-      if ((prev && (isPluginHiddenTurn(prev) || prev.querySelector(HIDDEN_TURN_SELECTOR)))
-        || (next && (isPluginHiddenTurn(next) || next.querySelector(HIDDEN_TURN_SELECTOR)))) {
+      if ((prev && (isPluginHiddenTurn(prev) || isPluginHiddenControl(prev) || prev.querySelector(HIDDEN_TURN_SELECTOR)))
+        || (next && (isPluginHiddenTurn(next) || isPluginHiddenControl(next) || next.querySelector(HIDDEN_TURN_SELECTOR)))) {
         return true;
       }
       if (cur.parentElement.children.length === 1) {
@@ -7356,6 +7375,44 @@
       }
     }
     return false;
+  }
+
+  function getLocalVisibilityRoot(element) {
+    let root = element.closest(EXCHANGE_BOUNDARY_SELECTOR) || getTurn(element) || element;
+    // Flat transcripts may give each keyed turn its own display:contents wrapper.
+    for (let depth = 0; depth < 3 && root.parentElement; depth += 1) {
+      const parent = root.parentElement;
+      if (parent.children.length !== 1 || parent.matches("main, body, html, .thread-scroll-container")) break;
+      root = parent;
+    }
+    return root;
+  }
+
+  function collectLocalVisibilityTurns(root, cache) {
+    const readTurns = (element) => {
+      if (!cache.has(element)) cache.set(element, getAllTurns(element));
+      return cache.get(element);
+    };
+    const turns = readTurns(root);
+    const startsWithUser = getTurnRole(turns[0]) === "user";
+    // Some layouts key a whole exchange, others key the two messages
+    // separately. A lone keyed prompt still needs its following reply.
+    if (startsWithUser && getTurnRole(turns[turns.length - 1]) === "assistant") return turns;
+    // Never join two disjoint changes across an unseen user boundary.
+    // Inspect a contiguous run around this mount, including intervening
+    // controls. A long or ambiguous gap needs the normal full check.
+    const nearby = new Set(turns);
+    for (const direction of ["previousElementSibling", "nextElementSibling"]) {
+      if (direction === "previousElementSibling" && startsWithUser) continue;
+      let sibling = root[direction];
+      for (let steps = 0; sibling; steps += 1, sibling = sibling[direction]) {
+        if (steps >= 6) return null;
+        const neighbors = readTurns(sibling);
+        neighbors.forEach((turn) => nearby.add(turn));
+        if (neighbors.some((turn) => getTurnRole(turn) === "user")) break;
+      }
+    }
+    return sortElementsByDocumentOrder(Array.from(nearby));
   }
 
   function hideAddedPluginTurns(addedElements, targets, options = {}) {
@@ -7374,11 +7431,10 @@
         trackedSignatures.add(target.assistantSignature);
       }
     });
-    if (includeUntracked) {
-      rememberedHiddenSignatures.forEach((sig) => trackedSignatures.add(sig));
-    }
+    const checkRemembered = includeUntracked && rememberedHiddenSignatures.size > 0;
 
-    let needsSync = false;
+    const reconcile = () => syncHiddenMainTurns(targets, null, { ...options, scroll: true }).matched;
+    const roots = new Set();
     for (let i = 0; i < addedElements.length; i += 1) {
       const el = addedElements[i];
       if (!el || !el.isConnected || el.closest(PLUGIN_UI_SELECTOR)) {
@@ -7387,15 +7443,9 @@
       const turn = el.closest(TURN_SELECTOR);
       const scope = turn || el;
       const text = scope.textContent || "";
-      if (includeUntracked && hasPluginPromptMarker(text)) {
-        needsSync = true;
-        break;
-      }
-      if (trackedTokens.length > 0 && text && trackedTokens.some((tok) => text.includes(tok))) {
-        needsSync = true;
-        break;
-      }
-      if (trackedSignatures.size > 0) {
+      let needsSync = (includeUntracked && hasPluginPromptMarker(text))
+        || (text && trackedTokens.some((tok) => text.includes(tok)));
+      if (!needsSync && (trackedSignatures.size || checkRemembered)) {
         const sigs = new Set();
         collectNodeSignatures(scope, sigs);
         if (el !== scope) {
@@ -7406,43 +7456,44 @@
           collectNodeSignatures(idNodes[j], sigs);
         }
         for (const sig of sigs) {
-          if (trackedSignatures.has(sig)) {
+          if (trackedSignatures.has(sig) || (checkRemembered && rememberedHiddenSignatures.has(sig))) {
             needsSync = true;
             break;
           }
         }
-        if (needsSync) {
-          break;
-        }
       }
-      if (isAdjacentToHiddenTurn(scope)) {
-        needsSync = true;
-        break;
+      const hiddenTurn = findPluginHiddenTurn(scope);
+      if (!hiddenTurn) {
+        // A virtualizer may retain the hidden shell but replace all of its messages.
+        const shell = scope.closest(`[${HIDDEN_TURN_SHELL_ATTR}='true']`);
+        if (shell && !shell.querySelector(HIDDEN_TURN_SELECTOR)) return reconcile();
+      }
+      if (needsSync || hiddenTurn || isAdjacentToHiddenTurn(scope)
+        || (scope.closest(EXCHANGE_BOUNDARY_SELECTOR) || scope).querySelector(HIDDEN_TURN_SELECTOR)) {
+        roots.add(getLocalVisibilityRoot(el));
       }
     }
 
-    if (!needsSync) {
-      if (document.querySelector(`[${HIDDEN_TRACK_TRIM_ATTR}]`)) {
-        syncHiddenVirtualizerTracks();
-      }
+    if (!roots.size) {
+      if (rememberedHiddenSignatures.size || normalizedTargets.length) scheduleHiddenTrackLayout();
       return false;
     }
-    syncHiddenMainTurns(targets, null, options);
-    return true;
-  }
-
-  function getAssistantRecordsBeforeNextUser(records, startIndex) {
-    const assistantRecords = [];
-    for (let index = startIndex + 1; index < records.length; index += 1) {
-      const record = records[index];
-      if (record.role === "user") {
-        break;
-      }
-      if (record.role === "assistant") {
-        assistantRecords.push(record);
-      }
+    const cache = new Map();
+    const turnsToHide = new Map();
+    for (const root of roots) {
+      const turns = collectLocalVisibilityTurns(root, cache);
+      if (!turns || !turns.length) return reconcile();
+      const local = collectTurnsToHide(buildAllTurnRecords(turns), normalizedTargets, options);
+      // Recycled nodes can still carry our old hidden attributes. Confirm a
+      // negative match against the complete transcript before unhiding them.
+      if (turns.some((turn) => isPluginHiddenTurn(turn) && !local.has(turn))) return reconcile();
+      local.forEach((target, turn) => turnsToHide.set(turn, target));
     }
-    return assistantRecords;
+    // Apply positive matches before paint. Never unhide a disconnected or
+    // partially mounted pair from an incomplete local snapshot.
+    turnsToHide.forEach((target, turn) => hideMainTurn(turn, target));
+    scheduleHiddenTrackLayout();
+    return turnsToHide.size > 0;
   }
 
   function rememberHiddenTurnSignature(turn) {
@@ -7568,8 +7619,21 @@
     );
   }
 
+  function cancelHiddenTrackLayout() {
+    if (hiddenTrackFrame) cancelAnimationFrame(hiddenTrackFrame);
+    hiddenTrackFrame = 0;
+  }
+
+  function scheduleHiddenTrackLayout() {
+    if (hiddenTrackFrame) return;
+    hiddenTrackFrame = requestAnimationFrame(() => {
+      hiddenTrackFrame = 0;
+      syncHiddenVirtualizerTracks();
+    });
+  }
+
   function syncHiddenVirtualizerTracks() {
-    const desiredTracks = new Set();
+    const desiredTracks = new Map();
     const seenWindows = new Set();
     const shells = document.querySelectorAll(`[${HIDDEN_TURN_SHELL_ATTR}='true']`);
 
@@ -7651,7 +7715,8 @@
         );
 
       if (matchesHiddenVirtualSum || trailingFallbackMatch) {
-        desiredTracks.add(trackEl);
+        const existingTrim = trackEl.getAttribute(HIDDEN_TRACK_TRIM_ATTR);
+        desiredTracks.set(trackEl, existingTrim || (getComputedStyle(trackEl).display === "block" ? "flow-root" : "true"));
       }
     }
 
@@ -7661,10 +7726,8 @@
       }
     });
 
-    desiredTracks.forEach((trackEl) => {
-      const existingTrim = trackEl.getAttribute(HIDDEN_TRACK_TRIM_ATTR);
-      const trimValue = existingTrim || (getComputedStyle(trackEl).display === "block" ? "flow-root" : "true");
-      if (existingTrim !== trimValue) {
+    desiredTracks.forEach((trimValue, trackEl) => {
+      if (trackEl.getAttribute(HIDDEN_TRACK_TRIM_ATTR) !== trimValue) {
         trackEl.setAttribute(HIDDEN_TRACK_TRIM_ATTR, trimValue);
       }
     });
@@ -7717,8 +7780,8 @@
 
   function hideThoughtControlsForTurn(turn) {
     getThoughtControlCandidates(turn).forEach((node) => {
-      node.classList.add(HIDDEN_THOUGHT_CONTROL_CLASS);
-      node.dataset.cgqaHiddenThoughtControl = "true";
+      if (!node.classList.contains(HIDDEN_THOUGHT_CONTROL_CLASS)) node.classList.add(HIDDEN_THOUGHT_CONTROL_CLASS);
+      if (node.dataset.cgqaHiddenThoughtControl !== "true") node.dataset.cgqaHiddenThoughtControl = "true";
     });
   }
 
@@ -8200,18 +8263,13 @@
   }
 
   function setNativeGenerationControlsHidden(hidden) {
+    const candidates = new Set(hidden ? getNativeGenerationControlCandidates() : []);
     document.querySelectorAll(`.${HIDDEN_NATIVE_CONTROL_CLASS}`).forEach((node) => {
-      unhideNativeGenerationControl(node);
+      if (!candidates.has(node)) {
+        unhideNativeGenerationControl(node);
+      }
     });
-
-    if (!hidden) {
-      clearNativeControlTooltips();
-      return;
-    }
-
-    getNativeGenerationControlCandidates().forEach((node) => {
-      hideNativeGenerationControl(node);
-    });
+    candidates.forEach(hideNativeGenerationControl);
     clearNativeControlTooltips();
   }
 
@@ -8327,15 +8385,14 @@
     if (
       !node
       || node.nodeType !== Node.ELEMENT_NODE
-      || node.closest(PLUGIN_UI_SELECTOR)
-      || !isInActivePageBranch(node)
       || node.disabled
       || node.getAttribute("aria-disabled") === "true"
+      || node.closest(PLUGIN_UI_SELECTOR)
     ) {
       return false;
     }
     const controlText = getNodeControlText(node);
-    if (!isGenerationControlText(controlText)) {
+    if (!isGenerationControlText(controlText) || !isInActivePageBranch(node)) {
       return false;
     }
     // Avoid mistaking arbitrary sidebar history links or non-composer buttons
@@ -8743,6 +8800,7 @@
     getAssistantTurnBySignature,
     syncHiddenMainTurns,
     hideAddedPluginTurns,
+    scheduleHiddenTrackLayout,
     setMainComposerHidden,
     setNativeGenerationControlsHidden,
     syncPendingResponseState,

@@ -22,12 +22,20 @@
     return found ? found.label : THEMES[0].label;
   }
 
+  function syncThemeAttribute(node, key, value) {
+    if (value) {
+      if (node.dataset[key] !== value) node.dataset[key] = value;
+    } else if (node.dataset[key] !== undefined) {
+      delete node.dataset[key];
+    }
+  }
+
   function applyTheme(theme, root = document.documentElement) {
     if (!root) {
       return DEFAULT_THEME;
     }
     const normalized = normalizeTheme(theme);
-    root.dataset.cgqaTheme = normalized;
+    syncThemeAttribute(root, "cgqaTheme", normalized);
     return normalized;
   }
 
@@ -96,17 +104,13 @@
       return "";
     }
     const scheme = detectHostColorScheme();
-    if (scheme) {
-      root.dataset.cgqaHostScheme = scheme;
-    } else {
-      delete root.dataset.cgqaHostScheme;
-    }
+    syncThemeAttribute(root, "cgqaHostScheme", scheme);
     return scheme;
   }
 
   function clearDocumentColorScheme(root = document.documentElement) {
     if (root && root.dataset) {
-      delete root.dataset.cgqaHostScheme;
+      syncThemeAttribute(root, "cgqaHostScheme", "");
     }
   }
 
@@ -114,12 +118,7 @@
     if (!node || !node.dataset) {
       return;
     }
-    const scheme = detectHostInlineColorScheme();
-    if (scheme) {
-      node.dataset.cgqaColorScheme = scheme;
-    } else {
-      delete node.dataset.cgqaColorScheme;
-    }
+    syncThemeAttribute(node, "cgqaColorScheme", detectHostInlineColorScheme());
   }
 
   globalThis.CGQATheme = {

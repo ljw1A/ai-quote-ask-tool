@@ -12,7 +12,6 @@
     snapshot: null,
     viewMode: "auto", // "auto" | "list"
     renderedThreadId: "",
-    renderedThreadKey: "",
     renderedListKey: "",
     port: null,
     reconnecting: false,
@@ -172,30 +171,15 @@
     state.snapshot = null;
     state.viewMode = "auto";
     state.renderedThreadId = "";
-    state.renderedThreadKey = "";
     state.renderedListKey = "";
     sidebar.render(null);
     applyColorScheme("");
     render();
   }
 
-  function getThreadRenderKey(snapshot) {
-    const thread = snapshot && snapshot.activeThread;
-    if (!thread) {
-      return "";
-    }
-    return JSON.stringify({
-      threadId: thread.threadId,
-      threadType: thread.threadType || "quote",
-      displayIndex: thread.displayIndex,
-      quoteText: thread.quoteText || "",
-      messages: thread.messages || [],
-      replyStyle: snapshot.replyStyle || null,
-      providerLabel: snapshot.providerLabel || ""
-    });
-  }
-
-  function render() {
+  // The render reason belongs to one incoming snapshot. List toggles and
+  // settings updates must not replay an earlier "open" or "send".
+  function render(reason = "") {
     const snapshot = state.snapshot;
     if (!snapshot) {
       renderUnavailableState();
@@ -230,20 +214,19 @@
     listViewEl.hidden = !showingList;
     threadViewEl.hidden = showingList;
 
-    renderThreadList(threads, snapshot.activeThreadId, snapshot.loading);
+    if (showingList) {
+      renderThreadList(threads, snapshot.activeThreadId, snapshot.loading);
+    }
 
     if (hasActiveThread) {
-      const nextKey = getThreadRenderKey(snapshot);
-      const reason = snapshot.renderReason || "update";
       const sendRejected = reason === "send-rejected";
-      if (nextKey !== state.renderedThreadKey || reason === "open" || sendRejected || !sidebar.isOpen()) {
+      if (reason || !sidebar.isOpen()) {
         const sameThread = state.renderedThreadId === snapshot.activeThread.threadId;
         sidebar.render(snapshot.activeThread, {
-          reason: sendRejected ? "update" : reason,
+          reason: reason || "update",
           preserveInput: sameThread && (sendRejected || (reason !== "open" && reason !== "send"))
         });
         state.renderedThreadId = snapshot.activeThread.threadId;
-        state.renderedThreadKey = nextKey;
         if ((reason === "open" || sendRejected) && !showingList) {
           sidebar.focusInput();
         }
@@ -252,7 +235,6 @@
       }
     } else {
       state.renderedThreadId = "";
-      state.renderedThreadKey = "";
       sidebar.render(null);
     }
   }
@@ -443,7 +425,6 @@
       state.tabStatus = message.status || "unsupported";
       if (state.tabStatus !== "connecting") {
         state.snapshot = null;
-        state.renderedThreadKey = "";
         state.renderedListKey = "";
       }
       render();
@@ -459,6 +440,23 @@
     }
   }
 
+  function matchesConversation(payload) {
+    return Boolean(state.snapshot && payload
+      && payload.providerId === state.snapshot.providerId
+      && payload.conversationId === state.snapshot.conversationId);
+  }
+
+  function getActiveAssistantMessage(payload) {
+    const snapshot = state.snapshot;
+    if (!matchesConversation(payload) || !snapshot.active || !snapshot.activeThread
+      || payload.threadId !== snapshot.activeThreadId || payload.threadId !== snapshot.activeThread.threadId
+      || !Number.isInteger(payload.messageIndex)) {
+      return null;
+    }
+    const message = snapshot.activeThread.messages?.[payload.messageIndex];
+    return message && message.role === "assistant" ? message : null;
+  }
+
   function handleContentEvent(payload) {
     if (payload.kind === "stateSnapshot") {
       const nextSnapshot = payload.snapshot || null;
@@ -469,15 +467,30 @@
       }
       state.tabStatus = "connected";
       state.snapshot = nextSnapshot;
-      render();
+      render(nextSnapshot?.renderReason || "update");
+      return;
+    }
+    if (payload.kind === "metadataUpdate") {
+      if (matchesConversation(payload.metadata) && payload.metadata.active === state.snapshot.active) {
+        Object.assign(state.snapshot, payload.metadata);
+        render();
+      }
       return;
     }
     if (payload.kind === "streamUpdate") {
-      sidebar.updateStreamingMessage(payload.threadId, payload.messageIndex, payload.update);
+      const message = getActiveAssistantMessage(payload);
+      if (!message || message.status !== "generating" || message.createdAt !== payload.messageCreatedAt) {
+        return;
+      }
+      const update = payload.update;
+      message.content = typeof update === "string" ? update : String(update?.text || "");
+      message.html = String(update?.html || "");
+      message.contentFormat = message.html ? "html" : "text";
+      sidebar.updateStreamingMessage(payload.threadId, payload.messageIndex, update);
       return;
     }
     if (payload.kind === "widgetUpdate") {
-      if (typeof sidebar.updateInteractiveWidget === "function") {
+      if (getActiveAssistantMessage(payload) && typeof sidebar.updateInteractiveWidget === "function") {
         sidebar.updateInteractiveWidget(payload.threadId, payload.messageIndex, payload.widgetIndex, payload.widgetHtml, {
           sanitized: true,
           playing: Boolean(payload.playing),

@@ -14,7 +14,9 @@
     loading: false,
     queuedLoadOptions: null,
     activeRenderRequestId: 0,
-    renderedDetailKey: "",
+    renderedStorageId: "",
+    renderedCards: new Map(),
+    pendingReload: null,
     storageReloadTimer: 0
   };
 
@@ -39,17 +41,31 @@
       if (changes["cgqa:settings:v1"]) {
         loadTheme().catch((error) => console.error("[CGQA] manager theme sync failed", error));
       }
-      if (Object.keys(changes).some((key) => key.startsWith("cgqa:v3:") || key === "cgqa:index:v3")) {
-        scheduleStorageReload();
+      const active = state.conversations.find((item) => item.storageId === state.activeStorageId);
+      const list = Boolean(changes["cgqa:index:v3"]);
+      const detail = Boolean(active && changes[CGQAStorage.getStorageKey(active)]);
+      if (list || detail) {
+        scheduleStorageReload({ list, detail });
       }
     });
   }
 
-  function scheduleStorageReload() {
+  function mergeReload(previous, next) {
+    return {
+      list: Boolean(previous?.list || next.list),
+      detail: Boolean(previous?.detail || next.detail),
+      rebuildIndex: Boolean(previous?.rebuildIndex || next.rebuildIndex)
+    };
+  }
+
+  function scheduleStorageReload(options) {
+    state.pendingReload = mergeReload(state.pendingReload, options);
     clearTimeout(state.storageReloadTimer);
     state.storageReloadTimer = setTimeout(() => {
       state.storageReloadTimer = 0;
-      load().catch((error) => console.error("[CGQA] manager storage reload failed", error));
+      const pending = state.pendingReload;
+      state.pendingReload = null;
+      load(pending).catch((error) => console.error("[CGQA] manager storage reload failed", error));
     }, 120);
   }
 
@@ -64,23 +80,27 @@
   }
 
   async function load(options = {}) {
+    const request = { list: true, detail: true, ...options };
     if (state.loading) {
-      state.queuedLoadOptions = {
-        rebuildIndex: Boolean(state.queuedLoadOptions && state.queuedLoadOptions.rebuildIndex || options.rebuildIndex)
-      };
+      state.queuedLoadOptions = mergeReload(state.queuedLoadOptions, request);
       return;
     }
 
     state.loading = true;
     try {
-      state.conversations = options.rebuildIndex
-        ? await CGQAStorage.rebuildConversationIndex()
-        : await CGQAStorage.listConversations();
-      if (!state.conversations.some((item) => item.storageId === state.activeStorageId)) {
-        state.activeStorageId = state.conversations[0] && state.conversations[0].storageId || "";
+      if (request.list) {
+        state.conversations = request.rebuildIndex
+          ? await CGQAStorage.rebuildConversationIndex()
+          : await CGQAStorage.listConversations();
+        if (!state.conversations.some((item) => item.storageId === state.activeStorageId)) {
+          state.activeStorageId = state.conversations[0]?.storageId || "";
+          request.detail = true;
+        }
+        renderConversations();
       }
-      renderConversations();
-      await renderActiveConversation();
+      if (request.detail) {
+        await renderActiveConversation();
+      }
     } finally {
       state.loading = false;
       if (state.queuedLoadOptions) {
@@ -248,18 +268,12 @@
       return;
     }
 
-    const detailKey = JSON.stringify({
-      storageId: conversation.storageId,
-      title: conversation.title,
-      url: conversation.url,
-      updatedAt: conversation.updatedAt,
-      threads: conversation.threads
-    });
-    if (!detailEl.hidden && state.renderedDetailKey === detailKey) {
-      return;
+    const sameConversation = state.renderedStorageId === targetStorageId;
+    const openStates = sameConversation ? captureDetailDisclosureStates() : null;
+    if (!sameConversation) {
+      state.renderedCards.clear();
     }
-
-    const openStates = captureDetailDisclosureStates();
+    state.renderedStorageId = targetStorageId;
     emptyEl.hidden = true;
     detailEl.hidden = false;
     detailEl.replaceChildren(
@@ -267,11 +281,11 @@
       renderThreadList(conversation)
     );
     restoreDetailDisclosureStates(openStates);
-    state.renderedDetailKey = detailKey;
   }
 
   function showEmpty() {
-    state.renderedDetailKey = "";
+    state.renderedStorageId = "";
+    state.renderedCards.clear();
     emptyEl.hidden = false;
     detailEl.hidden = true;
     detailEl.replaceChildren();
@@ -311,11 +325,40 @@
 
   function renderThreadList(conversation) {
     const list = createElement("div", "thread-list");
+    const nextCards = new Map();
+    const ref = {
+      providerId: conversation.providerId,
+      providerLabel: conversation.providerLabel,
+      conversationId: conversation.conversationId
+    };
     conversation.threads
       .slice()
       .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
-      .forEach((thread) => list.append(renderThreadCard(conversation, thread)));
+      .forEach((thread) => {
+        const previous = thread.threadId && state.renderedCards.get(thread.threadId);
+        const card = previous && previous.label === ref.providerLabel && sameCardContent(previous.thread, thread)
+          ? previous.card
+          : renderThreadCard(ref, thread);
+        list.append(card);
+        if (thread.threadId) {
+          nextCards.set(thread.threadId, { card, thread, label: ref.providerLabel });
+        }
+      });
+    state.renderedCards = nextCards;
     return list;
+  }
+
+  function sameCardContent(previous, thread) {
+    const messages = thread.messages || [];
+    return previous.updatedAt === thread.updatedAt && previous.createdAt === thread.createdAt
+      && previous.displayIndex === thread.displayIndex && previous.threadType === thread.threadType
+      && previous.quoteText === thread.quoteText && previous.sourceProviderLabel === thread.sourceProviderLabel
+      && (previous.messages || []).length === messages.length
+      && messages.every((message, index) => {
+        const old = previous.messages[index];
+        return old.role === message.role && old.createdAt === message.createdAt
+          && old.contentFormat === message.contentFormat && old.content === message.content && old.html === message.html;
+      });
   }
 
   function renderThreadCard(conversation, thread) {

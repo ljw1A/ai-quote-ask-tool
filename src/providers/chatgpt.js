@@ -67,6 +67,7 @@
       getAssistantTurnBySignature: CGQAChatGPTDom.getAssistantTurnBySignature,
       syncHiddenMainTurns: CGQAChatGPTDom.syncHiddenMainTurns,
       hideAddedPluginTurns: CGQAChatGPTDom.hideAddedPluginTurns,
+      scheduleHiddenTrackLayout: CGQAChatGPTDom.scheduleHiddenTrackLayout,
       setMainComposerHidden: CGQAChatGPTDom.setMainComposerHidden,
       setNativeGenerationControlsHidden: CGQAChatGPTDom.setNativeGenerationControlsHidden,
       syncPendingResponseState: CGQAChatGPTDom.syncPendingResponseState,

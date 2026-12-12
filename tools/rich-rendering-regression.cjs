@@ -147,6 +147,7 @@ async function run() {
     assert.equal(dark.explicitSvgFill, "rgb(255, 255, 255)", "explicit diagram colors must remain unchanged");
     await verifyChatGPTInterfaceDisplay(page);
     await verifyManagerCodeBlocksAndCitations(browser);
+    await verifyStreamingCheckpoints(browser);
     await verifyCodeDiagramLayout(page);
     assert.deepEqual(errors, []);
     console.log("PASS safe rich HTML, namespace-correct MathML/SVG, stable sanitization, media placeholders, responsive cards, dark text inheritance, Markdown tables/links/nested lists");
@@ -450,7 +451,8 @@ async function verifyManagerCodeBlocksAndCitations(browser) {
       await managerPage.addStyleTag({ path: path.join(project, file) });
     }
     await managerPage.evaluate((png) => {
-      window.chrome = { storage: { onChanged: { addListener() {} } } };
+      window.chrome = { storage: { onChanged: { addListener(fn) { window.managerChanged = fn; } } } };
+      window.managerReads = { list: 0, detail: 0 };
       window.__copied = [];
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -458,6 +460,7 @@ async function verifyManagerCodeBlocksAndCitations(browser) {
       });
       const conv = {
         storageId: "chatgpt:demo",
+        conversationId: "demo",
         providerId: "chatgpt",
         providerLabel: "ChatGPT",
         title: "Demo",
@@ -482,14 +485,16 @@ async function verifyManagerCodeBlocksAndCitations(browser) {
         }]
       };
       globalThis.CGQAStorage = {
+        getStorageKey: (ref) => "cgqa:v3:chatgpt:" + ref.conversationId,
         getThemeSettings: async () => "green",
         saveThemeSettings: async (t) => t,
-        listConversations: async () => [conv],
+        listConversations: async () => { managerReads.list++; return [conv]; },
         rebuildConversationIndex: async () => [conv],
-        getConversation: async () => conv,
+        getConversation: async () => { managerReads.detail++; return structuredClone(conv); },
         deleteConversation: async () => {},
         deleteThread: async () => {}
       };
+      window.managerFixture = conv;
     }, png);
     for (const file of ["src/theme.js", "src/sanitize.js", "src/manager.js"]) {
       await managerPage.addScriptTag({ path: path.join(project, file) });
@@ -521,10 +526,78 @@ async function verifyManagerCodeBlocksAndCitations(browser) {
     assert.equal(result.labelAfterClick, "已复制");
     assert.equal(result.isCopied, true);
     assert.equal(result.citationImgs, 2, "manager renders stacked multi-favicon citations");
+    await managerPage.evaluate(() => {
+      window.savedCard = document.querySelector(".thread-card");
+      managerChanged({ "cgqa:v3:chatgpt:elsewhere": {}, "cgqa:index:v3": {} }, "local");
+    });
+    await managerPage.waitForFunction(() => managerReads.list === 2);
+    assert.deepEqual(await managerPage.evaluate(() => managerReads), { list: 2, detail: 1 });
+    await managerPage.evaluate(() => {
+      managerFixture.threads.push({ threadId: "t2", messages: [{ role: "assistant", content: "live" }] });
+      managerChanged({ "cgqa:v3:chatgpt:demo": {} }, "local");
+    });
+    await managerPage.waitForFunction(() => document.querySelectorAll(".thread-card").length === 2);
+    assert.deepEqual(await managerPage.evaluate(() => ({ ...managerReads, reused: savedCard.isConnected })),
+      { list: 2, detail: 2, reused: true }, "active conversation changes should reuse unchanged cards without reading the index");
     assert.deepEqual(managerErrors, []);
     console.log("PASS manager page: ChatGPT code block header/copy button and stacked citations stay light-themed under OS dark mode");
   } finally {
     await managerPage.close();
+  }
+}
+
+async function verifyStreamingCheckpoints(browser) {
+  const page = await browser.newPage();
+  try {
+    await page.addScriptTag({ path: path.join(project, "src/storage.js") });
+    const result = await page.evaluate(async () => {
+      const db = {};
+      let indexAccesses = 0;
+      const indexKey = "cgqa:index:v3";
+      window.chrome = { runtime: { id: "storage-test" }, storage: { local: {
+        get(keys, cb) {
+          if (keys.includes(indexKey)) indexAccesses++;
+          queueMicrotask(() => cb(Object.fromEntries(keys.map((k) => [k, structuredClone(db[k])]))));
+        },
+        set(data, cb) {
+          if (data[indexKey]) indexAccesses++;
+          Object.assign(db, structuredClone(data));
+          queueMicrotask(cb);
+        },
+        remove(key, cb) { delete db[key]; queueMicrotask(cb); }
+      } } };
+      const ref = { providerId: "chatgpt", conversationId: "demo", title: "Demo" };
+      const thread = {
+        sourceConversationId: "demo", threadId: "t1",
+        messages: [{ role: "user", content: "q" }, { role: "assistant", status: "generating", content: "..." }],
+        mainChatItems: [{ assistantMessageIndex: 1, promptToken: "p1" }]
+      };
+      const checkpoint = () => CGQAStorage.saveThread(thread, ref, { allowCreate: false, checkpointToken: "p1" });
+      await CGQAStorage.saveThread(thread, ref);
+      indexAccesses = 0;
+      Object.assign(thread.messages[1], { content: "partial", html: "<p>partial</p>" });
+      await checkpoint();
+      const record = await CGQAStorage.getConversation(ref);
+      const partial = record.threads[0].messages[1].html;
+      const checks = indexAccesses;
+      const inSync = db[indexKey].conversations[0].updatedAt === record.updatedAt;
+      const completed = structuredClone(thread);
+      completed.messages[1].status = "completed";
+      await CGQAStorage.saveThread(completed, ref);
+      const afterFinish = await checkpoint();
+      const newer = structuredClone(thread);
+      newer.mainChatItems.push({ assistantMessageIndex: 1, promptToken: "p2" });
+      await CGQAStorage.saveThread(newer, ref);
+      const afterRegenerate = await checkpoint();
+      await CGQAStorage.deleteThread(ref, "t1");
+      const afterDelete = await checkpoint();
+      return { partial, checks, inSync, afterFinish, afterRegenerate, afterDelete, count: db[indexKey].conversations.length };
+    });
+    assert.deepEqual(result, { partial: "<p>partial</p>", checks: 0, inSync: true,
+      afterFinish: null, afterRegenerate: null, afterDelete: null, count: 0 });
+    console.log("PASS streaming checkpoint preserves HTML without index I/O, rejects stale submissions and deletion");
+  } finally {
+    await page.close();
   }
 }
 

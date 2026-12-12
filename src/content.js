@@ -26,6 +26,7 @@
     pendingCaptureWatchTarget: null,
     restoreTimers: [],
     locationCheckTimers: [],
+    recheckProviderSettings: false,
     pendingCaptureTimer: 0,
     pendingCaptureMutationTimer: 0,
     pendingDecorationTimer: 0,
@@ -43,7 +44,6 @@
     loadingConversation: false,
     reconcileRequested: false,
     submittingPrompt: false,
-    restoring: false,
     deletedMainChatTargets: [],
     deletedThreadIds: new Set(),
     pendingAsyncWidgetUpgrades: new Set(),
@@ -71,6 +71,7 @@
     theme: "green",
     sidePanelPort: null,
     sidePanelConnected: false,
+    sidePanelMetaKey: "",
     sidePanelReconnectTimer: 0,
     sidePanelInitialAttachTimer: 0,
     suspendedSidePanelThreadId: "",
@@ -83,6 +84,7 @@
   const RESPONSE_STABLE_DELAY_MS = 2500;
   const RESPONSE_SUBMISSION_TIMEOUT_MS = 15000;
   const PENDING_MUTATION_CAPTURE_DELAY_MS = 50;
+  const PENDING_FULL_SCAN_INTERVAL_MS = 1000;
   const PENDING_DECORATION_SYNC_DELAY_MS = 250;
   const RESPONSE_IDLE_TIMEOUT_MS = 120000;
   const DELAYED_MAIN_CHAT_HIDE_MS = 3000;
@@ -92,6 +94,7 @@
   const WIDGET_WARM_LEASE_IDLE_MS = 4000;
   const WIDGET_STREAM_FRAME_MIN_MS = 50;
   const WIDGET_STREAM_HEARTBEAT_MS = 140;
+  const WIDGET_STREAM_QUIET_POLL_MS = WIDGET_STREAM_HEARTBEAT_MS * 3;
   const WIDGET_STREAM_NATIVE_STALL_MS = 1600;
   const WIDGET_STREAM_STEP_INTERVAL_MS = 700;
   const WIDGET_STREAM_MAX_DURATION_MS = 60000;
@@ -196,7 +199,6 @@
     provider.clearRenderedMarks();
     scheduleRestoreBurst();
     syncPageDecorations();
-    pushSidePanelSnapshot("sync");
   }
 
   function getPageProvider() {
@@ -235,11 +237,7 @@
     state.replyStyle = normalizeReplyStyle(settings?.replyStyle);
     state.compatibility = normalizeCompatibilitySettings(settings?.compatibility);
     state.panelMode = normalizePanelMode(settings?.panelMode);
-    state.showPluginMainChatMessages = Boolean(settings && settings.showPluginMainChatMessages);
-    if (state.showPluginMainChatMessages) {
-      clearDelayedMainChatVisibilityTimer();
-      clearScrollObserver();
-    }
+    applyMainChatVisibilitySetting(settings?.showPluginMainChatMessages);
     applyTheme(settings?.theme);
     if (sidebar && typeof sidebar.updateReplyStyle === "function") {
       sidebar.updateReplyStyle(state.replyStyle);
@@ -247,7 +245,7 @@
     if (previousPanelMode !== state.panelMode) {
       handlePanelModeChanged(previousPanelMode, state.panelMode);
     }
-    pushSidePanelSnapshot("update");
+    pushSidePanelMetadata();
   }
 
   function applyTheme(theme) {
@@ -382,8 +380,9 @@
     if (event && shouldIgnoreScrollTarget(event.target)) {
       return;
     }
+    const previousObserver = state.scrollObserver;
     ensureScrollVisibilityObserver(event && event.target);
-    scheduleScrollVisibilitySync();
+    scheduleScrollVisibilitySync(Boolean(previousObserver && previousObserver === state.scrollObserver));
   }
 
   function getScrollObserverTarget(scrollTarget) {
@@ -477,6 +476,9 @@
       }
     }
     if (!addedElements.length) {
+      if (provider.scheduleHiddenTrackLayout && mutations.some((mutation) => mutation.removedNodes?.length)) {
+        provider.scheduleHiddenTrackLayout();
+      }
       return;
     }
     provider.hideAddedPluginTurns(addedElements, getMainChatHideTargets(), {
@@ -506,10 +508,12 @@
     runScrollVisibilitySync();
   }
 
-  function scheduleScrollVisibilitySync() {
+  function scheduleScrollVisibilitySync(observingChanges) {
     const now = Date.now();
     if (now - state.lastScrollSyncAt >= SCROLL_VISIBILITY_SYNC_THROTTLE_MS) {
-      runScrollVisibilitySync();
+      // A short-lived observer already handles mounts while scrolling.
+      // Keep the first and trailing full checks for mutations outside its lifetime.
+      runScrollVisibilitySync(observingChanges);
     }
     clearScrollSyncTimer();
     state.scrollSyncTimer = setTimeout(runScrollVisibilitySync, SCROLL_VISIBILITY_SYNC_DEBOUNCE_MS);
@@ -529,13 +533,19 @@
     state.lastScrollSyncAt = 0;
   }
 
-  function runScrollVisibilitySync() {
+  function runScrollVisibilitySync(observingChanges = false) {
     clearScrollSyncTimer();
     if (!state.active || !provider || state.loadingConversation || state.submittingPrompt || state.pendingResponse || !canRun()) {
       return;
     }
     state.lastScrollSyncAt = Date.now();
-    syncMainChatVisibility();
+    if (!shouldShowPluginMainChatMessages()) {
+      if (observingChanges && provider.scheduleHiddenTrackLayout) {
+        provider.scheduleHiddenTrackLayout();
+      } else {
+        syncMainChatVisibility(undefined, { scroll: true });
+      }
+    }
     if (state.threads.length > 0) {
       restorePersistedMarks();
       if (state.activeThreadId) {
@@ -669,6 +679,7 @@
 
     state.sidePanelPort = port;
     state.sidePanelConnected = true;
+    state.sidePanelMetaKey = "";
     let detachHandled = false;
     let initialAttachHandled = false;
 
@@ -815,12 +826,10 @@
     return "";
   }
 
-  function buildSidePanelSnapshot(renderReason = "update") {
-    commitPendingWidgetHtmlChanges();
+  function buildSidePanelMetadata() {
     const pageProvider = getPageProvider();
     const hostProvider = pageProvider || getHostProvider();
     const active = Boolean(state.active && provider);
-    const activeThread = active && state.activeThreadId ? getThread(state.activeThreadId) || null : null;
     const conversationMeta = active && provider ? getConversationMeta() : null;
     const inactiveReason = active
       ? ""
@@ -837,7 +846,29 @@
       colorScheme: detectDocumentColorScheme(),
       panelMode: state.panelMode,
       showPluginMainChatMessages: Boolean(state.showPluginMainChatMessages),
-      replyStyle: normalizeReplyStyle(state.replyStyle),
+      replyStyle: normalizeReplyStyle(state.replyStyle)
+    };
+  }
+
+  function pushSidePanelMetadata() {
+    if (!state.sidePanelConnected || !state.sidePanelMetaKey || state.loadingConversation) {
+      return;
+    }
+    const metadata = buildSidePanelMetadata();
+    const key = JSON.stringify(metadata);
+    if (key !== state.sidePanelMetaKey && postSidePanelEvent({ kind: "metadataUpdate", metadata })) {
+      state.sidePanelMetaKey = key;
+    }
+  }
+
+  function buildSidePanelSnapshot(renderReason = "update") {
+    commitPendingWidgetHtmlChanges();
+    const metadata = buildSidePanelMetadata();
+    const active = metadata.active;
+    const activeThread = active && state.activeThreadId ? getThread(state.activeThreadId) : null;
+    state.sidePanelMetaKey = JSON.stringify(metadata);
+    return {
+      ...metadata,
       loading: state.loadingConversation,
       activeThreadId: active ? state.activeThreadId : "",
       activeThread: activeThread ? cloneThreadForBridge(activeThread) : null,
@@ -1094,8 +1125,12 @@
       history.replaceState = originalReplaceState;
     });
     addRuntimeEvent(window, "popstate", scheduleCheck);
-    addRuntimeEvent(window, "pageshow", scheduleCheck);
-    addRuntimeEvent(window, "focus", scheduleCheck);
+    const revalidate = () => {
+      state.recheckProviderSettings = true;
+      scheduleCheck();
+    };
+    addRuntimeEvent(window, "pageshow", revalidate);
+    addRuntimeEvent(window, "focus", revalidate);
     addRuntimeEvent(document, "click", scheduleCheck, true);
     addRuntimeEvent(document, "keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
@@ -1114,6 +1149,19 @@
     clearLocationCheckTimers();
     state.locationCheckTimers = LOCATION_CHECK_DELAYS_MS.map((delay) => {
       return setTimeout(() => {
+        // Delayed SPA changes still get all three checks. A click on an unchanged
+        // conversation doesn't need three trips to storage. Focus and pageshow
+        // revalidate settings once, even if a click reschedules the burst.
+        if (!canRun()) {
+          return;
+        }
+        const force = state.recheckProviderSettings;
+        state.recheckProviderSettings = false;
+        const next = getPageProvider();
+        if (!force && !state.loadingConversation && state.active && next === provider
+          && provider.getConversationId() === state.conversationId) {
+          return;
+        }
         reconcileLocation().catch((error) => {
           reportRuntimeError("reconcile location failed", error);
         });
@@ -1215,6 +1263,7 @@
         state.loadingConversation = false;
         if (!destroyed) {
           CGQASidebar.refreshThreadList();
+          pushSidePanelSnapshot("sync");
         }
         scheduleQueuedReconcile();
       }
@@ -1544,7 +1593,7 @@
 
   function renderThreadMark(thread, options = {}) {
     try {
-      const rendered = provider.renderThreadMark(thread);
+      const rendered = provider.renderThreadMark(thread, options.restoreContext);
       if (!rendered && options.notify) {
         CGQASidebar.showToast("已创建批注，但当前 DOM 无法安全渲染正文标记。");
       }
@@ -1571,11 +1620,9 @@
     if (!isQuoteThread(thread)) {
       return;
     }
-    const promoted = provider.promoteThreadMark(thread);
-    if (!promoted) {
+    if (!provider.promoteThreadMark(thread, options.restoreContext)) {
       renderThreadMark(thread, options);
     }
-    provider.updateMarkChip(thread);
   }
 
   function clearCurrentSelection() {
@@ -1613,7 +1660,7 @@
       if (sidebar.isOpen()) {
         sidebar.render(null);
       }
-      syncPanelDecorations({ skipSidePanelPush: true });
+      syncPanelDecorations();
       if (state.sidePanelConnected) {
         pushSidePanelSnapshot(renderReason);
       } else {
@@ -1625,7 +1672,7 @@
 
     renderSidebarThread(thread, { reason: renderReason });
     sidebar.focusInput();
-    syncPanelDecorations({ skipSidePanelPush: true });
+    syncPanelDecorations();
     scheduleAsyncWidgetUpgrade(thread);
   }
 
@@ -1737,9 +1784,18 @@
   }
 
   function restorePersistedMarks() {
-    state.threads
-      .filter((thread) => isQuoteThread(thread) && hasThreadStarted(thread))
-      .forEach((thread) => ensurePersistedThreadMark(thread));
+    const threads = state.threads.filter((thread) => isQuoteThread(thread) && hasThreadStarted(thread));
+    if (!threads.length) {
+      return;
+    }
+    // One synchronous pass owns all lazy DOM indexes. Never keep nodes across
+    // SPA transitions or reuse a prior virtual list window.
+    CGQAQuoteHighlights.batchUpdates(() => {
+      const restoreContext = {};
+      for (const thread of threads) {
+        ensurePersistedThreadMark(thread, { restoreContext });
+      }
+    });
   }
 
   function getThread(threadId) {
@@ -1797,9 +1853,16 @@
     const isCurrentThread = () => state.active && state.providerId === providerId
       && state.conversationId === conversationId && Boolean(runtimeThread)
       && getThread(thread.threadId) === runtimeThread;
+    // Feedback must precede the asynchronous conversation + index write.
+    // Keep the sending thread's identity until capture finishes, including
+    // when Stop is pressed while the initial write is still in flight.
+    const sending = renderOptions.reason === "send";
+    if (sending) {
+      renderSavedThread(thread, renderOptions);
+    }
     try {
       const savedThread = await CGQAStorage.saveThread(thread, getConversationMeta());
-      if (canRun() && isCurrentThread()) {
+      if (canRun() && isCurrentThread() && !sending) {
         replaceThread(savedThread);
         renderSavedThread(savedThread, renderOptions);
       }
@@ -1807,8 +1870,10 @@
     } catch (error) {
       if (reportRuntimeError("save thread failed", error) && isCurrentThread()) {
         CGQASidebar.showToast("本地保存失败，本次批注仍会保留在当前页面。");
-        replaceThread(thread);
-        renderSavedThread(thread, renderOptions);
+        if (!sending) {
+          replaceThread(thread);
+          renderSavedThread(thread, renderOptions);
+        }
       }
       return thread;
     }
@@ -1935,7 +2000,7 @@
     if (sidebar && typeof sidebar.updateReplyStyle === "function") {
       sidebar.updateReplyStyle(state.replyStyle);
     }
-    pushSidePanelSnapshot("update");
+    pushSidePanelMetadata();
     return state.replyStyle;
   }
 
@@ -2113,8 +2178,19 @@
     } else {
       applyTheme(nextTheme);
     }
-    pushSidePanelSnapshot("update");
+    pushSidePanelMetadata();
     return state.theme;
+  }
+
+  function applyMainChatVisibilitySetting(show) {
+    const next = Boolean(show);
+    if (state.showPluginMainChatMessages === next) return;
+    state.showPluginMainChatMessages = next;
+    if (next) {
+      clearDelayedMainChatVisibilityTimer();
+      clearScrollObserver();
+      if (provider) syncMainChatVisibility([]);
+    }
   }
 
   async function saveShowPluginMainChatSetting(show) {
@@ -2122,16 +2198,12 @@
     if (CGQAStorage && typeof CGQAStorage.saveShowPluginMainChatSettings === "function") {
       const savedShow = await CGQAStorage.saveShowPluginMainChatSettings(nextShow);
       if (canRun()) {
-        state.showPluginMainChatMessages = Boolean(savedShow);
+        applyMainChatVisibilitySetting(savedShow);
       }
     } else {
-      state.showPluginMainChatMessages = nextShow;
+      applyMainChatVisibilitySetting(nextShow);
     }
     if (canRun()) {
-      if (state.showPluginMainChatMessages) {
-        clearDelayedMainChatVisibilityTimer();
-        clearScrollObserver();
-      }
       syncPageDecorations();
     }
     return state.showPluginMainChatMessages;
@@ -2152,7 +2224,7 @@
       if (previousMode !== state.panelMode) {
         handlePanelModeChanged(previousMode, state.panelMode);
       }
-      pushSidePanelSnapshot("update");
+      pushSidePanelMetadata();
     }
     return state.panelMode;
   }
@@ -2235,41 +2307,39 @@
   }
 
   async function submitAssistantPrompt(thread, question, assistantMessage, mainChatItem) {
-    const scanContext = createTurnScanContext();
     const messageIndex = Number.isInteger(mainChatItem && mainChatItem.assistantMessageIndex)
       ? mainChatItem.assistantMessageIndex
       : thread.messages.indexOf(assistantMessage);
     const pending = createResponseTracker(
       thread.threadId,
       mainChatItem.promptToken,
-      scanContext,
       messageIndex >= 0 ? messageIndex : thread.messages.length - 1
     );
     clearScrollObserver();
     state.pendingResponse = pending;
     state.submittingPrompt = shouldKeepProviderUiVisibleDuringSubmit();
-    if (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt) {
-      syncPanelDecorations();
-      await waitForSubmitWindowLayout();
-    }
-    if (state.pendingResponse !== pending) {
-      return;
-    }
     lockPendingScroll();
 
     try {
-      await saveAndRenderThread(thread, { reason: "send" });
-      if (state.pendingResponse !== pending) {
-        return;
-      }
-      syncPageDecorations();
-      if (state.submittingPrompt) {
-        syncPanelDecorations();
+      const save = saveAndRenderThread(thread, { reason: "send" });
+      syncProviderPendingResponseState();
+      if (shouldKeepProviderUiVisibleDuringSend() || state.submittingPrompt) {
         await waitForSubmitWindowLayout();
       }
-      if (state.pendingResponse !== pending) {
+      await save;
+      if (state.pendingResponse !== pending || pending.phase !== "preparing") {
         return;
       }
+      pending.scanContext = createTurnScanContext();
+      syncPageDecorations();
+      if (state.submittingPrompt) {
+        await waitForSubmitWindowLayout();
+      }
+      if (state.pendingResponse !== pending || pending.phase !== "preparing") {
+        return;
+      }
+      pending.phase = "capturing";
+      pending.startedAt = pending.lastActivityAt = Date.now();
       startPendingCaptureWatcher();
       await pending.provider.submitPrompt(buildPrompt(thread, question, mainChatItem.promptToken));
       if (state.pendingResponse !== pending) {
@@ -2303,8 +2373,16 @@
     const pending = state.pendingResponse;
     const thread = getThread(state.activeThreadId);
     const generating = findTrackedGeneratingMessage(thread, pending);
-    if (!pending || pending.phase !== "capturing" || !thread || !generating
+    if (!pending || !thread || !generating
       || pending.threadId !== thread.threadId) {
+      return;
+    }
+    if (pending.phase === "preparing") {
+      generating.content = "已取消发送。";
+      await finishPendingResponse(pending, thread, generating, "interrupted");
+      return;
+    }
+    if (pending.phase !== "capturing") {
       return;
     }
     if (!provider || typeof provider.stopGeneration !== "function") {
@@ -2328,11 +2406,11 @@
       if (state.pendingResponse !== pending) {
         return;
       }
-      const { result: latest } = await runWithHydratedWidgets(null, () => {
+      const { result: latest } = await runWithHydratedWidgets(pending.assistantTarget?.turn || null, () => {
         if (!canRun() || state.pendingResponse !== pending) {
           return null;
         }
-        return readLatestPendingCandidate(pending.assistantSignature, pending, thread);
+        return findPendingAssistantCandidate(thread, "final");
       }, { force: true });
       if (!canRun() || state.pendingResponse !== pending) {
         return;
@@ -2418,53 +2496,84 @@
     }
   }
 
-  function resolveMainChatAssistantRecord(thread, item, options = {}) {
+  function getMainChatAssistantTargets(item, turnRecords, options = {}) {
     if (!item) {
-      return null;
+      return [];
     }
-    const context = options.scanContext || null;
-    const assistantRecords = options.assistantRecords || getAssistantMessageRecords(context, {mode: options.mode || "stream"});
-    const turnRecords = options.turnRecords || getAllTurnRecords(context);
-    let promptIndex = findLastPromptUserRecordIndex(turnRecords, item.promptToken);
+    let promptIndex = item.promptToken ? findLastPromptUserRecordIndex(turnRecords, item.promptToken) : -1;
     if (promptIndex >= 0) {
       const signature = getAssistantRecordSignature(turnRecords[promptIndex]);
       if (/^(message|turn):.+/.test(signature)) {
         item.nativePromptSignature = signature;
       }
+      if (options.tracker) {
+        options.tracker.submissionObserved = true;
+      }
     } else if (/^(message|turn):.+/.test(item.nativePromptSignature || "")) {
-      promptIndex = turnRecords.findIndex((record) => record.role === "user" && getAssistantRecordSignature(record) === item.nativePromptSignature);
+      const prompts = turnRecords.filter((record) => record.role === "user"
+        && matchesRecordSignature(record, item.nativePromptSignature));
+      if (prompts.length > 1) {
+        return [];
+      }
+      promptIndex = prompts.length ? turnRecords.indexOf(prompts[0]) : -1;
     }
-    let record = findAssistantRecordAfterUserIndex(thread, assistantRecords, turnRecords, promptIndex);
-    // During this live submission only, a latched native prompt and the
-    // provider's bounded scan can still establish its sole successor after
-    // virtualization. An intervening user or ambiguous reply set cancels it.
-    if (!record && promptIndex < 0 && options.allowPromptVirtualization && context && item.nativePromptSignature
-      && /^(message|turn):.+/.test(item.nativePromptSignature)
-      && !turnRecords.some((record) => record.role === "user")) {
-      const candidates = assistantRecords.filter((candidate) => isUsableAssistantAnswer(candidate.text, thread)
-        && turnRecords.some((turn) => turn.role === "assistant" && findMatchingAssistantRecord(turn, [candidate])));
-      if (candidates.length === 1) {
-        record = candidates[0];
+
+    const hasSignature = /^(message|turn):.+/.test(item.assistantSignature || "");
+    const canInferSuccessor = options.scanContext && options.tracker?.submissionObserved
+      && /^(message|turn):.+/.test(item.nativePromptSignature || "");
+    if (promptIndex < 0 && !hasSignature && !canInferSuccessor) {
+      return [];
+    }
+    const targets = [];
+    if (promptIndex >= 0) {
+      for (let i = promptIndex + 1; i < turnRecords.length && turnRecords[i].role !== "user"; i += 1) {
+        if (turnRecords[i].role === "assistant") {
+          targets.push(turnRecords[i]);
+        }
+      }
+    } else {
+      targets.push(...turnRecords.filter((record) => record.role === "assistant"));
+    }
+
+    if (hasSignature) {
+      const confirmed = targets.filter((record) => matchesRecordSignature(record, item.assistantSignature));
+      return confirmed.length === 1 ? confirmed : [];
+    }
+    if (promptIndex >= 0) {
+      return targets;
+    }
+    // Only the bounded live scan may establish a new association after the
+    // observed prompt is virtualized. Never infer identity from global order.
+    return targets.length === 1 && !turnRecords.some((record) => record.role === "user") ? targets : [];
+  }
+
+  function readAssistantTarget(target, mode, scanContext = null) {
+    const signature = getAssistantRecordSignature(target);
+    return getAssistantMessageRecords(scanContext, {
+      mode,
+      turn: target.turn,
+      signature: /^(message|turn):.+/.test(signature) ? signature : "",
+      index: target.index
+    })[0] || null;
+  }
+
+  function resolveMainChatAssistantRecord(thread, item, options = {}) {
+    const turns = options.turnRecords || getAllTurnRecords(options.scanContext);
+    const targets = getMainChatAssistantTargets(item, turns, options);
+    let match = null;
+    for (const target of targets) {
+      const record = options.assistantRecords
+        ? findMatchingAssistantRecord(target, options.assistantRecords)
+        : readAssistantTarget(target, options.mode || "stream", options.scanContext);
+      if (record && isUsableAssistantAnswer(record.text, thread)) {
+        if (match) {
+          return null;
+        }
+        match = record;
       }
     }
-    // A confirmed native identity survives prompt virtualization. Global
-    // position-based indices never identify a saved reply after a DOM rebuild.
-    if (!record && promptIndex < 0 && /^(message|turn):.+/.test(item.assistantSignature || "")) {
-      const fromPrecomputed = Array.isArray(options.assistantRecords)
-        ? options.assistantRecords.find((candidate) => getAssistantRecordSignature(candidate) === item.assistantSignature) || null
-        : null;
-      record = fromPrecomputed
-        || (!options.skipSignatureDomFallback
-          ? findAssistantRecordBySignature(item.assistantSignature, context, {mode: options.mode || "stream"})
-          : null);
-      if (!record || !isUsableAssistantAnswer(record.text, thread)) {
-        record = null;
-      }
-    }
-    if (record) {
-      rememberMainChatAssistantRecord(item, record);
-    }
-    return record;
+    rememberMainChatAssistantRecord(item, match);
+    return match;
   }
 
   function getMainChatHideTargets() {
@@ -2494,7 +2603,9 @@
       return;
     }
     if (shouldShowPluginMainChatMessages()) {
-      provider.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: false });
+      if (Array.isArray(targets) && !targets.length) {
+        provider.syncHiddenMainTurns([], null, { includeUntrackedPluginPrompts: false });
+      }
       return;
     }
     const hasExplicitTargets = Array.isArray(targets);
@@ -2508,6 +2619,7 @@
     const scanContext = options.scanContext || (!hasExplicitTargets ? getPendingScanContextForVisibility() : null);
     const result = provider.syncHiddenMainTurns(resolvedTargets, scanContext, {
       includeUntrackedPluginPrompts,
+      scroll: Boolean(options.scroll),
       excludePromptToken: options.excludePromptToken || ""
     });
     recordPendingVisibilityScanResult(result, scanContext);
@@ -2586,6 +2698,7 @@
   function syncPageDecorations() {
     syncMainChatVisibility();
     syncPanelDecorations();
+    pushSidePanelMetadata();
   }
 
   async function repairCurrentPage() {
@@ -2599,7 +2712,7 @@
 
     const targets = getMainChatHideTargets();
     if (shouldShowPluginMainChatMessages()) {
-      syncMainChatVisibility();
+      syncMainChatVisibility([]);
     } else {
       syncMainChatVisibility(targets, {
         includeUntrackedPluginPrompts: true,
@@ -2610,7 +2723,8 @@
     }
     restorePersistedMarks();
     scheduleRestoreBurst();
-    syncPageDecorations();
+    syncPanelDecorations();
+    pushSidePanelMetadata();
     return {
       ok: true,
       message: shouldShowPluginMainChatMessages()
@@ -2619,17 +2733,14 @@
     };
   }
 
-  function syncPanelDecorations(options = {}) {
+  // Page decorations can change several times per second during capture.
+  // Only thread lifecycle transitions publish full snapshots to the panel.
+  function syncPanelDecorations() {
     syncMainComposerVisibility();
     syncNativeGenerationControlsVisibility();
     syncProviderPendingResponseState();
     CGQASidebar.refreshThreadList();
-    if (globalThis.CGQAQuoteHighlights && typeof CGQAQuoteHighlights.syncLayout === "function") {
-      CGQAQuoteHighlights.syncLayout();
-    }
-    if (!options.skipSidePanelPush) {
-      pushSidePanelSnapshot("update");
-    }
+    CGQAQuoteHighlights.scheduleLayout();
   }
 
   function createTurnScanContext() {
@@ -2644,21 +2755,24 @@
     }
   }
 
-  function createResponseTracker(threadId, promptToken, scanContext, messageIndex) {
+  function createResponseTracker(threadId, promptToken, messageIndex) {
     const now = Date.now();
     return {
       threadId,
       promptToken,
       provider,
-      phase: "capturing",
+      phase: "preparing",
+      savingCheckpoint: false,
       submissionObserved: false,
-      scanContext: scanContext || null,
+      scanContext: null,
       messageIndex: Number.isInteger(messageIndex) ? messageIndex : -1,
       assistantSignature: "",
+      assistantTarget: null,
       candidate: null,
       latestText: "",
       latestHtml: "",
       localCaptureMissCount: 0,
+      nextFullScanAt: 0,
       localVisibilityMissCount: 0,
       watchTargetSignature: "",
       startedAt: now,
@@ -2769,7 +2883,7 @@
     if (responseGenerating) {
       pending.lastActivityAt = Date.now();
     }
-    if (!pending.submissionObserved && (usable || responseGenerating || hasPromptTokenUserRecord(pending.promptToken))) {
+    if (!pending.submissionObserved && (usable || responseGenerating)) {
       pending.submissionObserved = true;
     }
     if (!usable) {
@@ -2795,6 +2909,11 @@
       return;
     }
 
+    // A polling tick can observe the exact snapshot already sanitized by the
+    // mutation callback. Compare both representations before parsing it again.
+    if (text === tracker.latestText && isSameStableCandidate(tracker, getAssistantRecordSignature(candidate), candidate)) {
+      return;
+    }
     const html = getSafeAssistantHtml(candidate);
     if (text === tracker.latestText && html === tracker.latestHtml) {
       return;
@@ -2857,8 +2976,11 @@
     if (state.sidePanelConnected) {
       postSidePanelEvent({
         kind: "streamUpdate",
+        providerId: state.providerId,
+        conversationId: state.conversationId,
         threadId: thread.threadId,
         messageIndex: tracker.messageIndex,
+        messageCreatedAt: generating.createdAt,
         update: payload
       });
     }
@@ -2904,7 +3026,7 @@
           if (!canRun() || state.pendingResponse !== pending || pending.phase !== "capturing" || generating.status !== "generating") {
             return null;
           }
-          return readLatestPendingCandidate(getAssistantRecordSignature(current), pending, thread);
+          return findPendingAssistantCandidate(thread, "final");
         }, { force: true });
         if (!canRun() || state.pendingResponse !== pending || pending.phase !== "capturing" || generating.status !== "generating") {
           return;
@@ -2951,26 +3073,6 @@
       return "长时间未检测到生成或回复内容，请在主聊天中查看结果。";
     }
     return "";
-  }
-
-  function hasPromptTokenUserRecord(promptToken) {
-    if (!promptToken) {
-      return false;
-    }
-    try {
-      return getAllTurnRecords(null).some((record) => {
-        return record.role === "user" && record.text && record.text.includes(promptToken);
-      });
-    } catch (error) {
-      console.warn("[CGQA] prompt token check failed", error);
-      return false;
-    }
-  }
-
-  function readLatestPendingCandidate(signature, pending, thread) {
-    return findAssistantRecordBySignature(signature, pending.scanContext, {
-      mode: "final"
-    }) || findPendingAssistantCandidate(thread);
   }
 
   function canCompletePendingResponse(pending, thread, text) {
@@ -3022,7 +3124,8 @@
   }
 
   function queueStreamingSave(thread) {
-    if (!thread || !thread.threadId) {
+    const pending = state.pendingResponse;
+    if (!thread || !pending || pending.threadId !== thread.threadId) {
       return;
     }
     state.pendingStreamSaveThreadId = thread.threadId;
@@ -3034,7 +3137,7 @@
       const threadId = state.pendingStreamSaveThreadId;
       state.pendingStreamSaveTimer = 0;
       state.pendingStreamSaveThreadId = "";
-      if (!threadId || state.deletedThreadIds.has(threadId)) {
+      if (state.pendingResponse !== pending || !threadId || state.deletedThreadIds.has(threadId)) {
         return;
       }
       const latestThread = getThread(threadId);
@@ -3042,10 +3145,22 @@
         return;
       }
 
+      if (pending.savingCheckpoint) {
+        queueStreamingSave(latestThread);
+        return;
+      }
+      pending.savingCheckpoint = true;
       try {
-        await CGQAStorage.saveThread(latestThread, getConversationMeta(), { allowCreate: false });
+        await CGQAStorage.saveThread(latestThread, getConversationMeta(), {
+          allowCreate: false,
+          checkpointToken: pending.promptToken
+        });
       } catch (error) {
-        reportRuntimeError("save streaming response failed", error);
+        if (state.pendingResponse === pending) {
+          reportRuntimeError("save streaming response failed", error);
+        }
+      } finally {
+        pending.savingCheckpoint = false;
       }
     }, STREAM_SAVE_DELAY_MS);
   }
@@ -3073,58 +3188,61 @@
     }
   }
 
-  function findPendingAssistantCandidate(thread) {
+  function findPendingAssistantCandidate(thread, mode = "stream") {
     const tracker = state.pendingResponse;
     if (!tracker) {
       return null;
     }
     const item = getMainChatItemForAssistantMessage(thread, tracker.messageIndex);
-
-    if (tracker.assistantSignature) {
-      const record = findAssistantRecordBySignature(tracker.assistantSignature, tracker.scanContext, {
-        mode: "stream"
-      });
+    if (!tracker.scanContext?.tailTurn?.isConnected) {
+      tracker.scanContext = null;
+    }
+    const scanContext = tracker.scanContext;
+    if (tracker.assistantTarget) {
+      const record = readAssistantTarget(tracker.assistantTarget, mode, scanContext);
       if (record && isUsableAssistantAnswer(record.text, thread)) {
-        rememberMainChatAssistantRecord(item, record);
-        tracker.localCaptureMissCount = 0;
-        maybeNarrowPendingCaptureWatcher();
+        // A stable turn can acquire a more specific message id late in the stream.
+        if (!tracker.assistantTarget.messageId && record.messageId) {
+          tracker.assistantTarget.messageId = record.messageId;
+          tracker.assistantSignature = getAssistantRecordSignature(record);
+          rememberMainChatAssistantRecord(item, record);
+        }
         return record;
       }
+      // Re-validate ownership from lightweight turn records after a node swap,
+      // id change, or a switch to a retained/inactive workspace.
+      tracker.assistantTarget = null;
+      tracker.watchTargetSignature = "";
+      bindPendingCaptureObserver(getPendingResponseWatchTarget());
     }
 
-    const scanContext = tracker.localCaptureMissCount < 4 || item?.nativePromptSignature ? tracker.scanContext : null;
-    const records = getAssistantMessageRecords(scanContext, { mode: "stream" });
-    const turnRecords = getAllTurnRecords(scanContext);
-    const followupRecord = resolveMainChatAssistantRecord(thread, item, {
-      assistantRecords: records, turnRecords, scanContext, mode: "stream", allowPromptVirtualization: tracker.submissionObserved
-    });
-    if (followupRecord) {
-      tracker.assistantSignature = getAssistantRecordSignature(followupRecord);
-      tracker.localCaptureMissCount = 0;
-      maybeNarrowPendingCaptureWatcher();
-      return followupRecord;
-    }
-
-    if (scanContext) {
+    let record = resolveMainChatAssistantRecord(thread, item, { scanContext, tracker, mode });
+    if (!record && scanContext) {
       tracker.localCaptureMissCount += 1;
-      if (tracker.localCaptureMissCount < 4) {
+      const now = Date.now();
+      if (mode !== "final" && (tracker.localCaptureMissCount < 4 || now < tracker.nextFullScanAt)) {
         return null;
       }
+      tracker.nextFullScanAt = now + PENDING_FULL_SCAN_INTERVAL_MS;
+      record = resolveMainChatAssistantRecord(thread, item, { tracker, mode });
+      if (record) {
+        // A retained workspace can leave the original tail connected forever.
+        // The active reply and generation signals now live outside that scope.
+        tracker.scanContext = null;
+      }
     }
-
-    const fullAssistantRecords = scanContext
-      ? getAssistantMessageRecords(null, { mode: "stream" })
-      : records;
-    const fullTurnRecords = scanContext ? getAllTurnRecords(null) : turnRecords;
-    const fullFollowupRecord = resolveMainChatAssistantRecord(thread, item, {
-      assistantRecords: fullAssistantRecords, turnRecords: fullTurnRecords, mode: "stream"
-    });
-    if (fullFollowupRecord) {
-      tracker.assistantSignature = getAssistantRecordSignature(fullFollowupRecord);
+    if (!record) {
+      return null;
+    }
+    tracker.assistantSignature = getAssistantRecordSignature(record);
+    tracker.localCaptureMissCount = 0;
+    tracker.nextFullScanAt = 0;
+    if (/^(message|turn):.+/.test(tracker.assistantSignature)) {
+      const { turn, messageId, turnId, index } = record;
+      tracker.assistantTarget = { turn, messageId, turnId, index };
       maybeNarrowPendingCaptureWatcher();
-      return fullFollowupRecord;
     }
-    return null;
+    return record;
   }
 
   function isProviderResponseGenerating(scanContext) {
@@ -3192,7 +3310,7 @@
     }
 
     try {
-      const watchTarget = provider.getAssistantWatchTarget(tracker.assistantSignature, tracker.scanContext);
+      const watchTarget = provider.getAssistantWatchTarget(tracker.assistantSignature, tracker.scanContext, tracker.assistantTarget.turn);
       if (!watchTarget || watchTarget.nodeType !== Node.ELEMENT_NODE || !watchTarget.isConnected) {
         return;
       }
@@ -3282,29 +3400,6 @@
     state.pendingStableTimer = 0;
   }
 
-  function findAssistantRecordAfterUserIndex(thread, assistantRecords, records, promptIndex) {
-    if (promptIndex < 0) {
-      return null;
-    }
-
-    for (let index = promptIndex + 1; index < records.length; index += 1) {
-      const record = records[index];
-      if (record.role === "user") {
-        return null;
-      }
-      if (record.role !== "assistant") {
-        continue;
-      }
-      const assistantRecord = findMatchingAssistantRecord(record, assistantRecords) || record;
-      if (!isUsableAssistantAnswer(assistantRecord.text, thread)) {
-        continue;
-      }
-      return assistantRecord;
-    }
-
-    return null;
-  }
-
   async function refreshAssistantMessage(threadId, messageIndex, options = {}) {
     const thread = getThread(threadId);
     const message = thread && thread.messages && thread.messages[messageIndex];
@@ -3312,50 +3407,75 @@
       return;
     }
 
-    const sourceSignature = typeof options?.sourceSignature === "string" ? options.sourceSignature : "";
-    const sourceTurn = options?.sourceTurn && options.sourceTurn.isConnected ? options.sourceTurn : null;
     const item = getMainChatItemForAssistantMessage(thread, messageIndex);
     const previousSignature = item ? item.assistantSignature : "";
     const previousPromptSignature = item ? item.nativePromptSignature : "";
-    const shouldHydrate = Boolean(
-      provider && typeof provider.hydrateInteractiveWidgets === "function"
-      && (!provider.hasInteractiveWidgets || provider.hasInteractiveWidgets())
-    );
-    const readRefreshRecord = () => {
-      if (!canRun() || getThread(threadId) !== thread || thread.messages[messageIndex] !== message || message.status === "generating") {
+    const isCurrent = () => canRun() && getThread(threadId) === thread
+      && thread.messages[messageIndex] === message && message.status !== "generating";
+    const turnRecords = getAllTurnRecords(null);
+    const targets = getMainChatAssistantTargets(item, turnRecords);
+    if (!targets.length) {
+      // A spotlight or a legacy thread may already have a verified source
+      // without a persisted main-chat item. Never trust a recycled DOM node.
+      const signature = options.sourceSignature || resolvedAssistantSignatures.get(message);
+      if (/^(message|turn):.+/.test(signature || "")) {
+        const matches = turnRecords.filter((candidate) => candidate.role === "assistant"
+          && matchesRecordSignature(candidate, signature));
+        if (matches.length === 1) {
+          targets.push(matches[0]);
+        }
+      } else if (options.sourceTurn?.isConnected) {
+        const source = turnRecords.find((candidate) => candidate.role === "assistant" && candidate.turn === options.sourceTurn);
+        if (source) {
+          targets.push(source);
+        }
+      }
+    }
+
+    const captured = new Map();
+    const read = (target) => {
+      if (!captured.has(target.turn)) {
+        captured.set(target.turn, readAssistantTarget(target, "final"));
+      }
+      return captured.get(target.turn);
+    };
+    const needsMeasurement = (target) => provider?.hydrateInteractiveWidgets
+      && (!provider.hasInteractiveWidgets || provider.hasInteractiveWidgets(target.turn));
+    const measure = async (target) => (await runWithHydratedWidgets(target.turn, () => {
+      if (!isCurrent()) {
         return null;
       }
-      const fromItem = item ? resolveMainChatAssistantRecord(thread, item, { mode: "final" }) : null;
-      if (fromItem) {
-        return fromItem;
+      captured.delete(target.turn);
+      return read(target);
+    }, { force: true })).result;
+
+    const candidates = targets.length > 1
+      ? targets.filter((target) => isUsableAssistantAnswer(read(target)?.text, thread))
+      : targets;
+    if (candidates.length === 1) {
+      const target = candidates[0];
+      const record = needsMeasurement(target) ? await measure(target) : read(target);
+      if (!isCurrent()) {
+        return;
       }
-      if (/^(message|turn):.+/.test(sourceSignature)) {
-        const fromSourceSignature = findAssistantRecordBySignature(sourceSignature, null, { mode: "final" });
-        if (fromSourceSignature && isUsableAssistantAnswer(fromSourceSignature.text, thread)) {
-          return fromSourceSignature;
-        }
+      if (record && isUsableAssistantAnswer(record.text, thread)) {
+        await commitAssistantRefresh(thread, message, item, record, previousSignature, previousPromptSignature);
+        return;
       }
-      if (sourceTurn && sourceTurn.isConnected) {
-        const fromSourceTurn = getAssistantMessageRecords(null, { mode: "final" })
-          .find((candidate) => candidate.turn === sourceTurn);
-        if (fromSourceTurn && isUsableAssistantAnswer(fromSourceTurn.text, thread)) {
-          return fromSourceTurn;
-        }
-      }
-      const fromRemembered = resolveRememberedAssistantRecord(thread, message, { mode: "final" });
-      if (fromRemembered) {
-        return fromRemembered;
-      }
-      return findUniqueRefreshRecordBySavedProse(thread, message, item);
-    };
-    const record = shouldHydrate
-      ? (await runWithHydratedWidgets(sourceTurn, readRefreshRecord, { force: true })).result
-      : readRefreshRecord();
-    if (!canRun() || getThread(threadId) !== thread || thread.messages[messageIndex] !== message || message.status === "generating") {
+    }
+
+    // Legacy text matching and explicit image selection share a single set
+    // of candidates. Only hydrate a legacy widget once its source is unique.
+    const assistantRecords = turnRecords.filter((candidate) => candidate.role === "assistant").map(read).filter(Boolean);
+    let record = findUniqueRefreshRecordBySavedProse(thread, message, item, { turnRecords, assistantRecords });
+    if (record && needsMeasurement(record)) {
+      record = await measure(record);
+    }
+    if (!isCurrent()) {
       return;
     }
-    if (!record || !record.text) {
-      if (!showAssistantRefreshSourcePicker(thread, messageIndex, item)) {
+    if (!record || !isUsableAssistantAnswer(record.text, thread)) {
+      if (!showAssistantRefreshSourcePicker(thread, messageIndex, item, assistantRecords)) {
         notifyUser("未在当前主页面找到对应的原始回复（可能已被折叠或尚未加载）。");
       }
       return;
@@ -3621,8 +3741,7 @@
             (item && resolveMainChatAssistantRecord(thread, item, {
               mode: "final",
               turnRecords,
-              assistantRecords: widgetAssistantRecords,
-              skipSignatureDomFallback: true
+              assistantRecords: widgetAssistantRecords
             }))
             || findUniqueRefreshRecordBySavedProse(thread, message, item, {
               turnRecords,
@@ -3755,13 +3874,13 @@
     state.widgetUpgradeTimers.set(threadId, timerId);
   }
 
-  function showAssistantRefreshSourcePicker(thread, messageIndex, item) {
+  function showAssistantRefreshSourcePicker(thread, messageIndex, item, assistantRecords) {
     if (!sidebar || state.activeThreadId !== thread.threadId) {
       return false;
     }
     const claimed = new Set(state.threads.flatMap(getMainChatItems)
       .filter((other) => other !== item).map((other) => other.assistantSignature).filter(Boolean));
-    const records = getAssistantMessageRecords(null).filter((record) =>
+    const records = assistantRecords.filter((record) =>
       record.responseKind === "generated-image" && isUsableAssistantAnswer(record.text, thread)
         && /^(message|turn):.+/.test(getAssistantRecordSignature(record))
         && !claimed.has(getAssistantRecordSignature(record)));
@@ -4184,6 +4303,8 @@
     if (isRenderedInSidePanel()) {
       postSidePanelEvent({
         kind: "widgetUpdate",
+        providerId: state.providerId,
+        conversationId: state.conversationId,
         threadId,
         messageIndex,
         widgetIndex,
@@ -4243,6 +4364,17 @@
     }
   }
 
+  function cancelWidgetSample(stream) {
+    if (stream.sampleTimerId) {
+      clearTimeout(stream.sampleTimerId);
+      stream.sampleTimerId = 0;
+    }
+    if (stream.sampleRafId) {
+      cancelAnimationFrame(stream.sampleRafId);
+      stream.sampleRafId = 0;
+    }
+  }
+
   function stopActiveWidgetStream(options = {}) {
     const stream = state.activeWidgetStream;
     state.activeWidgetStream = null;
@@ -4255,14 +4387,7 @@
         clearTimeout(stream.stepTimerId);
         stream.stepTimerId = 0;
       }
-      if (stream.sampleTimerId) {
-        clearTimeout(stream.sampleTimerId);
-        stream.sampleTimerId = 0;
-      }
-      if (stream.sampleRafId && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(stream.sampleRafId);
-        stream.sampleRafId = 0;
-      }
+      cancelWidgetSample(stream);
       if (typeof stream.disconnectObserver === "function") {
         try {
           stream.disconnectObserver();
@@ -4343,6 +4468,7 @@
       stepCount: 0,
       consecutiveMisses: 0,
       lastSampleAt: 0,
+      quietFrame: false,
       lastChangeAt: now,
       startedAt: now,
       timerId: 0,
@@ -4403,6 +4529,9 @@
           } finally {
             stream.stepping = false;
           }
+          if (state.activeWidgetStream !== stream) {
+            return;
+          }
           if (!isStreamStillValid()) {
             stopActiveWidgetStream({ persist: true, pauseHost: false, restoreButtonUi: true });
             return;
@@ -4445,6 +4574,9 @@
     }
 
     const sampleNativeFrame = () => {
+      if (state.activeWidgetStream !== stream) {
+        return;
+      }
       if (!isStreamStillValid()) {
         stopActiveWidgetStream({ persist: true, pauseHost: true });
         return;
@@ -4469,6 +4601,7 @@
         return;
       }
       const nextKey = `${snap.stageHash || ""}|${snap.controlFingerprint || ""}`;
+      stream.quietFrame = nextKey === stream.lastKey;
       if (snap.stageHash && stream.initialStageHash && snap.stageHash !== stream.initialStageHash) {
         stream.sawStageAdvance = true;
       }
@@ -4572,7 +4705,23 @@
         scheduleMutationSample
       );
     }
-    stream.timerId = setInterval(sampleNativeFrame, WIDGET_STREAM_HEARTBEAT_MS);
+    // DOM updates already drive the high-frequency path. Poll for canvas/CSS
+    // changes and stalled background rAFs, backing off after an unchanged frame.
+    stream.timerId = setInterval(() => {
+      if (state.activeWidgetStream !== stream) {
+        return;
+      }
+      const elapsed = Date.now() - stream.lastSampleAt;
+      const pendingFrame = stream.sampleTimerId || stream.sampleRafId;
+      const interval = stream.quietFrame && !pendingFrame
+        ? WIDGET_STREAM_QUIET_POLL_MS
+        : WIDGET_STREAM_HEARTBEAT_MS;
+      if (elapsed >= 0 && elapsed < interval && isStreamStillValid()) {
+        return;
+      }
+      cancelWidgetSample(stream);
+      sampleNativeFrame();
+    }, WIDGET_STREAM_HEARTBEAT_MS);
   }
 
   function getTurnDirectSignature(turn) {
@@ -4595,7 +4744,7 @@
 
     // 1. Reuse cached live DOM turn (O(1), zero HTML/SVG extraction).
     const cachedTurn = state.widgetMessageTurns.get(message);
-    if (cachedTurn && cachedTurn.isConnected) {
+    if (cachedTurn?.isConnected && (!knownSignature || getTurnDirectSignature(cachedTurn) === knownSignature)) {
       return {
         turn: cachedTurn,
         sourceSignature: knownSignature || getTurnDirectSignature(cachedTurn),
@@ -4616,39 +4765,19 @@
       }
     }
 
-    // 3. Lightweight prompt-token / nativePromptSignature turn scan (no HTML/SVG extraction).
-    if (item && (item.promptToken || item.nativePromptSignature) && provider && typeof provider.getAllTurnRecords === "function") {
-      const turnRecords = provider.getAllTurnRecords(null);
-      let promptIndex = item.promptToken ? findLastPromptUserRecordIndex(turnRecords, item.promptToken) : -1;
-      if (promptIndex < 0 && /^(message|turn):.+/.test(item.nativePromptSignature || "")) {
-        promptIndex = turnRecords.findIndex((rec) => rec.role === "user" && getAssistantRecordSignature(rec) === item.nativePromptSignature);
-      }
-      if (promptIndex >= 0) {
-        const promptSig = getAssistantRecordSignature(turnRecords[promptIndex]);
-        if (/^(message|turn):.+/.test(promptSig)) {
-          item.nativePromptSignature = promptSig;
-        }
-        const followingAssistants = [];
-        for (let i = promptIndex + 1; i < turnRecords.length; i += 1) {
-          if (turnRecords[i].role === "user") {
-            break;
-          }
-          if (turnRecords[i].role === "assistant" && turnRecords[i].turn && turnRecords[i].turn.isConnected) {
-            followingAssistants.push(turnRecords[i]);
-          }
-        }
-        if (followingAssistants.length === 1) {
-          const matchedRecord = followingAssistants[0];
-          rememberMainChatAssistantRecord(item, matchedRecord);
-          rememberMessageAssistantSignature(message, matchedRecord);
-          state.widgetMessageTurns.set(message, matchedRecord.turn);
-          return {
-            turn: matchedRecord.turn,
-            sourceSignature: getAssistantRecordSignature(matchedRecord),
-            item
-          };
-        }
-      }
+    // 3. Reuse the same prompt boundary as capture and manual refresh.
+    const turnRecords = getAllTurnRecords(null);
+    const targets = getMainChatAssistantTargets(item, turnRecords);
+    if (targets.length === 1 && targets[0].turn?.isConnected) {
+      const matched = targets[0];
+      rememberMainChatAssistantRecord(item, matched);
+      rememberMessageAssistantSignature(message, matched);
+      state.widgetMessageTurns.set(message, matched.turn);
+      return {
+        turn: matched.turn,
+        sourceSignature: getAssistantRecordSignature(matched),
+        item
+      };
     }
 
     // 4. Conservative fallback for legacy threads without mainChatItems / confirmed signature,
@@ -4659,11 +4788,11 @@
     });
     const record = (item && resolveMainChatAssistantRecord(thread, item, {
       mode: "final",
-      assistantRecords: widgetAssistantRecords
+      turnRecords, assistantRecords: widgetAssistantRecords
     }))
       || resolveRememberedAssistantRecord(thread, message, { mode: "final" })
       || findUniqueRefreshRecordBySavedProse(thread, message, item, {
-        assistantRecords: widgetAssistantRecords
+        turnRecords, assistantRecords: widgetAssistantRecords
       });
     if (!record || !record.turn) {
       return null;
@@ -5007,7 +5136,7 @@
     const targetSignature = getAssistantRecordSignature(targetRecord);
     if (/^(message|turn):.+/.test(targetSignature)) {
       return assistantRecords.find((record) => {
-        return getAssistantRecordSignature(record) === targetSignature;
+        return matchesRecordSignature(record, targetSignature);
       }) || null;
     }
     return null;
@@ -5015,15 +5144,9 @@
 
   function findAssistantRecordBySignature(signature, scanContext, options = {}) {
     const recordOptions = { ...options, signature };
-    const local = scanContext ? getAssistantMessageRecords(scanContext, recordOptions).find((record) => {
-      return getAssistantRecordSignature(record) === signature;
-    }) : null;
-    if (local) {
-      return local;
-    }
-    return getAssistantMessageRecords(null, recordOptions).find((record) => {
-      return getAssistantRecordSignature(record) === signature;
-    });
+    const matches = (record) => matchesRecordSignature(record, signature);
+    const local = scanContext && getAssistantMessageRecords(scanContext, recordOptions).find(matches);
+    return local || getAssistantMessageRecords(null, recordOptions).find(matches);
   }
 
   function getAssistantMessageRecords(scanContext, options = {}) {
@@ -5038,6 +5161,12 @@
       return [];
     }
     return provider.getAllTurnRecords(scanContext || null) || [];
+  }
+
+  // A turn may acquire a message id after its turn id has already been saved.
+  function matchesRecordSignature(record, signature) {
+    return Boolean((record.messageId && signature === `message:${record.messageId}`)
+      || (record.turnId && signature === `turn:${record.turnId}`));
   }
 
   function getAssistantRecordSignature(record) {
@@ -5122,6 +5251,7 @@
       closeSidebar();
     } else {
       syncPanelDecorations();
+      pushSidePanelSnapshot("update");
     }
     scheduleRestoreBurst();
   }
@@ -5138,7 +5268,6 @@
       return;
     }
 
-    state.restoring = true;
     restorePersistedMarks();
     if (state.activeThreadId) {
       const activeThread = getThread(state.activeThreadId);
@@ -5148,9 +5277,6 @@
       }
     }
     syncPageDecorations();
-    setTimeout(() => {
-      state.restoring = false;
-    }, 0);
   }
 
   function clearRestoreTimers() {

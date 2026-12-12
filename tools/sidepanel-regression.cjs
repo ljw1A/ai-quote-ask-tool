@@ -860,20 +860,99 @@ async function run() {
       const p = document.createElement("p");
       p.textContent = "Appended update after refresh.";
       fixtureAnswer.querySelector("[data-markdown-text-style]").append(p);
+      p.insertAdjacentHTML("afterend", "<details><summary>History</summary><p>Retained disclosure</p></details>");
     });
     await sp.page.locator(".cgqa-message-refresh").click();
     await sp.page.waitForFunction(() => document.querySelector(".cgqa-message[data-message-index='1']")?.textContent.includes("Appended update after refresh."));
     assert.equal(await sp.page.locator(".cgqa-toast").textContent(), "已重新获取回复。");
 
-    // Stop generation from sidepanel
+    // Ongoing capture must not resend the entire thread on each decoration
+    // timer. Keep actual nodes so re-creating identical markup also fails.
+    await sp.page.evaluate(() => {
+      const originalDeliver = window.__cgqaHubDeliverPortMessage;
+      const history = document.querySelector(".cgqa-message[data-message-index='1']");
+      const details = history.querySelector("details");
+      details.open = true;
+      const retained = [
+        document.querySelector(".cgqa-root"), document.querySelector(".cgqa-input"),
+        history, history.querySelector(".cgqa-code-block"), history.querySelector(".cgqa-rich-widget"), details
+      ];
+      const events = window.__cgqaStreamEvents = {
+        snapshots: [], updates: 0, drop: false, dropped: 0,
+        intact: () => retained.every((node) => node?.isConnected) && details.open,
+        restore: () => { window.__cgqaHubDeliverPortMessage = originalDeliver; }
+      };
+      window.__cgqaHubDeliverPortMessage = (id, event) => {
+        const payload = event.payload;
+        if (payload?.kind === "stateSnapshot") {
+          events.snapshots.push(payload.snapshot.renderReason);
+        }
+        if (payload?.kind === "streamUpdate") {
+          events.updates++;
+          if (events.drop) {
+            events.dropped++;
+            return;
+          }
+          events.sendStale = () => originalDeliver(id, {
+            ...event,
+            payload: { ...payload, conversationId: "stale", update: { text: "stale frame" } }
+          });
+        }
+        originalDeliver(id, event);
+      };
+    });
     await sp.page.locator(".cgqa-input").fill("Second question to stop");
     await sp.page.locator(".cgqa-send-button").click();
     await sp.page.locator(".cgqa-send-button.is-generating").waitFor();
     await sp.page.waitForFunction(() => document.querySelector(".cgqa-message[data-message-index='3']")?.textContent.includes("Streaming chunk one"));
+    await tab1.page.evaluate(async () => {
+      document.documentElement.classList.remove("light");
+      document.documentElement.classList.add("dark");
+      for (let step = 1; step <= 10; step++) {
+        window.streamRichUpdate(`<p>Streaming chunk one, frame ${step}</p>`);
+        await new Promise((resolve) => setTimeout(resolve, 95));
+      }
+    });
+    await sp.page.waitForFunction(() => document.querySelector(".cgqa-message[data-message-index='3']")?.textContent.includes("frame 10"));
+    await sp.page.waitForFunction(() => document.documentElement.dataset.cgqaColorScheme === "dark");
+    await tab1.page.evaluate(() => {
+      document.documentElement.classList.replace("dark", "light");
+      window.streamRichUpdate("<p>Streaming chunk one, frame 10 (new theme)</p>");
+    });
+    await sp.page.waitForFunction(() => document.documentElement.dataset.cgqaColorScheme === "light");
+    await sp.page.locator("#sp-toggle-list").click();
+    await sp.page.locator("#sp-list-view").waitFor();
+    await sp.page.locator("#sp-toggle-list").click();
+    await sp.page.evaluate(() => window.__cgqaStreamEvents.sendStale());
+    await sp.page.waitForTimeout(450);
+    assert.deepEqual(await sp.page.evaluate(() => ({
+      snapshots: window.__cgqaStreamEvents.snapshots,
+      streamed: window.__cgqaStreamEvents.updates >= 3,
+      intact: window.__cgqaStreamEvents.intact(),
+      latest: document.querySelector(".cgqa-message[data-message-index='3']").textContent.includes("frame 10")
+    })), { snapshots: ["send"], streamed: true, intact: true, latest: true });
+
+    // Lose an incremental update, then require a fresh snapshot on reconnect.
+    await sp.page.evaluate(() => { window.__cgqaStreamEvents.drop = true; });
+    await tab1.page.evaluate(() => window.streamRichUpdate("<p>Streaming chunk one, recovered frame</p>"));
+    await sp.page.waitForFunction(() => window.__cgqaStreamEvents.dropped > 0);
+    hub.simulateServiceWorkerRestart();
+    await sp.page.waitForFunction(() => document.querySelector(".cgqa-message[data-message-index='3']")?.textContent.includes("recovered frame"));
+    assert.deepEqual(await sp.page.evaluate(() => window.__cgqaStreamEvents.snapshots), ["send", "sync"]);
+    await sp.page.evaluate(() => { window.__cgqaStreamEvents.drop = false; });
+
+    // Stop generation from sidepanel
     await sp.page.locator(".cgqa-send-button.is-generating").click();
     await sp.page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
     assert.equal(await tab1.page.evaluate(() => window.fixtureStoppedCount), 1);
     assert.ok((await sp.page.locator(".cgqa-message[data-message-index='3']").textContent()).includes("Streaming chunk one"));
+    assert.deepEqual(await sp.page.evaluate(() => {
+      const events = window.__cgqaStreamEvents;
+      events.restore();
+      delete window.__cgqaStreamEvents;
+      return { snapshots: events.snapshots, intact: events.intact() };
+    }), { snapshots: ["send", "sync", "complete"], intact: true });
+    console.log("PASS stream-only bridge, stale conversation rejection, incremental history DOM, and mid-stream recovery");
 
     // Regenerate target assistant message from sidepanel
     await sp.page.locator(".cgqa-message[data-message-index='3'] .cgqa-message-regenerate").click();
@@ -912,10 +991,25 @@ async function run() {
     assert.equal(await sp.page.evaluate(() => getComputedStyle(document.querySelector(".cgqa-root")).backgroundColor), "rgb(33, 33, 33)");
     assert.equal(await sp.page.locator(".cgqa-quote-preview").count(), 0, "quick ask in sidepanel must omit quote preview");
 
-    // Send quick ask question & delete it from sidepanel
+    // A lost send acknowledgement can be superseded by a reconnect snapshot.
+    await sp.page.evaluate(() => {
+      const deliver = window.__cgqaHubDeliverPortMessage;
+      window.__cgqaHubDeliverPortMessage = (id, event) => {
+        if (event.payload?.snapshot?.renderReason === "send") {
+          window.__cgqaHubDeliverPortMessage = deliver;
+          window.lostSend = true;
+          return;
+        }
+        deliver(id, event);
+      };
+    });
     await sp.page.locator(".cgqa-input").fill("Hidden quick ask via sidepanel");
     await sp.page.locator(".cgqa-send-button").click();
     await tab1.page.waitForFunction(() => window.fixtureSendCount === 4);
+    await sp.page.waitForFunction(() => window.lostSend);
+    hub.simulateServiceWorkerRestart();
+    await sp.page.locator(".cgqa-send-button.is-generating").waitFor();
+    assert.equal(await sp.page.locator(".cgqa-input").inputValue(), "", "accepted question must not reappear as a draft on reconnect");
     await tab1.page.evaluate(() => window.finishFixtureReply("<p>Quick ask answer.</p>"));
     await sp.page.waitForFunction(() => !document.querySelector(".cgqa-send-button.is-generating"));
     await sp.page.locator(".cgqa-panel-actions > .cgqa-text-button").click();
